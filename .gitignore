@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.spec.bak
+# 로컬 데이터 (개인 자료가 들어감)
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
