@@ -21,6 +21,50 @@
   {% endif %}
 </section>
 
+{% if folder %}
+<section class="card stack">
+  <h2 class="card__title">바로 넣기</h2>
+  <p class="muted">여기 적은 메모와 사진은 취업 폴더에 파일로 저장되고 바로 읽혀요.</p>
+  <form method="post" action="/materials/memo" class="stack">
+    <input class="input" name="title" placeholder="제목 (예: 동아리 회계 정리한 일)">
+    <textarea class="input textarea" name="body" rows="5" placeholder="생각난 경험이나 메모를 적어 주세요. 날짜, 숫자, 내가 한 일을 적으면 더 좋아요." required></textarea>
+    <div><button class="btn btn--primary" type="submit">메모 저장</button></div>
+  </form>
+  <form id="photo-form" method="post" action="/materials/photos" enctype="multipart/form-data">
+    <label id="dropzone" class="dropzone">
+      <input id="photo-input" type="file" name="files" accept="image/*" multiple hidden>
+      <strong>사진을 끌어다 놓거나 Ctrl+V로 붙여넣기</strong>
+      <span class="muted">눌러서 고를 수도 있어요 · PNG, JPG, HEIC 등</span>
+    </label>
+  </form>
+</section>
+<script>
+(() => {
+  const form = document.getElementById("photo-form");
+  const input = document.getElementById("photo-input");
+  const zone = document.getElementById("dropzone");
+  function send(files) {
+    const images = [...files].filter(f => f.type.startsWith("image/"));
+    if (!images.length) return;
+    const dt = new DataTransfer();
+    images.forEach(f => dt.items.add(f));
+    input.files = dt.files;
+    zone.classList.add("is-busy");
+    form.submit();
+  }
+  input.addEventListener("change", () => send(input.files));
+  zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("is-over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+  zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("is-over"); send(e.dataTransfer.files); });
+  document.addEventListener("paste", e => {
+    if (e.target.closest("textarea, input")) return;
+    const files = [...e.clipboardData.items].filter(i => i.kind === "file").map(i => i.getAsFile());
+    if (files.length) { e.preventDefault(); send(files); }
+  });
+})();
+</script>
+{% endif %}
+
 {% if o.total %}
 <section class="card stats stats--5">
   <div><span class="stat__label">읽은 자료</span><strong class="stat__value">{{ o.read }}개</strong></div>

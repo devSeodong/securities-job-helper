@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
@@ -16,6 +16,7 @@ from app.services.ingest.pipeline import (
     set_chunk_excluded,
     set_send_raw,
 )
+from app.services.ingest.inbox import InboxError, save_image, save_memo
 from app.services.profile import store as profile_store
 
 router = APIRouter()
@@ -123,3 +124,44 @@ def include_chunk(request: Request, chunk_id: int):
 def toggle_send_raw(request: Request, file_id: int, on: int = Form(...)):
     set_send_raw(request.app.state.db, file_id, bool(on))
     return RedirectResponse(f"/materials/files/{file_id}", status_code=303)
+
+
+def _read_after_add(request: Request, what: str) -> RedirectResponse:
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    read_folder(conn, Path(folder))
+    request.app.state.flash = what
+    return RedirectResponse("/materials", status_code=303)
+
+
+@router.post("/materials/memo")
+def add_memo(request: Request, title: str = Form(""), body: str = Form("")):
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 메모는 그 폴더에 저장돼요.")
+    try:
+        path = save_memo(Path(folder), title, body)
+    except InboxError as e:
+        return _page(request, error=str(e))
+    return _read_after_add(request, f"메모를 폴더에 저장하고 읽었어요: {path.parent.name}/{path.name}")
+
+
+@router.post("/materials/photos")
+async def add_photos(request: Request, files: list[UploadFile] = File(...)):
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 사진은 그 폴더에 저장돼요.")
+    saved, errors = [], []
+    for f in files:
+        try:
+            saved.append(save_image(Path(folder), f.filename or "image.png", await f.read()))
+        except InboxError as e:
+            errors.append(str(e))
+    if not saved:
+        return _page(request, error=" ".join(errors) or "넣은 사진이 없어요.")
+    msg = f"사진 {len(saved)}장을 폴더의 사진/ 에 저장했어요. 글자 인식(OCR)을 붙이면 내용도 읽어요."
+    if errors:
+        msg += " 못 넣은 파일: " + " ".join(errors)
+    return _read_after_add(request, msg)

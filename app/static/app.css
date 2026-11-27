@@ -90,3 +90,11 @@ body {
 .para--warn { background: #fffaf0; margin: 0 -12px; padding-left: 12px; padding-right: 12px; border-radius: 12px; }
 .textcopy { white-space: pre-wrap; font-family: inherit; line-height: 1.6; background: var(--t-gray100); padding: 16px; border-radius: 12px; max-height: 480px; overflow: auto; }
 summary { cursor: pointer; }
+.textarea { width: 100%; resize: vertical; line-height: 1.6; font-family: inherit; }
+.stack > form > * + * { margin-top: 8px; }
+.dropzone {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer;
+  border: 2px dashed var(--t-gray200); border-radius: 16px; padding: 28px; text-align: center;
+}
+.dropzone.is-over { border-color: var(--t-blue); background: var(--t-blue-weak); }
+.dropzone.is-busy { opacity: .6; pointer-events: none; }
