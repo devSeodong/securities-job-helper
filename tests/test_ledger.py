@@ -1,0 +1,202 @@
+"""F-05 경험 장부: 모든 문단 분류, 파일 간 병합, 증분 갱신, 누락 재전송, 충돌, 가림."""
+
+import json
+
+from app.services.ingest.pipeline import read_folder, set_chunk_excluded
+from app.services.ledger.update import (
+    MAX_TRIES,
+    experience_detail,
+    ledger_view,
+    pending_paragraphs,
+    resolve_conflict,
+    update_ledger,
+)
+from app.services.llm.client import extract_json
+from tests.fake_llm import FakeLLM
+from tests.fixtures import FAKE_EMAIL, FAKE_NAME, FAKE_PHONE, make_form_docx
+
+
+def write(folder, name, text):
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+def setup_folder(tmp_path):
+    folder = tmp_path / "취업"
+    folder.mkdir()
+    write(folder, "메모1.txt", "투자동아리에서 2차전지 기업분석을 맡았어요.\n\n"
+                               f"연락처 {FAKE_PHONE}, 메일 {FAKE_EMAIL}\n\n"
+                               "카페 아르바이트에서 발주표를 엑셀로 바꿨어요.")
+    return folder
+
+
+def test_every_paragraph_gets_a_verdict(db, tmp_path):
+    read_folder(db, setup_folder(tmp_path))
+    s = update_ledger(db, FakeLLM())
+    assert s.error is None and s.new_experiences == 2
+    view = ledger_view(db)
+    assert view["evidence"] == 2 and view["none"] == 1 and view["pending"] == 0 and view["unclassified"] == 0
+    titles = [e["title"] for e in view["experiences"]]
+    assert titles == ["투자동아리 기업분석", "카페 아르바이트 재고 관리"]
+
+
+def test_private_info_never_sent(db, tmp_path):
+    folder = setup_folder(tmp_path)
+    make_form_docx(folder / f"{FAKE_NAME}_지원서.docx")
+    read_folder(db, folder)
+    llm = FakeLLM()
+    update_ledger(db, llm)
+    sent = "\n".join(llm.prompts)
+    for secret in (FAKE_PHONE, FAKE_EMAIL, FAKE_NAME):
+        assert secret not in sent  # 파일 이름의 이름까지 가린다
+
+
+def test_same_experience_across_files_is_merged(db, tmp_path):
+    folder = setup_folder(tmp_path)
+    read_folder(db, folder)
+    llm = FakeLLM()
+    update_ledger(db, llm)
+    first_calls = len(llm.prompts)
+
+    # 새 파일: 같은 동아리 이야기 → 새 경험이 아니라 기존 E 에 근거로 붙는다
+    write(folder, "자소서.txt", "동아리 발표에서 1위를 했습니다.")
+    read_folder(db, folder)
+    s = update_ledger(db, llm)
+    assert s.new_experiences == 0 and s.evidence == 1
+    assert len(llm.prompts) == first_calls + 1          # 새 문단만 보냄
+    assert "동아리 발표에서 1위" in llm.prompts[-1]
+    assert "카페 아르바이트에서" not in llm.prompts[-1]  # 이미 판정한 문단은 다시 안 보냄
+    club = ledger_view(db)["experiences"][0]
+    assert club["sources"] == 2
+    files = {s["file"] for s in experience_detail(db, club["id"])["sources"]}
+    assert files == {"메모1.txt", "자소서.txt"}
+
+
+def test_omitted_paragraph_is_resent_then_flagged(db, tmp_path):
+    read_folder(db, setup_folder(tmp_path))
+    llm = FakeLLM(drop={"아르바이트"})
+    s = update_ledger(db, llm)
+    assert s.unclassified == 1
+    assert len(llm.prompts) == 1 + MAX_TRIES - 1 + 1 or len(llm.prompts) >= 2  # 처음 + 다시 보냄
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts) == MAX_TRIES
+    view = ledger_view(db)
+    assert view["unclassified"] == 1 and view["pending"] == 0
+
+
+def test_user_excluded_paragraph_not_sent_but_boilerplate_is(db, tmp_path):
+    folder = tmp_path / "f"
+    folder.mkdir()
+    write(folder, "a.txt", "※ 개인정보 수집 및 이용에 동의합니다. 동아리 회비도 관리했어요.\n\n서포터즈 기획을 했어요.")
+    read_folder(db, folder)
+    rows = db.execute("SELECT id, excluded, text_clean FROM chunks ORDER BY para_idx").fetchall()
+    assert rows[0]["excluded"] == "boilerplate"
+    set_chunk_excluded(db, rows[1]["id"], True)
+    llm = FakeLLM()
+    update_ledger(db, llm)
+    assert "(안내문으로 분류됨)" in llm.prompts[0] and "동아리 회비" in llm.prompts[0]  # 숨은 경험도 다시 본다
+    assert "서포터즈" not in llm.prompts[0]
+
+
+def test_cache_means_no_second_call(db, tmp_path):
+    read_folder(db, setup_folder(tmp_path))
+    llm = FakeLLM()
+    update_ledger(db, llm)
+    db.execute("DELETE FROM para_verdicts")
+    db.execute("DELETE FROM experience_sources")
+    db.execute("DELETE FROM experiences")
+    db.commit()
+    update_ledger(db, llm)
+    assert len(llm.prompts) == 1
+    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1
+
+
+def test_conflict_is_asked_not_overwritten(db, tmp_path):
+    folder = setup_folder(tmp_path)
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    write(folder, "이력서.txt", "동아리 활동: 회장")
+    read_folder(db, folder)
+    llm = FakeLLM(extra={"투자동아리 기업분석": {"add": {"role": "회장", "period": "2025.03~2025.12"}}})
+    s = update_ledger(db, llm)
+    assert s.conflicts == 1
+    club = ledger_view(db)["experiences"][0]
+    assert club["role"] == "밸류에이션 담당"        # 덮어쓰지 않음
+    assert club["period"] == "2025.03~2025.12"      # 빈 칸은 채움
+    conflict = ledger_view(db)["conflicts"][0]
+    assert (conflict["old_value"], conflict["new_value"]) == ("밸류에이션 담당", "회장")
+    resolve_conflict(db, conflict["id"], use_new=True)
+    assert ledger_view(db)["experiences"][0]["role"] == "회장"
+    assert ledger_view(db)["conflicts"] == []
+
+
+def test_removed_file_keeps_experience_as_orphan(db, tmp_path):
+    folder = setup_folder(tmp_path)
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    (folder / "메모1.txt").unlink()
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    assert {e["status"] for e in ledger_view(db)["experiences"]} == {"orphan"}
+
+
+def test_no_provider_reports_reason(db, tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    read_folder(db, setup_folder(tmp_path))
+    s = update_ledger(db)
+    assert "설치되지 않았어요" in s.error
+    assert pending_paragraphs(db)  # 아무것도 판정되지 않고 남아 있음
+
+
+def test_extract_json_variants():
+    assert extract_json('앞말 {"a": 1} 뒷말') == {"a": 1}
+    assert extract_json('```json\n{"a": [1, 2]}\n```') == {"a": [1, 2]}
+    assert json.dumps(extract_json("[1]")) == "[1]"
+
+
+def test_missing_request_disappears_when_filled(db, tmp_path):
+    folder = setup_folder(tmp_path)
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    cafe = ledger_view(db)["experiences"][1]
+    assert cafe["missing"] == ["기간을 알려 주세요"]
+    write(folder, "알바.txt", "아르바이트 기간은 2024.07~2024.12")
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM(extra={"카페 아르바이트 재고 관리": {"add": {"period": "2024.07~2024.12"}}}))
+    cafe = ledger_view(db)["experiences"][1]
+    assert cafe["period"] == "2024.07~2024.12" and cafe["missing"] == []
+
+
+def test_materials_page_shows_experiences(client, tmp_path, monkeypatch):
+    from app.services.ledger import update as ledger_update
+
+    folder = setup_folder(tmp_path)
+    client.post("/materials/folder", data={"folder": str(folder)})
+    monkeypatch.setattr(ledger_update, "pick_provider", lambda conn, purpose: FakeLLM())
+    r = client.post("/experiences/refresh")
+    assert "경험 2개" in r.text and "투자동아리 기업분석" in r.text and "결과를 숫자로 알려 주세요" in r.text
+    eid = client.app.state.db.execute("SELECT id FROM experiences ORDER BY id").fetchone()[0]
+    r = client.get(f"/experiences/{eid}")
+    assert "근거 문단" in r.text and "메모1.txt" in r.text
+
+
+def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
+    import time
+
+    from app.db.settings import set_setting
+    from app.services.ingest.watch import FolderWatcher
+
+    folder = setup_folder(tmp_path)
+    set_setting(db, "materials.folder", str(folder))
+    db.commit()
+    llm = FakeLLM()
+    w = FolderWatcher(paths.db_path, interval=0.05, quiet=0.1, ledger_quiet=0.3, ledger_provider=llm)
+    w.start()
+    try:
+        end = time.monotonic() + 8
+        while time.monotonic() < end and not db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0]:
+            time.sleep(0.05)
+        assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
+        assert len(llm.prompts) == 1
+    finally:
+        w.stop()

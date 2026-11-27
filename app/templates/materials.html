@@ -7,7 +7,9 @@
 {# 1. 머리말: 현재 상황 한 문장 + 핵심 숫자 강조 #}
 <div class="pagehead">
   <div class="pagehead__text">
-    {% if folder and o.total %}
+    {% if folder and ledger.experiences %}
+    <h1 class="headline">자료 {{ o.read }}개를 읽고 <em>경험 {{ ledger.experiences|length }}개</em>로 정리했어요</h1>
+    {% elif folder and o.total %}
     <h1 class="headline">자료 {{ o.read }}개에서 문단 <em>{{ "{:,}".format(o.paras) }}개</em>를 빠짐없이 모았어요</h1>
     {% elif folder %}
     <h1 class="headline">폴더에 읽을 자료가 아직 없어요</h1>
@@ -72,9 +74,10 @@
       <span class="step__no">3</span><strong>정리하기</strong>
       <small>중복 {{ o.duplicates }}개 · 안내문 {{ o.boilerplate }}개</small>
     </li>
-    <li class="step step--todo">
+    {% set n_exp = ledger.experiences|length %}
+    <li class="step{% if watch.ledger_error or ledger.unclassified %} step--warn{% elif not n_exp and not ledger.evidence %} step--todo{% endif %}">
       <span class="step__no">4</span><strong>경험 카드</strong>
-      <small>AI 연결 후 시작</small>
+      <small>{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif n_exp %}{{ n_exp }}개 · 문단 {{ ledger.evidence + ledger.none }}개 분류{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</small>
     </li>
     <li class="step step--todo">
       <span class="step__no">5</span><strong>찾기 색인</strong>
@@ -103,6 +106,28 @@
       </div>
     </div>
     {% endfor %}
+
+    {% if checks.ledger_error %}
+    <a class="ask ask--link" href="/settings">
+      <p class="ask__q">경험 장부를 만들려면 AI 연결이 필요해요</p>
+      <p class="ask__hint">{{ checks.ledger_error }} 설정에서 연결할 수 있어요.</p>
+    </a>
+    {% endif %}
+
+    {% for c in checks.exp_conflicts %}
+    <a class="ask ask--link" href="/experiences/{{ c.experience_id }}">
+      <p class="ask__q">{{ c.title }} · {{ c.label }}, 자료마다 달라요</p>
+      <div class="ask__opts"><span class="opt"><strong>{{ c.old_value }}</strong><small>지금 장부</small></span>
+        <span class="opt"><strong>{{ c.new_value }}</strong><small>새 자료</small></span></div>
+    </a>
+    {% endfor %}
+
+    {% if checks.unclassified %}
+    <div class="ask">
+      <p class="ask__q">AI가 분류하지 못한 문단 {{ checks.unclassified }}개가 있어요</p>
+      <p class="ask__hint">두 번 보냈는데도 답에서 빠졌어요. 「경험 장부 갱신」을 누르면 다시 보내요.</p>
+    </div>
+    {% endif %}
 
     {% for f in checks.ocr %}
     <a class="ask ask--link" href="/materials/files/{{ f.id }}">
@@ -173,7 +198,37 @@
   </section>
 
   <div class="cols__main">
-    {# 4. 오른쪽: 내 자료 목록 (경험 장부가 생기면 「내 경험」이 이 자리에 온다) #}
+    {# 4. 오른쪽: 내 경험 (피그마 T-01) + 내 자료 목록 #}
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">내 경험 {{ ledger.experiences|length }}개</h2>
+        <form method="post" action="/experiences/refresh"><button class="btn btn--ghost" type="submit">경험 장부 갱신</button></form>
+      </div>
+      {% if not ledger.experiences %}
+      <p class="muted">{% if ledger.pending %}문단 {{ ledger.pending }}개를 AI가 읽고 경험으로 정리할 차례예요.{% else %}아직 정리된 경험이 없어요.{% endif %}</p>
+      {% endif %}
+      <ul class="rows{% if ledger.experiences|length > 6 %} is-collapsed{% endif %}" id="exps">
+        {% for e in ledger.experiences %}
+        <li>
+          <a class="item" href="/experiences/{{ e.id }}">
+            <span class="item__avatar">{{ e.initial }}</span>
+            <span class="item__body">
+              <strong>{{ e.title }}</strong>
+              <small>{{ [e.role, e.metrics or e.result]|select|join(" · ") or "근거 문단 " ~ e.sources ~ "개" }}</small>
+              {% if e.status == "orphan" %}<span class="item__note is-gray">근거 파일이 폴더에서 사라졌어요</span>
+              {% elif e.open_conflicts %}<span class="item__note is-warn">자료마다 다른 값이 있어요</span>
+              {% elif e.missing %}<span class="item__note is-warn">{{ e.missing[0] }}{% if e.missing|length > 1 %} (외 {{ e.missing|length - 1 }}개){% endif %}</span>
+              {% else %}<span class="item__note is-ok">다 채워졌어요</span>{% endif %}
+            </span>
+            <span class="item__tags">{% for t in e.tags[:2] %}<span class="chip">{{ t }}</span>{% endfor %}</span>
+            <span class="item__chev">›</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if ledger.experiences|length > 6 %}<button class="more" type="button" data-toggle="exps">{{ ledger.experiences|length }}개 모두 보기</button>{% endif %}
+    </section>
+
     <section class="card">
       <div class="card__head">
         <h2 class="card__title">내 자료 {{ o.total }}개</h2>
@@ -231,12 +286,12 @@
   // 접힌 목록 펼치기
   document.querySelectorAll("[data-toggle]").forEach(btn => {
     btn.addEventListener("click", () => {
-      const list = btn.dataset.toggle === "files" ? document.getElementById("files") : document.querySelector(".kv");
+      const list = btn.dataset.toggle === "kv" ? document.querySelector(".kv") : document.getElementById(btn.dataset.toggle);
       const open = list.classList.toggle("is-collapsed") === false;
-      btn.textContent = open ? "접기" : (btn.dataset.toggle === "files" ? "전체 보기" : btn.dataset.label || "모두 보기");
+      btn.textContent = open ? "접기" : btn.dataset.label;
     });
   });
-  document.querySelectorAll("[data-toggle=kv]").forEach(b => b.dataset.label = b.textContent);
+  document.querySelectorAll("[data-toggle]").forEach(b => b.dataset.label = b.textContent);
   // 가려 둔 값은 눌러야 보여요
   document.querySelectorAll(".reveal").forEach(b => b.addEventListener("click", () => {
     b.textContent = b.textContent === b.dataset.value ? "{{ PRIVATE_NOTE }}" : b.dataset.value;
@@ -273,7 +328,7 @@
   setInterval(async () => {
     try {
       const s = await (await fetch("/materials/status")).json();
-      const w = LABEL[s.status] || LABEL.off;
+      const w = s.ledger === "running" ? ["경험 장부를 정리하고 있어요", "is-busy"] : (LABEL[s.status] || LABEL.off);
       badge.textContent = w[0];
       badge.className = "watch " + w[1];
       if (s.version !== version && !typing()) location.reload();

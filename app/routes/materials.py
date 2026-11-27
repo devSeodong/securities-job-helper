@@ -20,6 +20,7 @@ from app.services.ingest.pipeline import (
     warning_files,
 )
 from app.services.ingest.inbox import InboxError, save_image, save_memo
+from app.services.ledger.update import ledger_view
 from app.services.profile import store as profile_store
 
 router = APIRouter()
@@ -73,7 +74,14 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         "warnings": warning_files(conn),
         "unsupported": overview["unsupported"],
     }
-    checks["count"] = sum(len(v) for k, v in checks.items() if k != "unsupported") + (1 if checks["unsupported"] else 0)
+    ledger = ledger_view(conn)
+    watch = request.app.state.watcher.state()
+    checks["exp_conflicts"] = ledger["conflicts"]
+    checks["unclassified"] = ledger["unclassified"]
+    checks["ledger_error"] = watch.get("ledger_error")
+    checks["count"] = (sum(len(v) for k, v in checks.items() if isinstance(v, list) and k != "unsupported")
+                       + (1 if checks["unsupported"] else 0) + (1 if checks["unclassified"] else 0)
+                       + (1 if checks["ledger_error"] else 0))
     all_t, sent_t = overview["all_tokens"], overview["tokens"]
     overview["saved_pct"] = round(100 * (all_t - sent_t) / all_t) if all_t else 0
     return templates.TemplateResponse(
@@ -81,7 +89,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         "materials.html",
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
-            "profile": profile, "checks": checks, "watch": request.app.state.watcher.state(),
+            "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
         },
     )
 

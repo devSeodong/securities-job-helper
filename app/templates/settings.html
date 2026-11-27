@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}설정 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1></div></div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+<section class="card">
+  <div class="card__head"><h2 class="card__title">AI 연결</h2></div>
+  <p class="muted">동생이 쓰는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.</p>
+  <ul class="rows">
+    {% for a in ais %}
+    <li class="item">
+      <span class="item__avatar">{{ a.label[:1] }}</span>
+      <span class="item__body">
+        <strong>{{ a.label }}</strong>
+        <span class="item__note {{ 'is-ok' if a.logged_in else ('is-gray' if a.name == 'gpt' else 'is-warn') }}">{{ a.note }}</span>
+      </span>
+      {% if a.name != "gpt" %}
+        {% if not a.installed %}
+        <form method="post" action="/settings/ai/{{ a.name }}/install"><button class="btn btn--weak" type="submit">설치하기</button></form>
+        {% elif not a.logged_in %}
+        <form method="post" action="/settings/ai/{{ a.name }}/login"><button class="btn btn--primary" type="submit">로그인</button></form>
+        {% else %}
+        <form method="post" action="/settings/ai/{{ a.name }}/login"><button class="btn btn--ghost" type="submit">다시 로그인</button></form>
+        {% endif %}
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="card">
+  <div class="card__head"><h2 class="card__title">경험 장부</h2></div>
+  <form method="post" action="/settings/ledger" class="memo">
+    <label class="switchrow"><input type="radio" name="auto" value="1" {% if ledger_auto %}checked{% endif %}> 폴더가 바뀌고 1~2분 잠잠해지면 자동으로 반영</label>
+    <label class="switchrow"><input type="radio" name="auto" value="0" {% if not ledger_auto %}checked{% endif %}> 내가 「경험 장부 갱신」을 누를 때만 반영</label>
+    <label class="switchrow">장부를 만드는 AI
+      <select class="input select" name="provider">
+        <option value="" {% if not ledger_provider %}selected{% endif %}>알아서 (Claude 먼저)</option>
+        <option value="claude" {% if ledger_provider == "claude" %}selected{% endif %}>Claude</option>
+        <option value="gemini" {% if ledger_provider == "gemini" %}selected{% endif %}>Gemini</option>
+      </select>
+    </label>
+    <div><button class="btn btn--primary" type="submit">저장</button></div>
+  </form>
+</section>
+{% endblock %}
