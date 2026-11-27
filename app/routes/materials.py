@@ -4,39 +4,87 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.pipeline import (
     file_detail,
+    has_changes,
     materials_overview,
     read_folder,
     set_chunk_excluded,
     set_send_raw,
+    warning_files,
 )
+from app.services.ingest.inbox import InboxError, save_image, save_memo
 from app.services.profile import store as profile_store
 
 router = APIRouter()
 FOLDER_KEY = "materials.folder"
 
 
+# 기본 정보 중 화면에서도 가려 두는 항목 (눌러야 보여요)
+PRIVATE_KEYS = {"phone", "email", "address", "birth", "rrn"}
+KIND_LABEL = {"pdf": "PDF", "docx": "워드", "hwpx": "한글", "hwp": "한글", "image": "사진", "etc": "문서"}
+STATUS_ORDER = {"ocr_check": 0, "error": 0, "new": 1, "read": 2}
+
+
+def _decorate_files(files: list[dict], folder: str | None) -> list[dict]:
+    by_id = {f["id"]: f for f in files}
+    root = Path(folder) if folder else None
+    for f in files:
+        suffix = f["name"].rsplit(".", 1)[-1].lower() if "." in f["name"] else ""
+        f["kind_label"] = {"xlsx": "엑셀", "pptx": "PPT", "txt": "메모", "md": "메모"}.get(suffix, KIND_LABEL.get(f["kind"], "문서"))
+        f["title"] = f["name"].rsplit(".", 1)[0] if "." in f["name"] else f["name"]
+        # 날짜로 시작하는 메모(2026-11-20_…)는 날짜 뒤 첫 글자를 쓴다
+        f["initial"] = next((ch for ch in f["title"] if ch.isalpha()), "?")
+        try:
+            parts = Path(f["path"]).relative_to(root).parts[:-1] if root else ()
+        except ValueError:
+            parts = ()
+        f["subfolder"] = parts[0] if parts and parts[0] != f["kind_label"] else None
+        orig = by_id.get(f["dup_of_id"]) if f["dup_of_id"] else None
+        f["dup_name"] = orig["name"] if orig else None
+        f["ratio"] = round(100 * f["sent_chars"] / f["raw_chars"]) if f["raw_chars"] else None
+    files.sort(key=lambda f: (f["dup_of_id"] is not None, STATUS_ORDER.get(f["status"], 1), f["name"]))
+    return files
+
+
 def _page(request: Request, message: str | None = None, error: str | None = None) -> HTMLResponse:
     conn = request.app.state.db
     overview = materials_overview(conn)
     folder = get_setting(conn, FOLDER_KEY)
+    overview["files"] = _decorate_files(overview["files"], folder)
     page = dict(nav_page("/materials"))
-    if folder and overview["total"]:
-        page["headline"] = f"자료 {overview['read']}개를 읽었어요"
+    profile = profile_store.profile_view(conn)
+    for f in profile["fields"]:
+        f["private"] = f["key"] in PRIVATE_KEYS
+    checks = {
+        "conflicts": profile["conflicts"],
+        "ocr": [f for f in overview["files"] if f["status"] == "ocr_check" and not f["dup_of_id"]],
+        "errors": [f for f in overview["files"] if f["status"] == "error" and not f["dup_of_id"]],
+        "warnings": warning_files(conn),
+        "unsupported": overview["unsupported"],
+    }
+    checks["count"] = sum(len(v) for k, v in checks.items() if k != "unsupported") + (1 if checks["unsupported"] else 0)
+    all_t, sent_t = overview["all_tokens"], overview["tokens"]
+    overview["saved_pct"] = round(100 * (all_t - sent_t) / all_t) if all_t else 0
     return templates.TemplateResponse(
         request,
         "materials.html",
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
-            "profile": profile_store.profile_view(conn),
+            "profile": profile, "checks": checks, "watch": request.app.state.watcher.state(),
         },
     )
+
+
+@router.get("/materials/status")
+def status(request: Request) -> JSONResponse:
+    """화면이 몇 초마다 묻는다. version 이 바뀌면 새로 읽은 게 있다는 뜻이라 화면을 새로 그린다."""
+    return JSONResponse(request.app.state.watcher.state())
 
 
 @router.get("/materials", response_class=HTMLResponse)
@@ -65,6 +113,9 @@ def rescan(request: Request):
         s = read_folder(conn, Path(folder))
     except FileNotFoundError as e:
         return _page(request, error=str(e))
+    if has_changes(s):
+        request.app.state.watcher.mark_changed()
+    request.app.state.watcher.poke()
     parts = [f"새로 읽은 파일 {s.read}개"]
     if s.scan.unsupported:
         parts.append(f"읽을 수 없는 형식 {len(s.scan.unsupported)}개")
@@ -123,3 +174,45 @@ def include_chunk(request: Request, chunk_id: int):
 def toggle_send_raw(request: Request, file_id: int, on: int = Form(...)):
     set_send_raw(request.app.state.db, file_id, bool(on))
     return RedirectResponse(f"/materials/files/{file_id}", status_code=303)
+
+
+def _read_after_add(request: Request, what: str) -> RedirectResponse:
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if has_changes(read_folder(conn, Path(folder))):
+        request.app.state.watcher.mark_changed()
+    request.app.state.flash = what
+    return RedirectResponse("/materials", status_code=303)
+
+
+@router.post("/materials/memo")
+def add_memo(request: Request, title: str = Form(""), body: str = Form("")):
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 메모는 그 폴더에 저장돼요.")
+    try:
+        path = save_memo(Path(folder), title, body)
+    except InboxError as e:
+        return _page(request, error=str(e))
+    return _read_after_add(request, f"메모를 폴더에 저장하고 읽었어요: {path.parent.name}/{path.name}")
+
+
+@router.post("/materials/photos")
+async def add_photos(request: Request, files: list[UploadFile] = File(...)):
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 사진은 그 폴더에 저장돼요.")
+    saved, errors = [], []
+    for f in files:
+        try:
+            saved.append(save_image(Path(folder), f.filename or "image.png", await f.read()))
+        except InboxError as e:
+            errors.append(str(e))
+    if not saved:
+        return _page(request, error=" ".join(errors) or "넣은 사진이 없어요.")
+    msg = f"사진 {len(saved)}장을 폴더의 사진/ 에 저장했어요. 글자 인식(OCR)을 붙이면 내용도 읽어요."
+    if errors:
+        msg += " 못 넣은 파일: " + " ".join(errors)
+    return _read_after_add(request, msg)

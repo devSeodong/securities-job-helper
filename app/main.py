@@ -19,13 +19,15 @@ from fastapi.staticfiles import StaticFiles
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import open_db
 from app.routes import materials, pages
+from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
 PORT_FILE = "port.txt"
 HEALTH_PATH = "/healthz"
 
 
-def create_app(paths: Paths | None = None) -> FastAPI:
+def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
+    """watch=False 면 폴더 자동 감시를 켜지 않는다(테스트용). 「다시 읽기」는 그대로 동작한다."""
     paths = paths or Paths(default_data_dir())
 
     @asynccontextmanager
@@ -33,9 +35,14 @@ def create_app(paths: Paths | None = None) -> FastAPI:
         app.state.db = open_db(paths)
         app.state.paths = paths
         app.state.flash = None
+        # 켤 때 따라잡기 + 켜진 동안 감시. 별도 DB 연결로 백그라운드에서 읽는다.
+        app.state.watcher = FolderWatcher(paths.db_path)
+        if watch:
+            app.state.watcher.start()
         try:
             yield
         finally:
+            app.state.watcher.stop()
             app.state.db.close()
 
     app = FastAPI(title="증권사 취업 도우미", lifespan=lifespan, docs_url=None, redoc_url=None)

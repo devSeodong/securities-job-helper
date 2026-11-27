@@ -1,35 +1,43 @@
 {% extends "base.html" %}
 {% block title %}{{ d.file.name }} · 내 자료{% endblock %}
 {% block content %}
-<p><a class="link muted" href="/materials">← 내 자료</a></p>
-<h1 class="headline">문단 {{ d.chunks|length }}개 중 {{ d.sent_count }}개를 AI에 보내요</h1>
+<a class="back" href="/materials">‹ 내 자료</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">문단 {{ d.chunks|length }}개 중 <em>{{ d.sent_count }}개</em>를 AI에 보내요</h1>
+    <p class="sub">{{ d.file.name }} · 안 보내는 문단도 지우지 않고 남겨 둬요</p>
+  </div>
+</div>
 
 {% if d.warnings %}
-<p class="notice notice--warn">안 보내는 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있어요. 아래에서 확인해 주세요.</p>
+<p class="notice notice--warn">안 보내는 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있어요. 노란 문단을 확인해 주세요.</p>
 {% endif %}
 
 <section class="card stats">
-  <div><span class="stat__label">텍스트 사본</span><strong class="stat__value">{{ "{:,}".format(d.file.raw_chars) }}자</strong></div>
-  <div><span class="stat__label">AI에 보내는 글자</span><strong class="stat__value">{{ "{:,}".format(d.file.sent_chars) }}자</strong></div>
+  <div><span class="stat__label">텍스트 사본</span><strong class="stat__value">{{ "{:,}".format(d.file.raw_chars or 0) }}자</strong></div>
+  <div><span class="stat__label">AI에 보내는 글자</span><strong class="stat__value">{{ "{:,}".format(d.file.sent_chars or 0) }}자</strong></div>
   <div><span class="stat__label">보내는 비율</span><strong class="stat__value">{{ d.kept_ratio }}%</strong></div>
   <div><span class="stat__label">안 보내는 문단</span><strong class="stat__value">{{ d.excluded_count }}개</strong></div>
 </section>
 
-<section class="card stack">
-  <div class="row row--between">
+<section class="card switch">
+  <div>
     <h2 class="card__title">정제 없이 원문 그대로 보내기</h2>
-    <form method="post" action="/materials/files/{{ d.file.id }}/send-raw">
-      <input type="hidden" name="on" value="{{ 0 if d.file.send_raw else 1 }}">
-      <button class="btn {{ 'btn--primary' if d.file.send_raw else 'btn--weak' }}" type="submit">{{ "켜짐" if d.file.send_raw else "꺼짐" }}</button>
-    </form>
+    <p class="muted">켜면 안내문으로 분류된 문단까지 모두 AI에 보내요. 개인정보는 그대로 가려요.</p>
   </div>
-  <p class="muted">켜면 안내문으로 분류된 문단까지 모두 AI에 보내요. 개인정보는 그대로 가려요.</p>
+  <form method="post" action="/materials/files/{{ d.file.id }}/send-raw">
+    <input type="hidden" name="on" value="{{ 0 if d.file.send_raw else 1 }}">
+    <button class="btn {{ 'btn--primary' if d.file.send_raw else 'btn--weak' }}" type="submit">{{ "켜짐" if d.file.send_raw else "꺼짐" }}</button>
+  </form>
 </section>
 
-<section class="card stack">
-  <h2 class="card__title">문단</h2>
-  <p class="muted">회색 문단은 AI에 보내지 않지만 지우지 않았어요. 잘못 빠졌으면 「보내기」를 눌러 주세요.</p>
-  <ol class="paras">
+<section class="card">
+  <div class="card__head">
+    <h2 class="card__title">문단</h2>
+    {% if d.excluded_count %}<button class="btn btn--ghost" type="button" id="toggle-excluded">안 보내는 문단 {{ d.excluded_count }}개 보기</button>{% endif %}
+  </div>
+  <p class="muted">잘못 빠진 문단은 「보내기」를 눌러 주세요. 다시 읽어도 내 선택은 그대로예요.</p>
+  <ol class="paras{% if d.excluded_count %} is-collapsed{% endif %}" id="paras">
     {% for c in d.chunks %}
     <li id="c{{ c.id }}" class="para{% if c.excluded %} para--excluded{% endif %}{% if c in d.warnings %} para--warn{% endif %}">
       <div class="para__text">{{ c.text_clean }}</div>
@@ -48,10 +56,23 @@
   </ol>
 </section>
 
-<section class="card stack">
+<section class="card">
   <details>
     <summary class="card__title">텍스트 사본 보기 (가리기 전 원문, 내 PC에만 있어요)</summary>
     <pre class="textcopy">{{ d.text_copy }}</pre>
   </details>
 </section>
+<script>
+(() => {
+  const btn = document.getElementById("toggle-excluded");
+  const list = document.getElementById("paras");
+  if (!btn) return;
+  const label = btn.textContent;
+  // 방금 누른 문단으로 돌아온 경우엔 펼쳐 둔다
+  if (location.hash && document.querySelector(location.hash + ".para--excluded")) list.classList.remove("is-collapsed");
+  const sync = () => btn.textContent = list.classList.contains("is-collapsed") ? label : "안 보내는 문단 접기";
+  sync();
+  btn.addEventListener("click", () => { list.classList.toggle("is-collapsed"); sync(); });
+})();
+</script>
 {% endblock %}

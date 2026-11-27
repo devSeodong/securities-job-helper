@@ -1,90 +1,267 @@
 {% extends "base.html" %}
 {% block title %}내 자료 · 증권사 취업 도우미{% endblock %}
-{% set STATUS = {"read": ("읽음", "tag--green"), "new": ("대기", "tag--gray"), "ocr_check": ("글자 인식 필요", "tag--orange"), "error": ("읽지 못함", "tag--red")} %}
+{% set WATCH = {"watching": ("폴더를 지켜보고 있어요", "is-on"), "reading": ("바뀐 파일을 읽고 있어요", "is-busy"), "error": ("폴더를 읽다 멈췄어요", "is-error"), "off": ("자동 감시 꺼짐", "")} %}
+{% set PRIVATE_NOTE = "가려서 보관해요" %}
 {% block content %}
-<h1 class="headline">{{ page.headline }}</h1>
 
-{% if message %}<p class="notice">{{ message }}</p>{% endif %}
-{% if error %}<p class="notice notice--error">{{ error }}</p>{% endif %}
-
-<section class="card stack">
-  <h2 class="card__title">취업 폴더</h2>
-  <form method="post" action="/materials/folder" class="row">
-    <input class="input" name="folder" value="{{ folder or '' }}" placeholder="예: D:\취업자료" required>
-    <button class="btn btn--primary" type="submit">{{ "폴더 바꾸기" if folder else "이 폴더 읽기" }}</button>
-  </form>
-  {% if folder %}
-  <form method="post" action="/materials/rescan">
-    <button class="btn btn--weak" type="submit">폴더 다시 읽기</button>
-  </form>
-  <p class="muted">원본 파일은 바꾸지 않아요. 바뀐 파일만 다시 읽어요.</p>
-  {% endif %}
-</section>
-
-{% if o.total %}
-<section class="card stats stats--5">
-  <div><span class="stat__label">읽은 자료</span><strong class="stat__value">{{ o.read }}개</strong></div>
-  <div><span class="stat__label">같은 내용이라 건너뜀</span><strong class="stat__value">{{ o.duplicates }}개</strong></div>
-  <div><span class="stat__label">AI에 보낼 분량</span><strong class="stat__value">약 {{ "{:,}".format(o.tokens) }}토큰</strong></div>
-  <div><span class="stat__label">안 보내는 문단 (지우지 않음)</span><strong class="stat__value">{{ o.excluded }}개</strong></div>
-  <div><span class="stat__label">개인정보를 가린 문단</span><strong class="stat__value">{{ o.masked }}개</strong></div>
-</section>
-
-{% if profile.conflicts %}
-<section class="card stack">
-  <h2 class="card__title">확인이 필요해요 <span class="tag tag--orange">{{ profile.conflicts|length }}</span></h2>
-  <p class="muted">파일마다 값이 달라요. 맞는 값을 골라 주세요.</p>
-  {% for c in profile.conflicts %}
-  <div class="choice">
-    <span class="choice__label">{{ c.label }}</span>
-    {% for opt in c.options %}
-    <form method="post" action="/profile-fields/{{ opt.id }}/confirm">
-      <button class="btn btn--weak choice__btn" type="submit">{{ opt.display }}<small>{{ opt.source }}</small></button>
-    </form>
-    {% endfor %}
+{# 1. 머리말: 현재 상황 한 문장 + 핵심 숫자 강조 #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    {% if folder and o.total %}
+    <h1 class="headline">자료 {{ o.read }}개에서 문단 <em>{{ "{:,}".format(o.paras) }}개</em>를 빠짐없이 모았어요</h1>
+    {% elif folder %}
+    <h1 class="headline">폴더에 읽을 자료가 아직 없어요</h1>
+    {% else %}
+    <h1 class="headline">{{ page.headline }}</h1>
+    {% endif %}
+    {% if folder %}
+    {% set w = WATCH.get(watch.status, WATCH.off) %}
+    <span id="watch" class="watch {{ w[1] }}" title="{{ folder }}">{{ w[0] }}</span>
+    {% else %}
+    <p class="sub">{{ page.sub }}</p>
+    {% endif %}
   </div>
-  {% endfor %}
-</section>
-{% endif %}
+  {% if folder %}
+  <div class="pagehead__actions">
+    <details class="pop">
+      <summary class="btn btn--white">폴더 바꾸기</summary>
+      <form method="post" action="/materials/folder" class="pop__body stack">
+        <input class="input" name="folder" value="{{ folder }}" required>
+        <button class="btn btn--primary" type="submit">이 폴더 읽기</button>
+      </form>
+    </details>
+    <form method="post" action="/materials/rescan"><button class="btn btn--white" type="submit">폴더 다시 읽기</button></form>
+  </div>
+  {% endif %}
+</div>
 
-{% if profile.fields %}
-<section class="card stack">
-  <h2 class="card__title">확인된 정보</h2>
-  <p class="muted">양식 채울 때만 쓰고 AI에는 보내지 않아요.</p>
-  <dl class="facts">
-    {% for f in profile.fields %}
-    <dt>{{ f.label }}</dt>
-    <dd>{{ f.display }}{% if f.confirmed %} <span class="tag tag--blue">직접 고름</span>{% endif %}</dd>
-    {% endfor %}
-  </dl>
-</section>
-{% endif %}
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if error %}<p class="toast toast--error">{{ error }}</p>{% endif %}
 
+{% if not folder %}
 <section class="card stack">
-  <h2 class="card__title">파일</h2>
-  <ul class="list">
-    {% for f in o.files %}
-    <li class="list__row">
-      <a class="list__main link" href="/materials/files/{{ f.id }}">{{ f.name }}</a>
-      <span class="muted">{{ f.name.rsplit('.', 1)[-1]|upper }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% if f.excluded_count %} (안 보냄 {{ f.excluded_count }}){% endif %}{% endif %}{% if f.raw_chars %} · 보내는 비율 {{ (100 * f.sent_chars / f.raw_chars)|round|int }}%{% endif %}</span>
-      {% if f.dup_of_id %}
-        <span class="tag tag--gray">중복</span>
-      {% else %}
-        {% set s = STATUS.get(f.status, (f.status, "tag--gray")) %}
-        <span class="tag {{ s[1] }}">{{ s[0] }}</span>
-      {% endif %}
+  <h2 class="card__title">취업 준비 자료가 있는 폴더를 알려 주세요</h2>
+  <p class="muted">이력서, 자소서, 성적표, 메모, 사진까지 폴더째 읽어요. 하위 폴더도 다 봐요.</p>
+  <form method="post" action="/materials/folder" class="row">
+    <input class="input" name="folder" placeholder="예: D:\취업준비" required>
+    <button class="btn btn--primary" type="submit">이 폴더 읽기</button>
+  </form>
+</section>
+{% else %}
+
+{# 2. AI에 보내는 양 + 정제 5단계 #}
+{% set ls = o.last_scan or {} %}
+{% set fresh = (ls.added or 0) + (ls.changed or 0) %}
+<section class="card summary">
+  <div class="summary__amount">
+    <span class="label">AI에 보내는 양</span>
+    <strong class="amount">{{ "{:,}".format(o.all_tokens) }} → <em>{{ "{:,}".format(o.tokens) }}</em> 토큰</strong>
+    <span class="good">{% if o.saved_pct %}{{ o.saved_pct }}% 줄였어요 · {% endif %}1~3단계는 AI 없이 PC에서 처리</span>
+  </div>
+  <ol class="steps">
+    <li class="step">
+      <span class="step__no">1</span><strong>바뀐 파일만 읽기</strong>
+      <small>{% if not ls %}아직 안 읽음{% elif fresh %}{{ fresh }}개만 새로 읽음{% else %}바뀐 파일 없음{% endif %}</small>
     </li>
+    {% set attention = o.ocr_check + o.errors %}
+    <li class="step{% if attention %} step--warn{% endif %}">
+      <span class="step__no">2</span><strong>글자 뽑기</strong>
+      <small>{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% else %}{{ o.read }}개 모두 읽음{% endif %}</small>
+    </li>
+    <li class="step">
+      <span class="step__no">3</span><strong>정리하기</strong>
+      <small>중복 {{ o.duplicates }}개 · 안내문 {{ o.boilerplate }}개</small>
+    </li>
+    <li class="step step--todo">
+      <span class="step__no">4</span><strong>경험 카드</strong>
+      <small>AI 연결 후 시작</small>
+    </li>
+    <li class="step step--todo">
+      <span class="step__no">5</span><strong>찾기 색인</strong>
+      <small>경험 카드 다음</small>
+    </li>
+  </ol>
+</section>
+
+<div class="cols">
+  {# 3. 왼쪽: 확인이 필요해요 + 확인된 정보 #}
+  <section class="card cols__side">
+    <div class="card__head">
+      <h2 class="card__title">확인이 필요해요</h2>
+      {% if checks.count %}<span class="tag tag--orange">{{ checks.count }}개</span>{% endif %}
+    </div>
+
+    {% for c in checks.conflicts %}
+    <div class="ask">
+      <p class="ask__q">{{ c.label }}, 파일마다 달라요. 어느 쪽이 맞나요?</p>
+      <div class="ask__opts">
+        {% for opt in c.options %}
+        <form method="post" action="/profile-fields/{{ opt.id }}/confirm">
+          <button class="opt" type="submit"><strong>{{ opt.display }}</strong><small>{{ opt.source }}</small></button>
+        </form>
+        {% endfor %}
+      </div>
+    </div>
     {% endfor %}
-  </ul>
-</section>
-{% if o.unsupported %}
-<section class="card stack">
-  <h2 class="card__title">읽을 수 없는 형식 <span class="tag tag--red">{{ o.unsupported|length }}</span></h2>
-  <p class="muted">아래 파일은 아직 읽지 못해요. PDF나 워드로 저장해서 폴더에 넣어 주면 읽을 수 있어요.</p>
-  <ul class="list">
-    {% for name in o.unsupported %}<li class="list__row"><span class="list__main">{{ name }}</span></li>{% endfor %}
-  </ul>
-</section>
-{% endif %}
+
+    {% for f in checks.ocr %}
+    <a class="ask ask--link" href="/materials/files/{{ f.id }}">
+      <p class="ask__q">글자 인식이 필요해요</p>
+      <p class="ask__file">{{ f.name }}</p>
+      <p class="ask__hint">스캔본이나 사진이라 글자를 바로 못 뽑았어요. 글자 인식을 붙이면 자동으로 읽어요.</p>
+    </a>
+    {% endfor %}
+
+    {% for f in checks.errors %}
+    <a class="ask ask--link" href="/materials/files/{{ f.id }}">
+      <p class="ask__q">이 파일을 열지 못했어요</p>
+      <p class="ask__file">{{ f.name }}</p>
+      <p class="ask__hint">암호가 걸렸거나 손상된 파일일 수 있어요. 다시 저장해서 넣어 주세요.</p>
+    </a>
+    {% endfor %}
+
+    {% for w in checks.warnings %}
+    <a class="ask ask--link" href="/materials/files/{{ w.id }}">
+      <p class="ask__q">뺀 문단 {{ w.count }}개가 경험일 수도 있어요</p>
+      <p class="ask__file">{{ w.name }}</p>
+      <p class="ask__hint">안내문으로 보고 AI에 안 보내기로 한 문단이에요. 눌러서 확인해 주세요.</p>
+    </a>
+    {% endfor %}
+
+    {% if checks.unsupported %}
+    <details class="ask">
+      <summary class="ask__q">아직 못 읽는 형식 {{ checks.unsupported|length }}개가 있어요</summary>
+      <p class="ask__hint">PDF나 워드로 저장해서 폴더에 넣어 주면 읽을 수 있어요.</p>
+      <ul class="plain">{% for name in checks.unsupported %}<li>{{ name }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+
+    {% if not checks.count %}<p class="muted">지금은 확인할 게 없어요.</p>{% endif %}
+
+    {% if profile.fields %}
+    <h3 class="subhead">확인된 정보</h3>
+    <dl class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
+      {% for f in profile.fields %}
+      <div class="kv__row">
+        <dt>{{ f.label }}</dt>
+        <dd>
+          {% if f.private %}<button class="reveal" type="button" data-value="{{ f.display }}">{{ PRIVATE_NOTE }}</button>
+          {% else %}{{ f.display }}{% endif %}
+          {% if f.confirmed %}<span class="tag tag--blue">직접 고름</span>{% endif %}
+        </dd>
+      </div>
+      {% endfor %}
+    </dl>
+    {% if profile.fields|length > 8 %}<button class="more" type="button" data-toggle="kv">{{ profile.fields|length }}개 모두 보기</button>{% endif %}
+    {% endif %}
+  </section>
+
+  <div class="cols__main">
+    {# 4. 오른쪽: 내 자료 목록 (경험 장부가 생기면 「내 경험」이 이 자리에 온다) #}
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">내 자료 {{ o.total }}개</h2>
+        {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" data-toggle="files">전체 보기</button>{% endif %}
+      </div>
+      <ul class="rows{% if o.files|length > 6 %} is-collapsed{% endif %}" data-collapse id="files">
+        {% for f in o.files %}
+        <li>
+          <a class="item" href="/materials/files/{{ f.id }}">
+            <span class="item__avatar">{{ f.initial }}</span>
+            <span class="item__body">
+              <strong>{{ f.title }}</strong>
+              <small>{{ f.kind_label }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% endif %}{% if f.excluded_count %} · 안 보냄 {{ f.excluded_count }}개{% endif %}</small>
+              {% if f.dup_of_id %}<span class="item__note is-gray">같은 내용이 있어 건너뛰었어요{% if f.dup_name %} · {{ f.dup_name }}{% endif %}</span>
+              {% elif f.status == "ocr_check" %}<span class="item__note is-warn">글자 인식이 필요해요</span>
+              {% elif f.status == "error" %}<span class="item__note is-error">열지 못했어요</span>
+              {% elif f.status == "new" %}<span class="item__note is-gray">읽는 중이에요</span>
+              {% else %}<span class="item__note is-ok">다 읽었어요{% if f.ratio is not none %} · AI에 {{ f.ratio }}% 보내요{% endif %}</span>{% endif %}
+            </span>
+            <span class="item__tags">
+              {% if f.subfolder %}<span class="chip">{{ f.subfolder }}</span>{% endif %}
+              <span class="chip">{{ f.kind_label }}</span>
+            </span>
+            <span class="item__chev">›</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {# 5. 바로 넣기: 메모·사진을 폴더에 파일로 저장하고 바로 읽는다 #}
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">바로 넣기</h2></div>
+      <p class="muted">메모와 사진은 취업 폴더의 메모/ · 사진/ 에 파일로 저장되고 바로 읽혀요.</p>
+      <form method="post" action="/materials/memo" class="memo">
+        <input class="input" name="title" placeholder="제목 (예: 동아리 회계 정리한 일)">
+        <textarea class="input textarea" name="body" rows="4" placeholder="생각난 경험을 적어 주세요. 날짜, 숫자, 내가 한 일을 적으면 더 좋아요." required></textarea>
+        <div><button class="btn btn--primary" type="submit">메모 저장</button></div>
+      </form>
+      <form id="photo-form" method="post" action="/materials/photos" enctype="multipart/form-data">
+        <label id="dropzone" class="dropzone">
+          <input id="photo-input" type="file" name="files" accept="image/*" multiple hidden>
+          <strong>사진을 끌어다 놓거나 Ctrl+V로 붙여넣기</strong>
+          <span class="muted">눌러서 고를 수도 있어요 · PNG, JPG, HEIC</span>
+        </label>
+      </form>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  // 접힌 목록 펼치기
+  document.querySelectorAll("[data-toggle]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const list = btn.dataset.toggle === "files" ? document.getElementById("files") : document.querySelector(".kv");
+      const open = list.classList.toggle("is-collapsed") === false;
+      btn.textContent = open ? "접기" : (btn.dataset.toggle === "files" ? "전체 보기" : btn.dataset.label || "모두 보기");
+    });
+  });
+  document.querySelectorAll("[data-toggle=kv]").forEach(b => b.dataset.label = b.textContent);
+  // 가려 둔 값은 눌러야 보여요
+  document.querySelectorAll(".reveal").forEach(b => b.addEventListener("click", () => {
+    b.textContent = b.textContent === b.dataset.value ? "{{ PRIVATE_NOTE }}" : b.dataset.value;
+  }));
+
+  // 사진 넣기: 끌어다 놓기 · 붙여넣기 · 고르기
+  const form = document.getElementById("photo-form");
+  const input = document.getElementById("photo-input");
+  const zone = document.getElementById("dropzone");
+  function send(files) {
+    const images = [...files].filter(f => f.type.startsWith("image/"));
+    if (!images.length) return;
+    const dt = new DataTransfer();
+    images.forEach(f => dt.items.add(f));
+    input.files = dt.files;
+    zone.classList.add("is-busy");
+    form.submit();
+  }
+  input.addEventListener("change", () => send(input.files));
+  zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("is-over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+  zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("is-over"); send(e.dataTransfer.files); });
+  document.addEventListener("paste", e => {
+    if (e.target.closest("textarea, input")) return;
+    const files = [...e.clipboardData.items].filter(i => i.kind === "file").map(i => i.getAsFile());
+    if (files.length) { e.preventDefault(); send(files); }
+  });
+
+  // 폴더 감시: 새로 읽은 게 있으면 화면을 다시 그린다. 메모를 쓰는 중이면 기다린다.
+  const LABEL = {{ WATCH|tojson }};
+  const version = {{ watch.version }};
+  const badge = document.getElementById("watch");
+  const typing = () => [...document.querySelectorAll("textarea, input[name=title]")].some(el => el.value.trim());
+  setInterval(async () => {
+    try {
+      const s = await (await fetch("/materials/status")).json();
+      const w = LABEL[s.status] || LABEL.off;
+      badge.textContent = w[0];
+      badge.className = "watch " + w[1];
+      if (s.version !== version && !typing()) location.reload();
+    } catch (_) { /* 앱이 꺼졌으면 조용히 둔다 */ }
+  }, 3000);
+})();
+</script>
 {% endif %}
 {% endblock %}

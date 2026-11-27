@@ -9,13 +9,13 @@
 <body>
   <header class="nav">
     <div class="nav__inner">
-      <span class="nav__brand">취업 도우미</span>
+      <a class="nav__brand" href="/materials"><span class="nav__logo">취</span>취업도우미</a>
       <nav class="nav__tabs">
         {% for item in nav %}
         <a href="{{ item.path }}" class="nav__tab{% if item.path == page.path %} is-active{% endif %}">{{ item.label }}</a>
         {% endfor %}
       </nav>
-      <span class="nav__usage">이번 달 AI 사용량 —</span>
+      <span class="nav__usage">{{ usage_text or "AI 연결 전이에요" }}</span>
     </div>
   </header>
   <main class="page">
