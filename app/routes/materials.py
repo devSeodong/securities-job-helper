@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
@@ -228,4 +229,5 @@ async def add_photos(request: Request, files: list[UploadFile] = File(...)):
     msg = f"사진 {len(saved)}장을 폴더의 사진/ 에 저장하고 글자를 읽었어요."
     if errors:
         msg += " 못 넣은 파일: " + " ".join(errors)
-    return _read_after_add(request, msg)
+    # 글자 인식은 시간이 걸리므로 화면 서버(이벤트 루프)를 막지 않게 스레드에서 읽는다
+    return await run_in_threadpool(_read_after_add, request, msg)

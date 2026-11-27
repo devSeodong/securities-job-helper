@@ -136,8 +136,15 @@ class WindowsOcr:
 
     def recognize(self, data: bytes) -> list[OcrLine]:
         import asyncio
+        from concurrent.futures import ThreadPoolExecutor
 
-        return asyncio.run(self._recognize(data))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:  # 보통: 감시 스레드나 일반 함수에서 부름
+            return asyncio.run(self._recognize(data))
+        # 이미 이벤트 루프 안(예: async 라우트)이면 별도 스레드에서 돌린다
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, self._recognize(data)).result()
 
     async def _recognize(self, data: bytes) -> list[OcrLine]:
         from winrt.windows.graphics.imaging import (

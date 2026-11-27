@@ -1,0 +1,39 @@
+name: ocr-windows-ko
+
+# 동생 PC(한국어 Windows)와 같은 조건에서 한글 글자 인식을 실제로 확인한다.
+# GitHub 윈도우 PC 는 영어판이라 한국어 OCR 팩을 Windows Update 에서 받아야 해서 오래 걸린다.
+# 그래서 글자 인식 코드가 바뀔 때만 돌린다. Actions 탭에서 손으로 돌릴 수도 있다.
+on:
+  pull_request:
+    paths:
+      - "app/services/ingest/ocr.py"
+      - "app/services/ingest/extract.py"
+      - "tests/test_ocr.py"
+      - "tests/assets/**"
+      - ".github/workflows/ocr-windows-ko.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/services/ingest/ocr.py"
+      - "app/services/ingest/extract.py"
+  workflow_dispatch:
+
+jobs:
+  korean-ocr:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Korean OCR
+        shell: pwsh
+        run: |
+          Get-WindowsCapability -Online | Where-Object Name -like 'Language.OCR*ko-KR*' | Add-WindowsCapability -Online
+          Get-WindowsCapability -Online | Where-Object Name -like 'Language.OCR*' | Format-Table Name, State
+      - run: python -m pip install -e ".[dev]"
+      - name: Korean OCR tests
+        env:
+          SJH_REQUIRE_KO_OCR: "1"
+        run: python -m pytest -q tests/test_ocr.py

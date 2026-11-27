@@ -162,11 +162,14 @@ KOREAN_PNG = Path(__file__).parent / "assets" / "ocr_korean.png"  # 「투자동
 
 @pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="운영체제 내장 OCR")
 def test_real_engine_reads_korean():
-    """실제 내장 OCR 로 한글 이미지를 읽는다. CI(윈도우·맥)에서는 꼭 돌아야 한다."""
+    """실제 내장 OCR 로 한글 이미지를 읽는다.
+
+    SJH_REQUIRE_KO_OCR=1 이면(윈도우 한글 OCR CI) 엔진이 없을 때 실패로 본다. 아니면 건너뛴다.
+    """
     engine, reason = ocr.get_engine()
     if engine is None:
-        if os.environ.get("CI"):
-            pytest.fail(f"CI 에서 글자 인식을 쓸 수 없어요: {reason}")
+        if os.environ.get("SJH_REQUIRE_KO_OCR"):
+            pytest.fail(f"한국어 글자 인식을 쓸 수 없어요: {reason}")
         pytest.skip(reason)
     lines = engine.recognize(KOREAN_PNG.read_bytes())
     text = " ".join(ln.text for ln in lines).replace(" ", "")
