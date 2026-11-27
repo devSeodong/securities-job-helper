@@ -14,12 +14,12 @@
     {% else %}
     <h1 class="headline">{{ page.headline }}</h1>
     {% endif %}
-    <p class="sub">
-      {% if folder %}원본은 그대로 두고, 가린 글만 AI에 보내요 · {{ folder }}
-      {% set w = WATCH.get(watch.status, WATCH.off) %}
-      <span id="watch" class="watch {{ w[1] }}">{{ w[0] }}</span>
-      {% else %}{{ page.sub }}{% endif %}
-    </p>
+    {% if folder %}
+    {% set w = WATCH.get(watch.status, WATCH.off) %}
+    <span id="watch" class="watch {{ w[1] }}" title="{{ folder }}">{{ w[0] }}</span>
+    {% else %}
+    <p class="sub">{{ page.sub }}</p>
+    {% endif %}
   </div>
   {% if folder %}
   <div class="pagehead__actions">
