@@ -20,5 +20,5 @@ def db(paths):
 
 @pytest.fixture
 def client(paths):
-    with TestClient(create_app(paths)) as c:
+    with TestClient(create_app(paths, watch=False)) as c:
         yield c

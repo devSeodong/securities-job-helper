@@ -134,11 +134,11 @@ def test_confirm_from_page(client, tmp_path):
     make_form_docx(folder / "old.docx", {"3.95 / 4.5": "3.80 / 4.5"})
     make_form_docx(folder / "new.docx")
     r = client.post("/materials/folder", data={"folder": str(folder)})
-    assert "확인이 필요해요" in r.text and "3.80/4.5" in r.text
+    assert "파일마다 달라요" in r.text and "3.80/4.5" in r.text
 
     db = client.app.state.db
     fid = db.execute("SELECT id FROM profile_fields WHERE key='gpa' AND value='3.95/4.5'").fetchone()[0]
     r = client.post(f"/profile-fields/{fid}/confirm")
     assert r.status_code == 200
-    assert "확인이 필요해요" not in r.text
+    assert "파일마다 달라요" not in r.text
     assert "직접 고름" in r.text

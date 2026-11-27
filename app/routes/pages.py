@@ -13,7 +13,7 @@ templates = Jinja2Templates(directory=resource_dir() / "templates")
 
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
-    {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요"},
+    {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},
     {"path": "/questions", "label": "답변할 질문", "screen": "T-04", "headline": "아직 답할 질문이 없어요"},
     {"path": "/applications", "label": "지원 현황", "screen": "T-07", "headline": "아직 지원한 곳이 없어요"},
     {"path": "/settings", "label": "설정", "screen": "T-08", "headline": "AI와 수집 설정"},

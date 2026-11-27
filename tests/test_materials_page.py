@@ -9,8 +9,8 @@ def test_materials_flow(client, tmp_path):
     r = client.post("/materials/folder", data={"folder": str(folder)})
     assert r.status_code == 200
     assert "새로 읽은 파일 1개" in r.text
-    assert "자료 1개를 읽었어요" in r.text
-    assert "지원서.docx" in r.text
+    assert "자료 1개에서 문단" in r.text
+    assert "지원서" in r.text and "/materials/files/" in r.text
 
     r = client.post("/materials/rescan")
     assert "새로 읽은 파일 0개" in r.text

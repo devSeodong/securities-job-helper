@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -92,7 +93,16 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
     return status
 
 
+# 폴더 읽기는 한 번에 하나만. 화면의 「다시 읽기」와 폴더 감시가 겹치지 않게 한다.
+FOLDER_LOCK = threading.RLock()
+
+
 def read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
+    with FOLDER_LOCK:
+        return _read_folder(conn, root)
+
+
+def _read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
     summary = ReadSummary(scan=scan_folder(conn, root))
     pending = [r[0] for r in conn.execute(
         "SELECT id FROM source_files WHERE status = 'new' AND dup_of_id IS NULL ORDER BY id"
@@ -108,7 +118,17 @@ def read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
     profile_store.refresh_statuses(conn)
     profile_store.mask_names_everywhere(conn, profile_store.known_names(conn))
     set_setting(conn, "materials.unsupported", summary.scan.unsupported)
+    set_setting(conn, "materials.last_scan", {
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "added": len(summary.scan.added), "changed": len(summary.scan.changed),
+        "removed": summary.scan.removed, "read": summary.read,
+    })
     return summary
+
+
+def has_changes(summary: ReadSummary) -> bool:
+    s = summary.scan
+    return bool(s.added or s.changed or s.removed)
 
 
 def update_sent_chars(conn: sqlite3.Connection, file_id: int) -> None:
@@ -183,6 +203,7 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
                   f.raw_chars, f.sent_chars,
                   COUNT(c.id) AS chunk_count,
                   COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.tokens END), 0) AS tokens,
+                  COALESCE(SUM(c.tokens), 0) AS all_tokens,
                   COALESCE(SUM(c.excluded IS NOT NULL), 0) AS excluded_count,
                   COALESCE(SUM(c.masked), 0) AS masked
            FROM source_files f LEFT JOIN chunks c ON c.file_id = f.id
@@ -198,7 +219,25 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
         "ocr_check": sum(f["status"] == "ocr_check" for f in files),
         "errors": sum(f["status"] == "error" for f in files),
         "tokens": sum(f["tokens"] for f in files),
+        "all_tokens": sum(f["all_tokens"] for f in files),
+        "paras": sum(f["chunk_count"] for f in files),
+        "boilerplate": conn.execute("SELECT COUNT(*) FROM chunks WHERE excluded = 'boilerplate'").fetchone()[0],
+        "repeated": conn.execute("SELECT COUNT(*) FROM chunks WHERE excluded = 'duplicate'").fetchone()[0],
+        "last_scan": get_setting(conn, "materials.last_scan"),
         "masked": sum(f["masked"] for f in files),
         "excluded": sum(f["excluded_count"] for f in files),
         "unsupported": get_setting(conn, "materials.unsupported", []),
     }
+
+
+def warning_files(conn: sqlite3.Connection) -> list[dict]:
+    """뺀 문단 중 경험일 수 있는 문장이 있는 파일. 「확인이 필요해요」에 올린다."""
+    out: dict[int, dict] = {}
+    for r in conn.execute(
+        "SELECT c.file_id, c.text_clean, f.path FROM chunks c JOIN source_files f ON f.id = c.file_id "
+        "WHERE c.excluded IN ('boilerplate', 'duplicate')"
+    ):
+        if EXPERIENCE_HINT_RE.search(r["text_clean"]):
+            item = out.setdefault(r["file_id"], {"id": r["file_id"], "name": Path(r["path"]).name, "count": 0})
+            item["count"] += 1
+    return list(out.values())
