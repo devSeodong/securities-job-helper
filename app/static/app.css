@@ -1,0 +1,42 @@
+/* 토스풍 v0.2 토큰 (피그마 변수 컬렉션 「토스 v0.2」과 이름을 맞춘다) */
+:root {
+  --t-blue: #3182f6;
+  --t-blue-weak: #e8f3ff;
+  --t-red: #f04452;
+  --t-orange: #fe9800;
+  --t-green: #03b26c;
+  --t-gray900: #191f28;
+  --t-gray700: #4e5968;
+  --t-gray500: #8b95a1;
+  --t-gray200: #e5e8eb;
+  --t-gray100: #f2f4f6;
+  --t-white: #ffffff;
+  --t-radius: 20px;
+  --t-font: "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--t-gray100);
+  color: var(--t-gray900);
+  font-family: var(--t-font);
+  letter-spacing: -0.02em;
+}
+
+.nav { background: var(--t-white); }
+.nav__inner {
+  max-width: 1200px; margin: 0 auto; padding: 0 24px;
+  display: flex; align-items: center; gap: 32px; height: 64px;
+}
+.nav__brand { font-weight: 800; font-size: 18px; }
+.nav__tabs { display: flex; gap: 24px; flex: 1; }
+.nav__tab { color: var(--t-gray500); text-decoration: none; font-weight: 600; font-size: 15px; }
+.nav__tab.is-active { color: var(--t-gray900); }
+.nav__usage { color: var(--t-gray700); font-size: 14px; }
+
+.page { max-width: 1200px; margin: 0 auto; padding: 40px 24px; }
+.headline { font-size: 32px; font-weight: 800; line-height: 1.35; margin: 0 0 24px; }
+.card { background: var(--t-white); border-radius: var(--t-radius); padding: 28px; }
+.muted { color: var(--t-gray500); margin: 0; }

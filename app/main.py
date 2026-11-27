@@ -1,0 +1,90 @@
+"""앱 시작점.
+
+실행 파일을 열면 127.0.0.1의 빈 포트에 서버를 띄우고 기본 브라우저를 연다.
+이미 떠 있는 앱이 있으면 새로 띄우지 않고 그 주소만 브라우저로 연다.
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.config import Paths, default_data_dir, resource_dir
+from app.db import open_db
+from app.routes import pages
+
+HOST = "127.0.0.1"
+PORT_FILE = "port.txt"
+HEALTH_PATH = "/healthz"
+
+
+def create_app(paths: Paths | None = None) -> FastAPI:
+    paths = paths or Paths(default_data_dir())
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.db = open_db(paths)
+        app.state.paths = paths
+        try:
+            yield
+        finally:
+            app.state.db.close()
+
+    app = FastAPI(title="증권사 취업 도우미", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.mount("/static", StaticFiles(directory=resource_dir() / "static"), name="static")
+    app.include_router(pages.router)
+
+    @app.get(HEALTH_PATH)
+    def healthz() -> dict:
+        return {"app": "securities-job-helper", "ok": True}
+
+    return app
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((HOST, 0))
+        return s.getsockname()[1]
+
+
+def running_instance_url(data_dir: Path) -> str | None:
+    """port.txt에 적힌 포트에서 우리 앱이 응답하면 그 주소를 돌려준다."""
+    port_file = data_dir / PORT_FILE
+    if not port_file.exists():
+        return None
+    try:
+        port = int(port_file.read_text().strip())
+        url = f"http://{HOST}:{port}"
+        r = httpx.get(url + HEALTH_PATH, timeout=1.0)
+        if r.status_code == 200 and r.json().get("app") == "securities-job-helper":
+            return url
+    except (ValueError, httpx.HTTPError):
+        return None
+    return None
+
+
+def run() -> None:
+    import uvicorn
+
+    paths = Paths(default_data_dir()).ensure()
+    existing = running_instance_url(paths.data_dir)
+    if existing:
+        webbrowser.open(existing)
+        return
+
+    port = find_free_port()
+    (paths.data_dir / PORT_FILE).write_text(str(port))
+    url = f"http://{HOST}:{port}"
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    run()
