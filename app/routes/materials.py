@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.pipeline import materials_overview, read_folder
+from app.services.profile import store as profile_store
 
 router = APIRouter()
 FOLDER_KEY = "materials.folder"
@@ -25,7 +26,10 @@ def _page(request: Request, message: str | None = None, error: str | None = None
     return templates.TemplateResponse(
         request,
         "materials.html",
-        {"nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error},
+        {
+            "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
+            "profile": profile_store.profile_view(conn),
+        },
     )
 
 
@@ -66,3 +70,12 @@ def rescan(request: Request):
         parts.append(f"폴더에서 사라진 파일 {s.scan.removed}개")
     request.app.state.flash = ", ".join(parts)
     return RedirectResponse("/materials?done=1", status_code=303)
+
+
+@router.post("/profile-fields/{field_id}/confirm")
+def confirm_field(request: Request, field_id: int):
+    try:
+        profile_store.confirm(request.app.state.db, field_id)
+    except KeyError:
+        request.app.state.flash = "이미 바뀐 항목이에요. 화면을 다시 확인해 주세요."
+    return RedirectResponse("/materials", status_code=303)

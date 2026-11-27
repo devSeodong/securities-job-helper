@@ -1,0 +1,120 @@
+"""기본 정보 저장, 충돌 판단, 확정."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from app.services.profile.extract import LABELS, MULTI_KEYS, SINGLE_KEYS, Field, display_value
+
+NAME_KEYS = ("name", "name_hanja", "name_en")
+
+
+def delete_for_file(conn: sqlite3.Connection, file_id: int) -> None:
+    conn.execute(
+        "DELETE FROM profile_fields WHERE source_chunk_id IN (SELECT id FROM chunks WHERE file_id = ?)"
+        " AND confirmed_value IS NULL",
+        (file_id,),
+    )
+
+
+def save_fields(conn: sqlite3.Connection, fields: list[Field], chunk_id_by_para: dict[int, int]) -> None:
+    for f in fields:
+        conn.execute(
+            "INSERT INTO profile_fields(key, value, source_chunk_id, status) VALUES (?, ?, ?, 'ok')",
+            (f.key, f.value, chunk_id_by_para.get(f.para_idx)),
+        )
+
+
+def refresh_statuses(conn: sqlite3.Connection) -> None:
+    """출처가 사라진 값은 지우고, 한 사람에게 하나뿐인 값이 파일마다 다르면 충돌로 표시한다."""
+    conn.execute("DELETE FROM profile_fields WHERE source_chunk_id IS NULL AND confirmed_value IS NULL")
+    for key in SINGLE_KEYS:
+        rows = conn.execute("SELECT id, value, confirmed_value FROM profile_fields WHERE key = ?", (key,)).fetchall()
+        if not rows:
+            continue
+        confirmed = next((r["confirmed_value"] for r in rows if r["confirmed_value"] is not None), None)
+        if confirmed is not None:
+            conn.execute(
+                "UPDATE profile_fields SET status = 'confirmed', confirmed_value = ? WHERE key = ?", (confirmed, key)
+            )
+        elif len({r["value"] for r in rows}) > 1:
+            conn.execute("UPDATE profile_fields SET status = 'conflict' WHERE key = ?", (key,))
+        else:
+            conn.execute("UPDATE profile_fields SET status = 'ok' WHERE key = ?", (key,))
+    conn.commit()
+
+
+def confirm(conn: sqlite3.Connection, field_id: int) -> None:
+    row = conn.execute("SELECT key, value FROM profile_fields WHERE id = ?", (field_id,)).fetchone()
+    if row is None:
+        raise KeyError(field_id)
+    conn.execute(
+        "UPDATE profile_fields SET status = 'confirmed', confirmed_value = ? WHERE key = ?", (row["value"], row["key"])
+    )
+    conn.commit()
+
+
+def known_names(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        "SELECT DISTINCT COALESCE(confirmed_value, value) FROM profile_fields WHERE key IN (?, ?, ?)", NAME_KEYS
+    )
+    return sorted({r[0] for r in rows if r[0]}, key=len, reverse=True)
+
+
+def mask_names_everywhere(conn: sqlite3.Connection, names: list[str]) -> int:
+    """이름을 새로 알게 되면 이미 저장된 문단에서도 가린다."""
+    changed = 0
+    for name in names:
+        if len(name) < 2:
+            continue
+        cur = conn.execute(
+            "UPDATE chunks SET text_clean = replace(text_clean, ?, '[이름]'), masked = 1 WHERE instr(text_clean, ?) > 0",
+            (name, name),
+        )
+        changed += cur.rowcount
+    conn.commit()
+    return changed
+
+
+def profile_view(conn: sqlite3.Connection) -> dict:
+    """화면용: 확인이 필요한 값(충돌)과 확인된 값."""
+    rows = conn.execute(
+        """SELECT p.id, p.key, p.value, p.status, p.confirmed_value, f.path
+           FROM profile_fields p
+           LEFT JOIN chunks c ON c.id = p.source_chunk_id
+           LEFT JOIN source_files f ON f.id = c.file_id
+           ORDER BY p.id"""
+    ).fetchall()
+    conflicts: dict[str, list[dict]] = {}
+    fields: list[dict] = []
+    seen_single: set[str] = set()
+    seen_multi: set[tuple[str, str]] = set()
+    order = {k: i for i, k in enumerate(SINGLE_KEYS + MULTI_KEYS)}
+
+    for r in rows:
+        key = r["key"]
+        if r["status"] == "conflict":
+            conflicts.setdefault(key, [])
+            if all(o["value"] != r["value"] for o in conflicts[key]):
+                conflicts[key].append({
+                    "id": r["id"], "value": r["value"], "display": display_value(key, r["value"]),
+                    "source": (r["path"] or "").replace("\\", "/").rsplit("/", 1)[-1],
+                })
+            continue
+        value = r["confirmed_value"] if r["status"] == "confirmed" else r["value"]
+        if key in SINGLE_KEYS:
+            if key in seen_single:
+                continue
+            seen_single.add(key)
+        else:
+            if (key, value) in seen_multi:
+                continue
+            seen_multi.add((key, value))
+        fields.append({"key": key, "label": LABELS.get(key, key), "display": display_value(key, value),
+                       "confirmed": r["status"] == "confirmed"})
+
+    fields.sort(key=lambda f: order.get(f["key"], 99))
+    return {
+        "fields": fields,
+        "conflicts": [{"key": k, "label": LABELS.get(k, k), "options": v} for k, v in conflicts.items()],
+    }

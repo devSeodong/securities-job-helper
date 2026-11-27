@@ -66,3 +66,11 @@ body {
 .tag--green { background: #e5f8ef; color: var(--t-green); }
 .tag--orange { background: #fff4e0; color: var(--t-orange); }
 .tag--red { background: #ffeeee; color: var(--t-red); }
+.tag--blue { background: var(--t-blue-weak); color: var(--t-blue); }
+.choice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.choice__label { width: 96px; font-weight: 700; }
+.choice__btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+.choice__btn small { font-weight: 400; color: var(--t-gray500); font-size: 12px; }
+.facts { display: grid; grid-template-columns: 120px 1fr; gap: 10px 16px; margin: 0; }
+.facts dt { color: var(--t-gray500); }
+.facts dd { margin: 0; font-weight: 600; }
