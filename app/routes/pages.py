@@ -20,8 +20,12 @@ NAV = [
 ]
 
 
+def nav_page(path: str) -> dict:
+    return next(n for n in NAV if n["path"] == path)
+
+
 def _render(request: Request, path: str) -> HTMLResponse:
-    page = next(n for n in NAV if n["path"] == path)
+    page = nav_page(path)
     return templates.TemplateResponse(
         request,
         "placeholder.html",
@@ -34,9 +38,6 @@ def postings(request: Request):
     return _render(request, "/")
 
 
-@router.get("/materials", response_class=HTMLResponse)
-def materials(request: Request):
-    return _render(request, "/materials")
 
 
 @router.get("/questions", response_class=HTMLResponse)

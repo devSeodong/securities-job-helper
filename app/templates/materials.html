@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}내 자료 · 증권사 취업 도우미{% endblock %}
+{% set STATUS = {"read": ("읽음", "tag--green"), "new": ("대기", "tag--gray"), "ocr_check": ("글자 인식 필요", "tag--orange"), "error": ("읽지 못함", "tag--red")} %}
+{% block content %}
+<h1 class="headline">{{ page.headline }}</h1>
+
+{% if message %}<p class="notice">{{ message }}</p>{% endif %}
+{% if error %}<p class="notice notice--error">{{ error }}</p>{% endif %}
+
+<section class="card stack">
+  <h2 class="card__title">취업 폴더</h2>
+  <form method="post" action="/materials/folder" class="row">
+    <input class="input" name="folder" value="{{ folder or '' }}" placeholder="예: D:\취업자료" required>
+    <button class="btn btn--primary" type="submit">{{ "폴더 바꾸기" if folder else "이 폴더 읽기" }}</button>
+  </form>
+  {% if folder %}
+  <form method="post" action="/materials/rescan">
+    <button class="btn btn--weak" type="submit">폴더 다시 읽기</button>
+  </form>
+  <p class="muted">원본 파일은 바꾸지 않아요. 바뀐 파일만 다시 읽어요.</p>
+  {% endif %}
+</section>
+
+{% if o.total %}
+<section class="card stats">
+  <div><span class="stat__label">읽은 자료</span><strong class="stat__value">{{ o.read }}개</strong></div>
+  <div><span class="stat__label">같은 내용이라 건너뜀</span><strong class="stat__value">{{ o.duplicates }}개</strong></div>
+  <div><span class="stat__label">AI에 보낼 분량</span><strong class="stat__value">약 {{ "{:,}".format(o.tokens) }}토큰</strong></div>
+  <div><span class="stat__label">개인정보를 가린 문단</span><strong class="stat__value">{{ o.masked }}개</strong></div>
+</section>
+
+<section class="card stack">
+  <h2 class="card__title">파일</h2>
+  <ul class="list">
+    {% for f in o.files %}
+    <li class="list__row">
+      <span class="list__main">{{ f.name }}</span>
+      <span class="muted">{{ f.kind|upper }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% endif %}</span>
+      {% if f.dup_of_id %}
+        <span class="tag tag--gray">중복</span>
+      {% else %}
+        {% set s = STATUS.get(f.status, (f.status, "tag--gray")) %}
+        <span class="tag {{ s[1] }}">{{ s[0] }}</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

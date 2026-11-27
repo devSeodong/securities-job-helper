@@ -1,0 +1,68 @@
+"""T-01 내 자료: 취업 폴더 연결, 다시 읽기, 읽은 결과 보기."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.db.settings import get_setting, set_setting
+from app.routes.pages import NAV, nav_page, templates
+from app.services.ingest.pipeline import materials_overview, read_folder
+
+router = APIRouter()
+FOLDER_KEY = "materials.folder"
+
+
+def _page(request: Request, message: str | None = None, error: str | None = None) -> HTMLResponse:
+    conn = request.app.state.db
+    overview = materials_overview(conn)
+    folder = get_setting(conn, FOLDER_KEY)
+    page = dict(nav_page("/materials"))
+    if folder and overview["total"]:
+        page["headline"] = f"자료 {overview['read']}개를 읽었어요"
+    return templates.TemplateResponse(
+        request,
+        "materials.html",
+        {"nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error},
+    )
+
+
+@router.get("/materials", response_class=HTMLResponse)
+def materials(request: Request):
+    message = getattr(request.app.state, "flash", None)
+    request.app.state.flash = None
+    return _page(request, message=message)
+
+
+@router.post("/materials/folder")
+def set_folder(request: Request, folder: str = Form(...)):
+    path = Path(folder.strip().strip('"'))
+    if not path.is_dir():
+        return _page(request, error=f"폴더를 찾을 수 없어요: {path}")
+    set_setting(request.app.state.db, FOLDER_KEY, str(path.resolve()))
+    return rescan(request)
+
+
+@router.post("/materials/rescan")
+def rescan(request: Request):
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요.")
+    try:
+        s = read_folder(conn, Path(folder))
+    except FileNotFoundError as e:
+        return _page(request, error=str(e))
+    parts = [f"새로 읽은 파일 {s.read}개"]
+    if s.scan.duplicates:
+        parts.append(f"같은 내용이라 건너뛴 파일 {len(s.scan.duplicates)}개")
+    if s.ocr_check:
+        parts.append(f"글자 인식이 필요한 파일 {s.ocr_check}개")
+    if s.errors:
+        parts.append(f"읽지 못한 파일 {s.errors}개")
+    if s.scan.removed:
+        parts.append(f"폴더에서 사라진 파일 {s.scan.removed}개")
+    request.app.state.flash = ", ".join(parts)
+    return RedirectResponse("/materials?done=1", status_code=303)
