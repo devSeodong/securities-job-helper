@@ -49,7 +49,3 @@ def questions(request: Request):
 def applications(request: Request):
     return _render(request, "/applications")
 
-
-@router.get("/settings", response_class=HTMLResponse)
-def settings(request: Request):
-    return _render(request, "/settings")

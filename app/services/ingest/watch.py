@@ -3,8 +3,9 @@
 - 앱을 켜면 한 번 훑어서 꺼져 있던 동안 바뀐 파일을 따라잡는다.
 - 켜져 있는 동안 몇 초마다 폴더의 파일 목록(크기·수정 시각)을 비교한다.
   워드·한글은 저장할 때 임시 파일을 만들었다 지우므로, 변화가 멈추고 `quiet` 초가 지난 뒤에 읽는다.
-- 읽기는 AI 를 부르지 않는 단계(텍스트 옮기기·가리기·기본 정보)만 한다.
-  경험 장부(AI) 반영은 장부 작업에서 이 감시 결과를 모아서 붙인다.
+- 읽기(텍스트 옮기기·가리기·기본 정보)는 AI 없이 바로 한다.
+- 경험 장부(AI) 반영은 변화가 `ledger_quiet` 초(기본 90초) 잠잠해지면 모아서 한 번에 한다.
+  파일 여러 개를 연달아 넣어도 AI 를 한 번만 부른다. 설정 「ledger.auto」가 꺼져 있으면 버튼을 누를 때만.
 
 운영체제 알림(ReadDirectoryChangesW) 대신 목록 비교를 쓴다. 취업 폴더는 파일이 수백 개 수준이라
 몇 초마다 훑어도 가볍고, 네트워크 드라이브·클라우드 동기화 폴더에서도 똑같이 동작한다.
@@ -24,6 +25,7 @@ from app.db import connect
 from app.db.settings import get_setting
 from app.services.ingest.pipeline import has_changes, read_folder
 from app.services.ingest.scan import IGNORED_PREFIXES
+from app.services.ledger.update import pending_paragraphs, update_ledger
 
 log = logging.getLogger(__name__)
 FOLDER_KEY = "materials.folder"
@@ -48,7 +50,7 @@ def snapshot(root: Path) -> dict[str, tuple[int, float]]:
 
 class FolderWatcher:
     def __init__(self, db_path: Path, interval: float = 2.0, quiet: float = 3.0,
-                 on_change: Callable[[], None] | None = None):
+                 on_change: Callable[[], None] | None = None, ledger_quiet: float = 90.0, ledger_provider=None):
         self.db_path = db_path
         self.interval = interval
         self.quiet = quiet
@@ -57,6 +59,12 @@ class FolderWatcher:
         self.version = 0             # 읽어서 뭔가 바뀔 때마다 1씩 오른다 (화면 새로고침 신호)
         self.last_checked: str | None = None
         self.last_error: str | None = None
+        self.ledger_quiet = ledger_quiet
+        self.ledger_provider = ledger_provider  # 테스트용. None 이면 설정대로 고른다
+        self.ledger_status = "idle"  # idle · waiting · running
+        self.ledger_error: str | None = None
+        self.ledger_last: str | None = None
+        self._ledger_due: float | None = None
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -83,15 +91,27 @@ class FolderWatcher:
     def mark_changed(self) -> None:
         self.version += 1
 
+    def request_ledger(self, delay: float = 0.0) -> None:
+        """경험 장부 갱신 예약. 버튼은 바로(0초), 자동은 잠잠해진 뒤."""
+        self._ledger_due = time.monotonic() + delay
+        self.ledger_status = "waiting"
+        self._wake.set()
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
     def state(self) -> dict:
         return {"status": self.status, "version": self.version,
-                "last_checked": self.last_checked, "error": self.last_error}
+                "last_checked": self.last_checked, "error": self.last_error,
+                "ledger": self.ledger_status, "ledger_error": self.ledger_error, "ledger_last": self.ledger_last}
 
     # 안쪽 ---------------------------------------------------------------
     def _run(self) -> None:
         conn = connect(self.db_path)
         try:
             folder: str | None = None
+            self._first_pass = True
             last: dict | None = None
             due: float | None = None  # 이 시각이 지나면 읽는다
             while not self._stop.is_set():
@@ -104,8 +124,14 @@ class FolderWatcher:
                         due = time.monotonic() + self.quiet  # 변화가 멈출 때까지 미룬다
                     last = snap
                     if due is not None and time.monotonic() >= due:
-                        self._read(conn, Path(folder))
+                        changed = self._read(conn, Path(folder))
                         due, last = None, snapshot(Path(folder))
+                        if (changed or self._first_pass) and get_setting(conn, "ledger.auto", True) \
+                                and pending_paragraphs(conn):
+                            self.request_ledger(self.ledger_quiet)
+                        self._first_pass = False
+                    if due is None and self._ledger_due is not None and time.monotonic() >= self._ledger_due:
+                        self._ledger(conn)
                     elif self.status != "error":
                         self.status = "watching"
                     self.last_checked = datetime.now().isoformat(timespec="seconds")
@@ -116,17 +142,34 @@ class FolderWatcher:
         finally:
             conn.close()
 
-    def _read(self, conn, root: Path) -> None:
+    def _read(self, conn, root: Path) -> bool:
         self.status = "reading"
         try:
             summary = read_folder(conn, root)
         except Exception as e:  # 감시는 멈추지 않는다. 다음 변화 때 다시 읽는다.
             log.exception("폴더 읽기 실패")
             self.status, self.last_error = "error", str(e)
-            return
+            return False
         self.last_error = None
         self.status = "watching"
         if has_changes(summary):
             self.mark_changed()
             if self.on_change:
                 self.on_change()
+            return True
+        return False
+
+    def _ledger(self, conn) -> None:
+        self._ledger_due = None
+        self.ledger_status = "running"
+        try:
+            s = update_ledger(conn, self.ledger_provider)
+        except Exception as e:  # 장부 실패도 감시를 멈추지 않는다
+            log.exception("경험 장부 갱신 실패")
+            self.ledger_error = str(e)
+        else:
+            self.ledger_error = s.error
+            if s.classified or s.new_experiences or s.conflicts:
+                self.mark_changed()
+        self.ledger_last = datetime.now().isoformat(timespec="seconds")
+        self.ledger_status = "idle"

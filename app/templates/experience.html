@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ e.title }} · 내 경험{% endblock %}
+{% block content %}
+<a class="back" href="/materials">‹ 내 자료</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ e.title }}</h1>
+    <p class="sub">근거 문단 {{ e.sources|length }}개{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>
+  </div>
+</div>
+
+{% for c in e.conflicts %}
+<section class="card ask">
+  <p class="ask__q">{{ c.label }}, 자료마다 달라요. 어느 쪽이 맞나요?</p>
+  <div class="ask__opts">
+    <form method="post" action="/experience-conflicts/{{ c.id }}/resolve"><input type="hidden" name="use_new" value="0">
+      <button class="opt" type="submit"><strong>{{ c.old_value }}</strong><small>지금 장부</small></button></form>
+    <form method="post" action="/experience-conflicts/{{ c.id }}/resolve"><input type="hidden" name="use_new" value="1">
+      <button class="opt" type="submit"><strong>{{ c.new_value }}</strong><small>새 자료</small></button></form>
+  </div>
+</section>
+{% endfor %}
+
+<section class="card">
+  <div class="card__head"><h2 class="card__title">경험 카드</h2>
+    <span>{% for t in e.tags %}<span class="chip">{{ t }}</span> {% endfor %}</span></div>
+  <dl class="kv">
+    {% for label, value in e.fields %}
+    <div class="kv__row"><dt>{{ label }}</dt><dd>{{ value or "—" }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% for m in e.missing %}<p class="item__note is-warn">{{ m }}</p>{% endfor %}
+</section>
+
+<section class="card">
+  <div class="card__head"><h2 class="card__title">근거 문단</h2></div>
+  <ol class="paras">
+    {% for s in e.sources %}
+    <li class="para">
+      <div class="para__text">{{ s.text_clean }}</div>
+      <div class="para__meta"><a class="link muted" href="/materials/files/{{ s.file_id }}#c{{ s.id }}">{{ s.file }}{% if s.page %} {{ s.page }}쪽{% endif %}</a></div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endblock %}

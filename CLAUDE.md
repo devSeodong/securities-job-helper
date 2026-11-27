@@ -13,14 +13,15 @@
 - `app/config.py` 데이터 폴더. 실행 파일과 분리. `SJH_DATA_DIR` 로 바꿀 수 있다
 - `app/db/` SQLite(WAL). 스키마 변경은 `migrations/NNN_설명.sql` 새 파일로만. 기존 파일은 고치지 않는다
 - `app/routes/` 화면별 라우트. 화면은 Jinja2 + htmx, 실시간 화면은 SSE
-- `app/services/` 기능 로직 (ingest, refine, profile, cards, questions, postings, review, forms, browser, llm)
+- `app/services/` 기능 로직 (ingest, refine, profile, ledger, questions, postings, review, forms, browser, llm)
+- 경험 장부(`app/services/ledger/`): 모든 문단을 「경험 N의 근거」나 「경험 아님(이유)」로 판정(`para_verdicts`, 문단 내용 해시 기준). 답에서 빠진 문단은 다시 보내고, 경험 카드는 지우지 않는다. 프롬프트를 바꾸면 `prompt.VERSION` 을 올린다
 - `app/static/app.css` 토스풍 토큰. 피그마 변수 이름과 맞춘다
 
 ## 지켜야 할 규칙
 
 - 원본 자료 파일은 읽기만 한다. 결과는 데이터 폴더 `outputs/` 에 쓴다.
 - 연락처·주민번호·주소는 AI에 보내지 않는다. 가린 텍스트만 `chunks.text_clean` 에 둔다.
-- AI 연결은 동생의 구독 계정 로그인이다(API 키 아님). 로그인 토큰은 keyring(Windows 자격 증명 관리자)에 둔다.
+- AI 연결은 동생의 구독 계정이다(API 키 아님). 동생 PC의 공식 CLI(Claude Code `claude -p`, Gemini CLI `gemini`)를 앱이 불러 쓰고, 로그인은 동생이 CLI로 직접 한다. 앱은 로그인 정보·토큰을 받거나 보관하지 않는다(Claude 약관). CLI는 빈 임시 폴더에서 도구 없이 실행한다 (`app/services/llm/`).
 - 15인 심사는 설계상 GPT·Claude·Gemini × 5역할. 로그인된 모델만 앉고 빈 자리는 남은 모델이 나눈다 (`app/services/review/seats.py`).
 - 같은 입력이면 AI를 다시 부르지 않는다(`llm_cache`). 문항 1회 검토 전송량 기본 4,000토큰 이하.
 - 하지 않는 것: 캡차 우회, 동생 확인 없는 제출, 회원 전용 카페 자동 대량 수집.

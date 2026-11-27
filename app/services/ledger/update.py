@@ -1,0 +1,350 @@
+"""F-05 경험 장부 만들기·갱신.
+
+누락 0 을 이렇게 지킨다.
+- 동생이 직접 뺀 문단을 빼고, 모든 문단을 AI 에 보낸다(안내문으로 분류된 문단도 표시를 붙여 함께 보낸다).
+- 문단마다 「경험 N의 근거」 또는 「경험 아님(이유)」 판정을 받아 para_verdicts 에 남긴다.
+- 답에서 빠진 문단은 다시 보낸다. 두 번 보내도 빠지면 「분류 못 함」으로 화면에 띄운다.
+- 판정은 문단 내용 해시로 남겨서, 새 파일·바뀐 파일의 새 문단만 다음에 보낸다(증분 갱신).
+- 경험 카드는 지우지 않는다. 근거 파일이 모두 사라지면 status='orphan' 으로 표시만 한다.
+- 이미 적힌 값은 덮어쓰지 않는다. 다른 값이 나오면 experience_conflicts 로 동생에게 묻는다.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from app.services.llm.client import complete_json, pick_provider
+from app.services.llm.providers import LLMError, Provider
+from app.services.ledger.prompt import FIELDS, VERSION, build_prompt
+from app.services.profile import store as profile_store
+from app.services.refine.mask import mask_text
+
+BATCH_TOKENS = 2500   # 한 번에 보내는 문단 분량(장부 요약 제외)
+MAX_TRIES = 2         # 답에서 빠진 문단을 다시 보내는 횟수
+CARD_FIELDS = list(FIELDS)
+
+
+@dataclass
+class LedgerSummary:
+    batches: int = 0
+    classified: int = 0
+    evidence: int = 0
+    new_experiences: int = 0
+    conflicts: int = 0
+    unclassified: int = 0
+    error: str | None = None
+    provider: str | None = None
+    touched: set[int] = field(default_factory=set)
+
+
+def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
+    """아직 판정이 없거나, 빠져서 다시 보낼 문단. 같은 내용은 한 번만."""
+    names = profile_store.known_names(conn)
+    rows = conn.execute(
+        """SELECT c.text_hash, c.text_clean, c.page, c.excluded, f.path, c.tokens
+             FROM chunks c JOIN source_files f ON f.id = c.file_id
+             LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
+            WHERE f.dup_of_id IS NULL
+              AND (c.excluded IS NULL OR c.excluded != 'user')
+              AND (v.text_hash IS NULL OR (v.verdict = 'unclassified' AND v.tries < ?))
+            ORDER BY f.path, c.para_idx""",
+        (MAX_TRIES,),
+    ).fetchall()
+    seen: set[str] = set()
+    out = []
+    for r in rows:
+        if r["text_hash"] in seen or not r["text_clean"].strip():
+            continue
+        seen.add(r["text_hash"])
+        file_name, _ = mask_text(Path(r["path"]).name, names)  # 파일 이름에 든 이름도 가린다
+        out.append({"hash": r["text_hash"], "text": r["text_clean"], "page": r["page"],
+                    "excluded": r["excluded"], "file": file_name, "tokens": r["tokens"]})
+    return out
+
+
+def batches(paras: list[dict], limit: int = BATCH_TOKENS) -> list[list[dict]]:
+    out: list[list[dict]] = []
+    cur: list[dict] = []
+    size = 0
+    for p in paras:
+        if cur and size + p["tokens"] > limit:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += p["tokens"]
+    if cur:
+        out.append(cur)
+    return out
+
+
+def experiences_for_prompt(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, title, period, role, result FROM experiences ORDER BY id"
+    )]
+
+
+def update_ledger(conn: sqlite3.Connection, provider: Provider | None = None, max_batches: int = 200) -> LedgerSummary:
+    summary = LedgerSummary()
+    try:
+        provider = provider or pick_provider(conn, "ledger")
+    except LLMError as e:
+        summary.error = str(e)
+        return summary
+    summary.provider = provider.name
+
+    for _round in range(MAX_TRIES + 1):
+        todo = pending_paragraphs(conn)
+        if not todo:
+            break
+        for batch in batches(todo):
+            if summary.batches >= max_batches:
+                break
+            summary.batches += 1
+            try:
+                _run_batch(conn, provider, batch, summary)
+            except LLMError as e:
+                summary.error = str(e)
+                conn.commit()
+                _refresh_status(conn)
+                return summary
+            conn.commit()
+
+    summary.unclassified = conn.execute(
+        "SELECT COUNT(*) FROM para_verdicts WHERE verdict = 'unclassified' AND tries >= ?", (MAX_TRIES,)
+    ).fetchone()[0]
+    _refresh_status(conn)
+    conn.commit()
+    return summary
+
+
+def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], summary: LedgerSummary) -> None:
+    paras = [dict(p, p=f"p{i}") for i, p in enumerate(batch, start=1)]
+    by_ref = {p["p"]: p for p in paras}
+    exps = experiences_for_prompt(conn)
+    known_ids = {e["id"] for e in exps}
+    data = complete_json(conn, provider, "ledger", VERSION, build_prompt(exps, paras))
+    if not isinstance(data, dict):
+        data = {}
+    now = datetime.now().isoformat(timespec="seconds")
+
+    # 1) 새 경험
+    new_ids: dict[str, int] = {}
+    for card in data.get("new") or []:
+        if not isinstance(card, dict) or not str(card.get("title") or "").strip():
+            continue
+        values = {k: _clean(card.get(k)) for k in CARD_FIELDS}
+        cur = conn.execute(
+            f"INSERT INTO experiences({', '.join(CARD_FIELDS)}, tags_json, missing_json, status, created_at, updated_at)"
+            f" VALUES ({', '.join('?' * len(CARD_FIELDS))}, ?, ?, 'ok', ?, ?)",
+            (*values.values(), _json_list(card.get("tags")), _json_list(card.get("missing")), now, now),
+        )
+        new_ids[str(card.get("ref") or f"N{len(new_ids) + 1}")] = cur.lastrowid
+        summary.new_experiences += 1
+        summary.touched.add(cur.lastrowid)
+
+    def resolve(ref) -> int | None:
+        if ref is None:
+            return None
+        ref = str(ref).strip()
+        if ref in new_ids:
+            return new_ids[ref]
+        if ref[:1] in ("E", "e") and ref[1:].isdigit() and int(ref[1:]) in known_ids:
+            return int(ref[1:])
+        return -1  # 알 수 없는 번호 → 판정 안 된 것으로 본다
+
+    # 2) 문단 판정
+    answered: set[str] = set()
+    for item in data.get("paragraphs") or []:
+        if not isinstance(item, dict) or item.get("p") not in by_ref or item["p"] in answered:
+            continue
+        exp_id = resolve(item.get("exp"))
+        if exp_id == -1:
+            continue
+        answered.add(item["p"])
+        h = by_ref[item["p"]]["hash"]
+        if exp_id is None:
+            _set_verdict(conn, h, "none", None, _clean(item.get("why")) or "경험 아님", provider.name)
+        else:
+            _set_verdict(conn, h, "evidence", exp_id, None, provider.name)
+            conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) VALUES (?, ?)", (exp_id, h))
+            summary.evidence += 1
+            summary.touched.add(exp_id)
+        summary.classified += 1
+
+    for p in paras:  # 답에서 빠진 문단 → 다시 보낼 대상
+        if p["p"] not in answered:
+            conn.execute(
+                "INSERT INTO para_verdicts(text_hash, verdict, tries, provider) VALUES (?, 'unclassified', 1, ?) "
+                "ON CONFLICT(text_hash) DO UPDATE SET tries = tries + 1, updated_at = datetime('now')",
+                (p["hash"], provider.name),
+            )
+
+    # 3) 이미 있는 경험에 새 사실·다른 값
+    for up in data.get("updates") or []:
+        if not isinstance(up, dict):
+            continue
+        exp_id = resolve(up.get("exp"))
+        if not exp_id or exp_id == -1:
+            continue
+        row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
+        for k, v in (up.get("add") or {}).items():
+            v = _clean(v)
+            if k not in CARD_FIELDS or not v:
+                continue
+            if not row[k]:
+                conn.execute(f"UPDATE experiences SET {k} = ?, updated_at = ? WHERE id = ?", (v, now, exp_id))
+            elif row[k] != v:
+                summary.conflicts += _add_conflict(conn, exp_id, k, row[k], v, None)
+        for c in up.get("conflicts") or []:
+            if isinstance(c, dict) and c.get("field") in CARD_FIELDS and _clean(c.get("new")):
+                h = by_ref.get(c.get("p"), {}).get("hash")
+                summary.conflicts += _add_conflict(conn, exp_id, c["field"], row[c["field"]] or _clean(c.get("old")),
+                                                   _clean(c.get("new")), h)
+        summary.touched.add(exp_id)
+
+    for exp_id in summary.touched:
+        _rebuild_card(conn, exp_id)
+
+
+def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | None, provider: str) -> None:
+    conn.execute(
+        "INSERT INTO para_verdicts(text_hash, verdict, experience_id, reason, provider, tries) VALUES (?,?,?,?,?,0) "
+        "ON CONFLICT(text_hash) DO UPDATE SET verdict = excluded.verdict, experience_id = excluded.experience_id, "
+        "reason = excluded.reason, provider = excluded.provider, updated_at = datetime('now')",
+        (h, verdict, exp_id, reason, provider),
+    )
+
+
+def _add_conflict(conn, exp_id: int, field_name: str, old, new, h) -> int:
+    if not new or old == new:
+        return 0
+    dup = conn.execute(
+        "SELECT 1 FROM experience_conflicts WHERE experience_id = ? AND field = ? AND new_value = ?",
+        (exp_id, field_name, new),
+    ).fetchone()
+    if dup:
+        return 0
+    conn.execute(
+        "INSERT INTO experience_conflicts(experience_id, field, old_value, new_value, text_hash) VALUES (?,?,?,?,?)",
+        (exp_id, field_name, old, new, h),
+    )
+    return 1
+
+
+def _rebuild_card(conn, exp_id: int) -> None:
+    row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
+    if row is None:
+        return
+    lines = [f"{FIELDS[k].split(' (')[0]}: {row[k]}" for k in CARD_FIELDS if row[k]]
+    card = "\n".join(lines)
+    missing = [m for m in json.loads(row["missing_json"] or "[]") if not _filled(row, m)]
+    conn.execute(
+        "UPDATE experiences SET card_text = ?, card_tokens = ?, missing_json = ? WHERE id = ?",
+        (card, len(card) // 2, json.dumps(missing, ensure_ascii=False), exp_id),
+    )
+
+
+_MISSING_FIELD = {"역할": "role", "결과": "result", "숫자": "metrics", "기간": "period", "상황": "situation", "한 일": "action"}
+
+
+def _filled(row, missing: str) -> bool:
+    """「결과를 숫자로」처럼 적힌 빈 칸이 그 사이 채워졌는지."""
+    for word, k in _MISSING_FIELD.items():
+        if word in missing:
+            return bool(row[k])
+    return False
+
+
+def _refresh_status(conn) -> None:
+    """근거 문단이 지금 폴더에 하나도 없으면 orphan. 지우지는 않는다."""
+    conn.execute(
+        """UPDATE experiences SET status = CASE WHEN EXISTS (
+               SELECT 1 FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
+               JOIN source_files f ON f.id = c.file_id
+               WHERE s.experience_id = experiences.id) THEN 'ok' ELSE 'orphan' END"""
+    )
+
+
+def _clean(v) -> str:
+    return str(v).strip() if v is not None else ""
+
+
+def _json_list(v) -> str:
+    items = [str(x).strip() for x in v] if isinstance(v, list) else []
+    return json.dumps([x for x in items if x], ensure_ascii=False)
+
+
+# 화면용 -------------------------------------------------------------------
+
+def ledger_view(conn: sqlite3.Connection) -> dict:
+    exps = []
+    for r in conn.execute(
+        """SELECT e.*, (SELECT COUNT(*) FROM experience_sources s WHERE s.experience_id = e.id) AS sources,
+                  (SELECT COUNT(*) FROM experience_conflicts c WHERE c.experience_id = e.id AND c.status = 'open')
+                    AS open_conflicts
+             FROM experiences e ORDER BY e.id"""
+    ):
+        e = dict(r)
+        e["tags"] = json.loads(e["tags_json"] or "[]")
+        e["missing"] = json.loads(e["missing_json"] or "[]")
+        e["initial"] = next((ch for ch in e["title"] if ch.isalpha()), "?")
+        exps.append(e)
+    counts = dict(conn.execute("SELECT verdict, COUNT(*) FROM para_verdicts GROUP BY verdict").fetchall())
+    return {
+        "experiences": exps,
+        "evidence": counts.get("evidence", 0),
+        "none": counts.get("none", 0),
+        "unclassified": conn.execute(
+            "SELECT COUNT(*) FROM para_verdicts WHERE verdict = 'unclassified' AND tries >= ?", (MAX_TRIES,)
+        ).fetchone()[0],
+        "pending": len(pending_paragraphs(conn)),
+        "conflicts": [dict(r) | {"label": field_label(r["field"])} for r in conn.execute(
+            """SELECT c.id, c.field, c.old_value, c.new_value, e.title, e.id AS experience_id
+                 FROM experience_conflicts c JOIN experiences e ON e.id = c.experience_id
+                WHERE c.status = 'open' ORDER BY c.id"""
+        )],
+    }
+
+
+def field_label(key: str) -> str:
+    return FIELDS.get(key, key).split(" (")[0]
+
+
+def resolve_conflict(conn: sqlite3.Connection, conflict_id: int, use_new: bool) -> int:
+    row = conn.execute("SELECT * FROM experience_conflicts WHERE id = ?", (conflict_id,)).fetchone()
+    if row is None:
+        raise KeyError(conflict_id)
+    if use_new and row["field"] in CARD_FIELDS:
+        conn.execute(f"UPDATE experiences SET {row['field']} = ? WHERE id = ?", (row["new_value"], row["experience_id"]))
+        _rebuild_card(conn, row["experience_id"])
+    conn.execute("UPDATE experience_conflicts SET status = ? WHERE id = ?",
+                 ("replaced" if use_new else "kept", conflict_id))
+    conn.commit()
+    return row["experience_id"]
+
+
+def experience_detail(conn: sqlite3.Connection, exp_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
+    if row is None:
+        return None
+    e = dict(row)
+    e["tags"] = json.loads(e["tags_json"] or "[]")
+    e["missing"] = json.loads(e["missing_json"] or "[]")
+    e["fields"] = [(field_label(k), e[k]) for k in CARD_FIELDS if k != "title"]
+    e["sources"] = [dict(r) for r in conn.execute(
+        """SELECT DISTINCT c.id, c.text_clean, c.page, f.id AS file_id, f.path
+             FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
+             JOIN source_files f ON f.id = c.file_id
+            WHERE s.experience_id = ? AND f.dup_of_id IS NULL ORDER BY f.path, c.para_idx""",
+        (exp_id,),
+    )]
+    for s in e["sources"]:
+        s["file"] = Path(s["path"]).name
+    e["conflicts"] = [dict(r) | {"label": field_label(r["field"])} for r in conn.execute(
+        "SELECT * FROM experience_conflicts WHERE experience_id = ? AND status = 'open'", (exp_id,)
+    )]
+    return e
