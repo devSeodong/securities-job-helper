@@ -4,7 +4,8 @@
 
 - PDF 줄바꿈 이어 붙이기: 줄 끝에 공백이 있으면 띄어 쓰고, 없으면 단어 중간에서 끊긴 것으로 보고 붙인다.
 - 빈 줄, 소제목([장점] 처럼 대괄호로 시작), 번호 문항(1. 2.) 에서 문단을 나눈다.
-- 공백·특수 공백 정리, 같은 문단 반복(머리말·꼬리말) 제거.
+- 공백·특수 공백 정리.
+- 누락 0 원칙: 아무 문단도 지우지 않는다. 안내문·반복 문단은 excluded 사유만 붙인다.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from dataclasses import dataclass
 from app.services.ingest.extract import Block
 
 WS_RE = re.compile(r"[ \t 　]+")
-# 지원서 양식에 늘 붙는 법적 안내문. 경험과 무관해서 AI 에 보내지 않는다.
+# 지원서 양식에 늘 붙는 법적 안내문. 지우지 않고 「AI 에 안 보냄」 표시만 한다.
 BOILERPLATE_RE = re.compile(
     r"개인정보|민감정보|제3자|동의함|동의하지 않음|동의를 거부|보유기간|보유 및 이용|허위기재|서약합니다|작성일자|\(인\)"
 )
@@ -31,6 +32,8 @@ class Para:
     idx: int
     text: str
     is_table: bool
+    excluded: str | None = None  # None | 'boilerplate' | 'duplicate'
+    text_hash: str = ""
 
 
 def estimate_tokens(text: str) -> int:
@@ -85,10 +88,15 @@ def is_boilerplate(text: str) -> bool:
         return False
     if DATE_ONLY_RE.match(text):
         return True
-    return bool(BOILERPLATE_RE.search(text)) or text.startswith(("※", "①", "②", "③", "④", "⑤"))
+    return bool(BOILERPLATE_RE.search(text)) or text.startswith("※")
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
 def blocks_to_paras(blocks: list[Block], from_pdf: bool) -> list[Para]:
+    """모든 문단을 돌려준다. 빼는 문단도 지우지 않고 excluded 사유를 붙인다."""
     out: list[Para] = []
     seen: set[str] = set()
     idx = 0
@@ -97,12 +105,14 @@ def blocks_to_paras(blocks: list[Block], from_pdf: bool) -> list[Para]:
         for text in pieces:
             if not text:
                 continue
-            key = hashlib.sha1(text.encode("utf-8")).hexdigest()
-            if key in seen:  # 반복 문단
-                continue
-            if is_boilerplate(text):
-                continue
+            key = text_hash(text)
+            if key in seen:
+                excluded = "duplicate"
+            elif is_boilerplate(text):
+                excluded = "boilerplate"
+            else:
+                excluded = None
             seen.add(key)
-            out.append(Para(page=b.page, idx=idx, text=text, is_table=b.is_table))
+            out.append(Para(page=b.page, idx=idx, text=text, is_table=b.is_table, excluded=excluded, text_hash=key))
             idx += 1
     return out
