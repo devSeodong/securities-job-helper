@@ -8,7 +8,7 @@
 - HWP(구 형식): OLE 안의 BodyText 레코드에서 문단 텍스트.
 - XLSX: 시트별 행마다 '칸 | 칸'. PPTX: 슬라이드별 텍스트 상자·표·발표자 노트.
 - TXT·MD: 그대로.
-- 이미지: OCR 필요 (Windows 내장 OCR, 별도 작업).
+- 이미지·스캔 PDF 쪽: 글자 인식 엔진(ocr.py)이 있으면 OCR, 없으면 NeedsOcr / needs_ocr 표시.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ class Block:
     text: str
     is_table: bool = False
     needs_ocr: bool = False  # 글자가 없어 OCR 로 다시 읽어야 하는 쪽
+    ocr: bool = False        # OCR 로 읽은 글자
+    low_conf: bool = False   # OCR 결과가 확실하지 않은 줄이 있음
 
 
 class ExtractError(Exception):
@@ -41,10 +43,15 @@ class Unsupported(ExtractError):
     """아직 지원하지 않는 형식."""
 
 
-def extract(path: Path, kind: str) -> list[Block]:
+class NoText(ExtractError):
+    """글자가 없는 사진. 버리지 않고 「어떤 경험인지 메모해 주세요」로 알린다."""
+
+
+def extract(path: Path, kind: str, ocr=None) -> list[Block]:
+    """ocr: 글자 인식 엔진(ocr.OcrEngine). None 이면 사진·스캔 쪽은 OCR 필요로 표시만 한다."""
     path = Path(path)
     if kind == "pdf":
-        return extract_pdf(path)
+        return extract_pdf(path, ocr)
     if kind == "docx":
         return extract_docx(path)
     if kind == "hwpx":
@@ -59,13 +66,40 @@ def extract(path: Path, kind: str) -> list[Block]:
     if suffix in (".txt", ".md"):
         return extract_text_file(path)
     if kind == "image":
-        raise NeedsOcr("이미지 파일은 OCR 로 읽어야 해요.")
+        if ocr is None:
+            raise NeedsOcr("이미지 파일은 OCR 로 읽어야 해요.")
+        blocks = ocr_blocks(ocr, path.read_bytes(), page=None)
+        if not blocks:
+            raise NoText("사진에서 글자를 찾지 못했어요.")
+        return blocks
     raise Unsupported(f"아직 읽을 수 없는 형식이에요: {kind}")
 
 
 # PDF ------------------------------------------------------------------
 
-def extract_pdf(path: Path) -> list[Block]:
+def ocr_blocks(ocr, data: bytes, page: int | None) -> list[Block]:
+    from app.services.ingest.ocr import OcrUnavailable, lines_to_paragraphs
+
+    try:
+        lines = ocr.recognize(data)
+    except OcrUnavailable as e:
+        raise NeedsOcr(str(e)) from e
+    return [Block(page=page, text=t, ocr=True, low_conf=u) for t, u in lines_to_paragraphs(lines)]
+
+
+def _ocr_pdf_page(ocr, page, no: int) -> list[Block]:
+    """스캔 쪽: 쪽 안에 든 이미지를 꺼내 OCR 한다(스캔본은 보통 쪽마다 이미지 1장)."""
+    out: list[Block] = []
+    try:
+        images = list(page.images)
+    except Exception:  # 이미지를 꺼낼 수 없는 쪽
+        return out
+    for img in images:
+        out.extend(ocr_blocks(ocr, img.data, page=no))
+    return out
+
+
+def extract_pdf(path: Path, ocr=None) -> list[Block]:
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
@@ -77,11 +111,16 @@ def extract_pdf(path: Path) -> list[Block]:
     blocks: list[Block] = []
     for no, page in enumerate(reader.pages, start=1):
         text = page.extract_text() or ""
-        if len(text.strip()) < MIN_CHARS_PER_PAGE:
-            # 쪽을 버리지 않는다. 남은 글자도 보존하고 OCR 대상으로 표시한다.
-            blocks.append(Block(page=no, text=text.strip(), needs_ocr=True))
-        else:
+        if len(text.strip()) >= MIN_CHARS_PER_PAGE:
             blocks.append(Block(page=no, text=text))
+            continue
+        # 쪽을 버리지 않는다. 남은 글자도 보존하고, 엔진이 있으면 OCR, 없으면 OCR 대상으로 표시한다.
+        found = _ocr_pdf_page(ocr, page, no) if ocr is not None else []
+        if text.strip():
+            blocks.append(Block(page=no, text=text.strip(), needs_ocr=not found))
+        elif not found:
+            blocks.append(Block(page=no, text="", needs_ocr=True))
+        blocks.extend(found)
     if all(b.needs_ocr for b in blocks):
         raise NeedsOcr("글자를 뽑을 수 없어요. 스캔본으로 보여요.")
     return blocks

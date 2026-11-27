@@ -1,0 +1,2 @@
+[console_scripts]
+sjh = app.main:run

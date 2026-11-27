@@ -34,6 +34,8 @@ class Para:
     is_table: bool
     excluded: str | None = None  # None | 'boilerplate' | 'duplicate'
     text_hash: str = ""
+    ocr: bool = False
+    low_conf: bool = False
 
 
 def estimate_tokens(text: str) -> int:
@@ -101,7 +103,7 @@ def blocks_to_paras(blocks: list[Block], from_pdf: bool) -> list[Para]:
     seen: set[str] = set()
     idx = 0
     for b in blocks:
-        pieces = split_pdf_page(b.text) if from_pdf and not b.is_table else [_normalize(b.text)]
+        pieces = split_pdf_page(b.text) if from_pdf and not b.is_table and not b.ocr else [_normalize(b.text)]
         for text in pieces:
             if not text:
                 continue
@@ -113,6 +115,7 @@ def blocks_to_paras(blocks: list[Block], from_pdf: bool) -> list[Para]:
             else:
                 excluded = None
             seen.add(key)
-            out.append(Para(page=b.page, idx=idx, text=text, is_table=b.is_table, excluded=excluded, text_hash=key))
+            out.append(Para(page=b.page, idx=idx, text=text, is_table=b.is_table, excluded=excluded, text_hash=key,
+                            ocr=b.ocr, low_conf=b.low_conf))
             idx += 1
     return out

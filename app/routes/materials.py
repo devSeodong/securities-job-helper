@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
@@ -48,7 +49,9 @@ def _decorate_files(files: list[dict], folder: str | None) -> list[dict]:
         orig = by_id.get(f["dup_of_id"]) if f["dup_of_id"] else None
         f["dup_name"] = orig["name"] if orig else None
         f["ratio"] = round(100 * f["sent_chars"] / f["raw_chars"]) if f["raw_chars"] else None
-    files.sort(key=lambda f: (f["dup_of_id"] is not None, STATUS_ORDER.get(f["status"], 1), f["name"]))
+    files.sort(key=lambda f: (f["dup_of_id"] is not None,
+                              0 if f["extract_method"] == "ocr_empty" or f["low_conf"] else STATUS_ORDER.get(f["status"], 1),
+                              f["name"]))
     return files
 
 
@@ -65,6 +68,8 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         "conflicts": profile["conflicts"],
         "ocr": [f for f in overview["files"] if f["status"] == "ocr_check" and not f["dup_of_id"]],
         "errors": [f for f in overview["files"] if f["status"] == "error" and not f["dup_of_id"]],
+        "no_text": [f for f in overview["files"] if f["extract_method"] == "ocr_empty" and not f["dup_of_id"]],
+        "low_conf": [f for f in overview["files"] if f["low_conf"] and not f["dup_of_id"]],
         "warnings": warning_files(conn),
         "unsupported": overview["unsupported"],
     }
@@ -158,6 +163,15 @@ def file_page(request: Request, file_id: int):
     )
 
 
+@router.get("/materials/files/{file_id}/original")
+def original_image(request: Request, file_id: int):
+    """사진 원본을 화면에 보여 준다(글자 인식 결과와 비교용). 기록에 있는 사진 파일만, 읽기만 한다."""
+    row = request.app.state.db.execute("SELECT path, kind FROM source_files WHERE id = ?", (file_id,)).fetchone()
+    if row is None or row["kind"] != "image" or not Path(row["path"]).is_file():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(row["path"])
+
+
 @router.post("/chunks/{chunk_id}/exclude")
 def exclude_chunk(request: Request, chunk_id: int):
     file_id = set_chunk_excluded(request.app.state.db, chunk_id, True)
@@ -212,7 +226,8 @@ async def add_photos(request: Request, files: list[UploadFile] = File(...)):
             errors.append(str(e))
     if not saved:
         return _page(request, error=" ".join(errors) or "넣은 사진이 없어요.")
-    msg = f"사진 {len(saved)}장을 폴더의 사진/ 에 저장했어요. 글자 인식(OCR)을 붙이면 내용도 읽어요."
+    msg = f"사진 {len(saved)}장을 폴더의 사진/ 에 저장하고 글자를 읽었어요."
     if errors:
         msg += " 못 넣은 파일: " + " ".join(errors)
-    return _read_after_add(request, msg)
+    # 글자 인식은 시간이 걸리므로 화면 서버(이벤트 루프)를 막지 않게 스레드에서 읽는다
+    return await run_in_threadpool(_read_after_add, request, msg)

@@ -66,7 +66,7 @@
     {% set attention = o.ocr_check + o.errors %}
     <li class="step{% if attention %} step--warn{% endif %}">
       <span class="step__no">2</span><strong>글자 뽑기</strong>
-      <small>{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% else %}{{ o.read }}개 모두 읽음{% endif %}</small>
+      <small>{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% elif o.ocr_read %}{{ o.read }}개 읽음 · 사진 {{ o.ocr_read }}개 포함{% else %}{{ o.read }}개 모두 읽음{% endif %}</small>
     </li>
     <li class="step">
       <span class="step__no">3</span><strong>정리하기</strong>
@@ -108,7 +108,23 @@
     <a class="ask ask--link" href="/materials/files/{{ f.id }}">
       <p class="ask__q">글자 인식이 필요해요</p>
       <p class="ask__file">{{ f.name }}</p>
-      <p class="ask__hint">스캔본이나 사진이라 글자를 바로 못 뽑았어요. 글자 인식을 붙이면 자동으로 읽어요.</p>
+      <p class="ask__hint">{{ o.ocr_reason or "스캔본이나 사진인데 글자를 읽지 못했어요. 눌러서 확인해 주세요." }}</p>
+    </a>
+    {% endfor %}
+
+    {% for f in checks.no_text %}
+    <a class="ask ask--link" href="/materials/files/{{ f.id }}">
+      <p class="ask__q">글자가 없는 사진이에요</p>
+      <p class="ask__file">{{ f.name }}</p>
+      <p class="ask__hint">어떤 경험과 관련된 사진인지 아래 「바로 넣기」에 메모로 남겨 주면 경험에 함께 넣어요.</p>
+    </a>
+    {% endfor %}
+
+    {% for f in checks.low_conf %}
+    <a class="ask ask--link" href="/materials/files/{{ f.id }}">
+      <p class="ask__q">사진에서 읽은 글자 중 문단 {{ f.low_conf }}개가 확실하지 않아요</p>
+      <p class="ask__file">{{ f.name }}</p>
+      <p class="ask__hint">글자가 깨졌을 수 있어요. 눌러서 원본과 비교해 주세요.</p>
     </a>
     {% endfor %}
 
@@ -174,8 +190,10 @@
               {% if f.dup_of_id %}<span class="item__note is-gray">같은 내용이 있어 건너뛰었어요{% if f.dup_name %} · {{ f.dup_name }}{% endif %}</span>
               {% elif f.status == "ocr_check" %}<span class="item__note is-warn">글자 인식이 필요해요</span>
               {% elif f.status == "error" %}<span class="item__note is-error">열지 못했어요</span>
+              {% elif f.extract_method == "ocr_empty" %}<span class="item__note is-warn">글자가 없는 사진이에요</span>
+              {% elif f.low_conf %}<span class="item__note is-warn">글자를 읽었는데 확인이 필요해요</span>
               {% elif f.status == "new" %}<span class="item__note is-gray">읽는 중이에요</span>
-              {% else %}<span class="item__note is-ok">다 읽었어요{% if f.ratio is not none %} · AI에 {{ f.ratio }}% 보내요{% endif %}</span>{% endif %}
+              {% else %}<span class="item__note is-ok">{% if f.extract_method in ("ocr", "text+ocr") %}글자를 인식해서 읽었어요{% else %}다 읽었어요{% endif %}{% if f.ratio is not none %} · AI에 {{ f.ratio }}% 보내요{% endif %}</span>{% endif %}
             </span>
             <span class="item__tags">
               {% if f.subfolder %}<span class="chip">{{ f.subfolder }}</span>{% endif %}

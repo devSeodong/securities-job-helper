@@ -9,8 +9,23 @@
   </div>
 </div>
 
+{% if d.file.status == "ocr_check" %}
+<p class="notice notice--warn">글자를 읽지 못한 쪽이 있어요. {{ d.ocr_reason or "" }}</p>
+{% elif d.file.extract_method == "ocr_empty" %}
+<p class="notice notice--warn">글자가 없는 사진이에요. 어떤 경험과 관련된 사진인지 내 자료 화면의 「바로 넣기」에 메모로 남겨 주세요.</p>
+{% endif %}
+{% if d.low_conf %}
+<p class="notice notice--warn">글자 인식으로 읽은 문단 중 {{ d.low_conf }}개가 확실하지 않아요. 「글자 확인」 표시가 붙은 문단을 원본과 비교해 주세요.</p>
+{% endif %}
 {% if d.warnings %}
 <p class="notice notice--warn">안 보내는 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있어요. 노란 문단을 확인해 주세요.</p>
+{% endif %}
+
+{% if d.file.kind == "image" %}
+<section class="card">
+  <div class="card__head"><h2 class="card__title">원본 사진</h2></div>
+  <img class="original" src="/materials/files/{{ d.file.id }}/original" alt="{{ d.file.name }}">
+</section>
 {% endif %}
 
 <section class="card stats">
@@ -39,11 +54,12 @@
   <p class="muted">잘못 빠진 문단은 「보내기」를 눌러 주세요. 다시 읽어도 내 선택은 그대로예요.</p>
   <ol class="paras{% if d.excluded_count %} is-collapsed{% endif %}" id="paras">
     {% for c in d.chunks %}
-    <li id="c{{ c.id }}" class="para{% if c.excluded %} para--excluded{% endif %}{% if c in d.warnings %} para--warn{% endif %}">
+    <li id="c{{ c.id }}" class="para{% if c.excluded %} para--excluded{% endif %}{% if c in d.warnings or c.ocr_low_conf %} para--warn{% endif %}">
       <div class="para__text">{{ c.text_clean }}</div>
       <div class="para__meta">
         {% if c.page %}<span class="muted">{{ c.page }}쪽</span>{% endif %}
         {% if c.masked %}<span class="tag tag--gray">가림</span>{% endif %}
+        {% if c.ocr_low_conf %}<span class="tag tag--orange">글자 확인</span>{% elif c.ocr %}<span class="tag tag--blue">글자 인식</span>{% endif %}
         {% if c.excluded %}
           <span class="tag tag--orange">{{ labels.get(c.excluded, c.excluded) }}</span>
           <form method="post" action="/chunks/{{ c.id }}/include"><button class="btn btn--weak btn--sm" type="submit">보내기</button></form>

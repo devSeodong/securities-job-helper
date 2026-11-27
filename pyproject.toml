@@ -17,6 +17,17 @@ dependencies = [
   "olefile>=0.47",
   "openpyxl>=3.1",
   "python-pptx>=1.0",
+  "pillow>=10",  # 스캔 PDF 쪽에서 이미지 꺼내기
+  # Windows 내장 글자 인식 (Windows.Media.Ocr)
+  "winrt-runtime; sys_platform == 'win32'",
+  "winrt-Windows.Foundation; sys_platform == 'win32'",
+  "winrt-Windows.Foundation.Collections; sys_platform == 'win32'",
+  "winrt-Windows.Globalization; sys_platform == 'win32'",
+  "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
+  "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
+  "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+  # macOS 내장 글자 인식 (Vision). 개발하는 맥에서 같은 흐름을 써 보기 위한 것
+  "pyobjc-framework-Vision; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

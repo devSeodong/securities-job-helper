@@ -13,7 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 from app.db.settings import get_setting, set_setting
-from app.services.ingest.extract import ExtractError, NeedsOcr, extract
+from app.services.ingest import ocr as ocr_mod
+from app.services.ingest.extract import ExtractError, NeedsOcr, NoText, extract
 from app.services.ingest.scan import ScanResult, scan_folder
 from app.services.profile import store as profile_store
 from app.services.profile.extract import extract_fields
@@ -41,10 +42,16 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
         )
     }
     conn.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
+    engine, reason = ocr_mod.get_engine()
+    set_setting(conn, "ocr.unavailable", reason)
     try:
-        blocks = extract(Path(row["path"]), row["kind"])
+        blocks = extract(Path(row["path"]), row["kind"], ocr=ocr_mod.CachedOcr(engine, conn) if engine else None)
     except NeedsOcr:
         status = "ocr_check"
+    except NoText:
+        # 읽기는 끝났지만 글자가 없음. 상태는 read, 방식 ocr_empty 로 「메모해 주세요」를 띄운다.
+        status = "read"
+        conn.execute("UPDATE source_files SET extract_method = 'ocr_empty', raw_chars = 0, sent_chars = 0 WHERE id = ?", (file_id,))
     except ExtractError:
         status = "error"
     else:
@@ -73,15 +80,17 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
                 user_included = int(excluded is None)
             cur = conn.execute(
                 "INSERT INTO chunks(file_id, page, para_idx, text_clean, tokens, is_table, masked, excluded,"
-                " user_included, text_hash) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " user_included, text_hash, ocr, ocr_low_conf) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (file_id, p.page, p.idx, text, estimate_tokens(text), int(p.is_table), int(masked), excluded,
-                 user_included, p.text_hash),
+                 user_included, p.text_hash, int(p.ocr), int(p.low_conf)),
             )
             chunk_ids[p.idx] = cur.lastrowid
         profile_store.save_fields(conn, fields, chunk_ids)
+        used_ocr, used_text = any(b.ocr for b in blocks), any(not b.ocr and b.text.strip() for b in blocks)
+        method = "text+ocr" if used_ocr and used_text else ("ocr" if used_ocr else "text")
         conn.execute(
-            "UPDATE source_files SET raw_chars = ?, extract_method = 'text' WHERE id = ?",
-            (sum(len(p.text) for p in paras), file_id),
+            "UPDATE source_files SET raw_chars = ?, extract_method = ? WHERE id = ?",
+            (sum(len(p.text) for p in paras), method, file_id),
         )
         update_sent_chars(conn, file_id)
         status = "ocr_check" if any(b.needs_ocr for b in blocks) else "read"
@@ -173,7 +182,8 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
         return None
     text = conn.execute("SELECT text FROM source_texts WHERE file_id = ?", (file_id,)).fetchone()
     chunks = [dict(r) for r in conn.execute(
-        "SELECT id, page, para_idx, text_clean, excluded, masked, tokens FROM chunks WHERE file_id = ? ORDER BY para_idx",
+        "SELECT id, page, para_idx, text_clean, excluded, masked, tokens, ocr, ocr_low_conf FROM chunks"
+        " WHERE file_id = ? ORDER BY para_idx",
         (file_id,),
     )]
     sent = [c for c in chunks if c["excluded"] is None]
@@ -185,6 +195,8 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
         "excluded_count": len(chunks) - len(sent),
         "kept_ratio": round(100 * f["sent_chars"] / f["raw_chars"]) if f["raw_chars"] else 0,
         "warnings": exclusion_warnings(chunks),
+        "low_conf": sum(c["ocr_low_conf"] for c in chunks),
+        "ocr_reason": get_setting(conn, "ocr.unavailable"),
     }
 
 
@@ -205,7 +217,9 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
                   COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.tokens END), 0) AS tokens,
                   COALESCE(SUM(c.tokens), 0) AS all_tokens,
                   COALESCE(SUM(c.excluded IS NOT NULL), 0) AS excluded_count,
-                  COALESCE(SUM(c.masked), 0) AS masked
+                  COALESCE(SUM(c.masked), 0) AS masked,
+                  COALESCE(SUM(c.ocr_low_conf), 0) AS low_conf,
+                  f.extract_method
            FROM source_files f LEFT JOIN chunks c ON c.file_id = f.id
            GROUP BY f.id ORDER BY f.path"""
     )]
@@ -217,6 +231,9 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
         "read": sum(f["status"] == "read" and f["dup_of_id"] is None for f in files),
         "duplicates": sum(f["dup_of_id"] is not None for f in files),
         "ocr_check": sum(f["status"] == "ocr_check" for f in files),
+        "no_text": sum(f["extract_method"] == "ocr_empty" for f in files),
+        "ocr_read": sum(f["extract_method"] in ("ocr", "text+ocr") and f["status"] == "read" for f in files),
+        "ocr_reason": get_setting(conn, "ocr.unavailable"),
         "errors": sum(f["status"] == "error" for f in files),
         "tokens": sum(f["tokens"] for f in files),
         "all_tokens": sum(f["all_tokens"] for f in files),

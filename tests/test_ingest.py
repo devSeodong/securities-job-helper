@@ -26,7 +26,7 @@ def all_text(db):
 
 def test_scan_adds_supported_files_only(db, folder):
     make_docx(folder / "a.docx")
-    (folder / "memo.xyz").write_text("모르는 형식")
+    (folder / "memo.xyz").write_text("모르는 형식", encoding="utf-8")
     (folder / "~$a.docx").write_bytes(b"temp")
     r = scan_folder(db, folder)
     assert len(r.added) == 1
