@@ -202,8 +202,12 @@
     <section class="card">
       <div class="card__head">
         <h2 class="card__title">내 경험 {{ ledger.experiences|length }}개</h2>
-        <form method="post" action="/experiences/refresh"><button class="btn btn--ghost" type="submit">경험 장부 갱신</button></form>
+        <span class="actions">
+          <form method="post" action="/experiences/refresh"><button class="btn btn--ghost" type="submit">경험 장부 갱신</button></form>
+          {% if ledger.experiences %}<form method="post" action="/experiences/export-notion"><button class="btn btn--ghost" type="submit">노션으로 내보내기</button></form>{% endif %}
+        </span>
       </div>
+      {% if notion.page_url %}<p class="muted">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
       {% if not ledger.experiences %}
       <p class="muted">{% if ledger.pending %}문단 {{ ledger.pending }}개를 AI가 읽고 경험으로 정리할 차례예요.{% else %}아직 정리된 경험이 없어요.{% endif %}</p>
       {% endif %}
