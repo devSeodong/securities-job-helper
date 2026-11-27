@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}증권사 취업 도우미{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <span class="nav__brand">취업 도우미</span>
+      <nav class="nav__tabs">
+        {% for item in nav %}
+        <a href="{{ item.path }}" class="nav__tab{% if item.path == page.path %} is-active{% endif %}">{{ item.label }}</a>
+        {% endfor %}
+      </nav>
+      <span class="nav__usage">이번 달 AI 사용량 —</span>
+    </div>
+  </header>
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
