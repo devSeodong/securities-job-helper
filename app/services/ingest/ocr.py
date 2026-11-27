@@ -1,11 +1,11 @@
 """F-02 글자 인식(OCR). 사진과 스캔 PDF 쪽을 글자로 옮긴다.
 
-스크립트가 이미지를 열어 Windows 내장 OCR(Windows.Media.Ocr, 한국어)로 글자를 뽑는다.
-AI 는 이미지를 보지 않고, 여기서 옮긴 글자만 본다.
+스크립트가 이미지를 열어 운영체제 내장 OCR 로 글자를 뽑는다. AI 는 이미지를 보지 않고, 옮긴 글자만 본다.
 
-- 설치가 필요 없다: 한국어 Windows 에는 한국어 OCR 이 들어 있다.
-- Windows OCR 은 신뢰도 점수를 주지 않는다. 대신 줄마다 글자 모양으로 「확실하지 않음」을 판단한다
-  (깨진 자모, 이상한 기호 비율). 그런 줄이 있는 문단은 화면에서 확인해 달라고 표시한다.
+- Windows: Windows.Media.Ocr (한국어). 한국어 Windows 에는 기본으로 들어 있다. 동생 PC 는 이것.
+- macOS: Vision(VNRecognizeTextRequest, 한국어). 개발하는 맥에서 같은 흐름을 써 보기 위한 것.
+- 줄마다 「확실하지 않음」을 판단한다. Windows 는 신뢰도 점수가 없어 글자 모양(깨진 자모, 이상한 기호 비율)으로,
+  macOS 는 Vision 의 신뢰도까지 함께 본다. 그런 줄이 있는 문단은 화면에서 확인해 달라고 표시한다.
 - 같은 이미지는 다시 읽지 않는다(ocr_cache, 이미지 sha256).
 """
 
@@ -29,6 +29,7 @@ class OcrLine:
     y: float = 0.0
     w: float = 0.0
     h: float = 0.0
+    conf: float | None = None  # 엔진이 주는 신뢰도(0~1). Windows 는 없음
 
 
 class OcrUnavailable(Exception):
@@ -45,6 +46,7 @@ class OcrEngine(Protocol):
 
 _OK_CHAR_RE = re.compile(r"[가-힣A-Za-z0-9一-鿿.,·()\[\]{}\-~%/:;'\"!?@&+#*=<>₩$_|…‘’“”「」『』○●□■※→]")
 _JAMO_RE = re.compile(r"[ㄱ-ㅎㅏ-ㅣ]")
+MIN_CONF = 0.5  # 이보다 낮은 신뢰도의 줄은 확인 요청
 
 
 def line_uncertain(text: str) -> bool:
@@ -77,7 +79,8 @@ def lines_to_paragraphs(lines: list[OcrLine]) -> list[tuple[str, bool]]:
             paras.append(([], False))
         texts, unsure = paras[-1]
         texts.append(ln.text.strip())
-        paras[-1] = (texts, unsure or line_uncertain(ln.text))
+        low = line_uncertain(ln.text) or (ln.conf is not None and ln.conf < MIN_CONF)
+        paras[-1] = (texts, unsure or low)
         prev = ln
     return [(" ".join(t), u) for t, u in paras]
 
@@ -192,17 +195,67 @@ def _join_korean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# macOS 내장 OCR (개발용) -------------------------------------------------
+
+class MacVisionOcr:
+    def __init__(self, lang: str = "ko"):
+        import Vision
+
+        self._Vision = Vision
+        self.languages = ["ko-KR", "en-US"] if lang == "ko" else [lang]
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+        supported, _ = req.supportedRecognitionLanguagesAndReturnError_(None)
+        if self.languages[0] not in (supported or []):
+            raise OcrUnavailable("이 맥의 글자 인식이 한국어를 지원하지 않아요. macOS 13 이상이 필요해요.")
+        self.name = f"macos-{lang}"
+
+    def recognize(self, data: bytes) -> list[OcrLine]:
+        from Foundation import NSData
+
+        Vision = self._Vision
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+        req.setRecognitionLanguages_(self.languages)
+        req.setUsesLanguageCorrection_(True)
+        handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(
+            NSData.dataWithBytes_length_(data, len(data)), None
+        )
+        ok, err = handler.performRequests_error_([req], None)
+        if not ok:
+            raise OcrUnavailable("이 사진은 맥에서 열지 못했어요. JPG나 PNG로 저장해서 넣어 주세요.")
+        out: list[OcrLine] = []
+        for obs in req.results() or []:
+            cands = obs.topCandidates_(1)
+            if not cands:
+                continue
+            best = cands[0]
+            box = obs.boundingBox()  # 0~1, 왼쪽 아래가 원점
+            h = box.size.height * 1000
+            y = (1 - box.origin.y - box.size.height) * 1000
+            out.append(OcrLine(text=_join_korean(str(best.string())), x=box.origin.x * 1000, y=y,
+                               w=box.size.width * 1000, h=h, conf=float(best.confidence())))
+        return out
+
+
 @lru_cache(maxsize=1)
 def _windows_engine(lang: str) -> WindowsOcr:
     return WindowsOcr(lang)
 
 
+@lru_cache(maxsize=1)
+def _mac_engine(lang: str) -> MacVisionOcr:
+    return MacVisionOcr(lang)
+
+
 def get_engine(lang: str = "ko") -> tuple[OcrEngine | None, str | None]:
     """(엔진, 못 쓰는 이유). 이 PC 에서 글자 인식을 쓸 수 없으면 엔진은 None."""
-    if sys.platform != "win32":
-        return None, "글자 인식은 Windows에서만 돼요."
     try:
-        return _windows_engine(lang), None
+        if sys.platform == "win32":
+            return _windows_engine(lang), None
+        if sys.platform == "darwin":
+            return _mac_engine(lang), None
+        return None, "글자 인식은 Windows나 macOS에서만 돼요."
     except ImportError:
         return None, "글자 인식 부품이 설치되지 않았어요. 앱을 다시 설치해 주세요."
     except OcrUnavailable as e:

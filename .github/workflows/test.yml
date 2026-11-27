@@ -10,12 +10,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # 동생 PC(한국어 Windows)와 같게: 한국어 글자 인식 기능을 설치한다
+      - name: Install Korean OCR (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-WindowsCapability -Online | Where-Object Name -like 'Language.OCR*ko-KR*' | Add-WindowsCapability -Online
+          Get-WindowsCapability -Online | Where-Object Name -like 'Language.OCR*'  | Format-Table Name, State
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q

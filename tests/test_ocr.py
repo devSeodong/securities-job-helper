@@ -1,7 +1,9 @@
 """F-02 글자 인식: 사진·스캔 PDF 쪽을 글자로 옮긴다. 엔진은 가짜로 바꿔 끼운다."""
 
 import io
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -143,11 +145,35 @@ def test_page_shows_ocr_checks(client, tmp_path, fake_engine):
     assert img.status_code == 200 and img.content[:4] == b"\x89PNG"
 
 
-def test_get_engine_off_windows():
-    if sys.platform == "win32":
-        pytest.skip("윈도우에서는 실제 엔진을 쓴다")
+def test_get_engine_on_linux():
+    if sys.platform in ("win32", "darwin"):
+        pytest.skip("윈도우·맥에서는 실제 엔진을 쓴다")
     engine, reason = ocr.get_engine()
     assert engine is None and "Windows" in reason
+
+
+def test_low_vision_confidence_is_flagged():
+    paras = lines_to_paragraphs([OcrLine("투자동아리 발표", 0, 0, 100, 20, conf=0.3)])
+    assert paras == [("투자동아리 발표", True)]
+
+
+KOREAN_PNG = Path(__file__).parent / "data" / "ocr_korean.png"  # 「투자동아리 기업분석 발표 / TOEIC 905점 2026년」
+
+
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="운영체제 내장 OCR")
+def test_real_engine_reads_korean():
+    """실제 내장 OCR 로 한글 이미지를 읽는다. CI(윈도우·맥)에서는 꼭 돌아야 한다."""
+    engine, reason = ocr.get_engine()
+    if engine is None:
+        if os.environ.get("CI"):
+            pytest.fail(f"CI 에서 글자 인식을 쓸 수 없어요: {reason}")
+        pytest.skip(reason)
+    lines = engine.recognize(KOREAN_PNG.read_bytes())
+    text = " ".join(ln.text for ln in lines).replace(" ", "")
+    assert "투자동아리" in text and "기업분석" in text
+    assert "905" in text and "2026" in text
+    paras = lines_to_paragraphs(lines)
+    assert 1 <= len(paras) <= 2
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows 내장 OCR")
