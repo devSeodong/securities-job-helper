@@ -157,7 +157,7 @@ def test_low_vision_confidence_is_flagged():
     assert paras == [("투자동아리 발표", True)]
 
 
-KOREAN_PNG = Path(__file__).parent / "data" / "ocr_korean.png"  # 「투자동아리 기업분석 발표 / TOEIC 905점 2026년」
+KOREAN_PNG = Path(__file__).parent / "assets" / "ocr_korean.png"  # 「투자동아리 기업분석 발표 / TOEIC 905점 2026년」
 
 
 @pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="운영체제 내장 OCR")
