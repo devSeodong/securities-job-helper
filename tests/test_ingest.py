@@ -26,10 +26,11 @@ def all_text(db):
 
 def test_scan_adds_supported_files_only(db, folder):
     make_docx(folder / "a.docx")
-    (folder / "memo.txt").write_text("무시")
+    (folder / "memo.xyz").write_text("모르는 형식")
     (folder / "~$a.docx").write_bytes(b"temp")
     r = scan_folder(db, folder)
     assert len(r.added) == 1
+    assert r.unsupported == ["memo.xyz"]  # 조용히 버리지 않고 알린다
 
 
 def test_unchanged_file_is_not_reread(db, folder):
@@ -132,7 +133,9 @@ def test_personal_info_never_reaches_chunks(db, folder, maker):
     assert "흩어진 장부" in text
 
 
-def test_boilerplate_is_dropped(db, folder):
+def test_boilerplate_is_kept_but_not_sent(db, folder):
     make_docx(folder / "a.docx")
     read_folder(db, folder)
-    assert "동의함" not in all_text(db)
+    assert "동의함" in all_text(db)  # 누락 0: 지우지 않는다
+    row = db.execute("SELECT excluded FROM chunks WHERE text_clean LIKE '%동의함%'").fetchone()
+    assert row[0] == "boilerplate"

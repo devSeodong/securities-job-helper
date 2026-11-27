@@ -2,10 +2,13 @@
 
 파일을 Block(쪽, 텍스트, 표 여부) 목록으로 바꾼다. 서식은 버리고 표는 행 단위로 남긴다.
 
-- PDF: pypdf 텍스트 레이어. 글자가 거의 없는 쪽은 스캔본으로 보고 NeedsOcr 를 낸다.
+- PDF: pypdf 텍스트 레이어. 글자가 없는 쪽은 needs_ocr 블록으로 남기고, 전부 비었으면 NeedsOcr.
 - DOCX: 문단 + 표(행마다 '칸 | 칸').
 - HWPX: Contents/section*.xml 의 문단·표.
-- HWP, 이미지: 아직 지원하지 않음 (HWP 변환·OCR 은 별도 작업).
+- HWP(구 형식): OLE 안의 BodyText 레코드에서 문단 텍스트.
+- XLSX: 시트별 행마다 '칸 | 칸'. PPTX: 슬라이드별 텍스트 상자·표·발표자 노트.
+- TXT·MD: 그대로.
+- 이미지: OCR 필요 (Windows 내장 OCR, 별도 작업).
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ class Block:
     page: int | None
     text: str
     is_table: bool = False
+    needs_ocr: bool = False  # 글자가 없어 OCR 로 다시 읽어야 하는 쪽
 
 
 class ExtractError(Exception):
@@ -45,6 +49,15 @@ def extract(path: Path, kind: str) -> list[Block]:
         return extract_docx(path)
     if kind == "hwpx":
         return extract_hwpx(path)
+    if kind == "hwp":
+        return extract_hwp(path)
+    suffix = path.suffix.lower()
+    if suffix == ".xlsx":
+        return extract_xlsx(path)
+    if suffix == ".pptx":
+        return extract_pptx(path)
+    if suffix in (".txt", ".md"):
+        return extract_text_file(path)
     if kind == "image":
         raise NeedsOcr("이미지 파일은 OCR 로 읽어야 해요.")
     raise Unsupported(f"아직 읽을 수 없는 형식이에요: {kind}")
@@ -62,15 +75,15 @@ def extract_pdf(path: Path) -> list[Block]:
         raise ExtractError(f"PDF 를 열 수 없어요: {e}") from e
 
     blocks: list[Block] = []
-    empty_pages = 0
     for no, page in enumerate(reader.pages, start=1):
         text = page.extract_text() or ""
         if len(text.strip()) < MIN_CHARS_PER_PAGE:
-            empty_pages += 1
-            continue
-        blocks.append(Block(page=no, text=text))
-    if not blocks or empty_pages > len(reader.pages) / 2:
-        raise NeedsOcr("글자를 뽑을 수 없는 쪽이 많아요. 스캔본으로 보여요.")
+            # 쪽을 버리지 않는다. 남은 글자도 보존하고 OCR 대상으로 표시한다.
+            blocks.append(Block(page=no, text=text.strip(), needs_ocr=True))
+        else:
+            blocks.append(Block(page=no, text=text))
+    if all(b.needs_ocr for b in blocks):
+        raise NeedsOcr("글자를 뽑을 수 없어요. 스캔본으로 보여요.")
     return blocks
 
 
@@ -160,3 +173,143 @@ def _walk_hwpx(el, blocks: list[Block]) -> None:
                 blocks.append(Block(page=None, text=text))
         else:
             _walk_hwpx(child, blocks)
+
+
+# HWP (구 형식) ------------------------------------------------------------
+
+HWPTAG_PARA_TEXT = 67
+# 컨트롤 문자: 1글자짜리와 8글자(16바이트)짜리
+_HWP_CHAR_CTRLS = {0, 10, 13, 24, 25, 26, 27, 28, 29, 30, 31}
+
+
+def hwp_records(data: bytes):
+    """HWP 레코드(tag, payload)를 순서대로 돌려준다."""
+    import struct
+
+    pos = 0
+    while pos + 4 <= len(data):
+        (header,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        tag = header & 0x3FF
+        size = (header >> 20) & 0xFFF
+        if size == 0xFFF:
+            (size,) = struct.unpack_from("<I", data, pos)
+            pos += 4
+        yield tag, data[pos:pos + size]
+        pos += size
+
+
+def hwp_para_text(payload: bytes) -> str:
+    out = []
+    i = 0
+    n = len(payload) // 2
+    while i < n:
+        code = payload[2 * i] | (payload[2 * i + 1] << 8)
+        if code < 32:
+            if code in (10, 13):
+                out.append("\n")
+            elif code == 9:
+                out.append("\t")
+            i += 1 if code in _HWP_CHAR_CTRLS else 8
+            continue
+        out.append(chr(code))
+        i += 1
+    return "".join(out).strip()
+
+
+def extract_hwp(path: Path) -> list[Block]:
+    import zlib
+
+    try:
+        import olefile
+    except ImportError as e:  # pragma: no cover
+        raise Unsupported("HWP 를 읽으려면 olefile 이 필요해요.") from e
+
+    if not olefile.isOleFile(str(path)):
+        raise ExtractError("HWP 파일 형식이 아니에요.")
+    ole = olefile.OleFileIO(str(path))
+    try:
+        header = ole.openstream("FileHeader").read()
+        flags = int.from_bytes(header[36:40], "little")
+        if flags & 0x2:
+            raise ExtractError("암호가 걸린 HWP 예요. 암호를 풀고 다시 넣어 주세요.")
+        compressed = bool(flags & 0x1)
+        sections = sorted(
+            (e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
+            key=lambda e: int(e[1][7:] or 0),
+        )
+        blocks: list[Block] = []
+        for entry in sections:
+            data = ole.openstream(entry).read()
+            if compressed:
+                data = zlib.decompress(data, -15)
+            for tag, payload in hwp_records(data):
+                if tag == HWPTAG_PARA_TEXT:
+                    text = hwp_para_text(payload)
+                    if text:
+                        blocks.append(Block(page=None, text=text))
+    finally:
+        ole.close()
+    if not blocks:
+        raise ExtractError("HWP 안에서 글자를 찾지 못했어요.")
+    return blocks
+
+
+# XLSX · PPTX · TXT -------------------------------------------------------
+
+def extract_xlsx(path: Path) -> list[Block]:
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+    except Exception as e:
+        raise ExtractError(f"엑셀 파일을 열 수 없어요: {e}") from e
+    blocks: list[Block] = []
+    for sheet_no, ws in enumerate(wb.worksheets, start=1):
+        blocks.append(Block(page=sheet_no, text=f"[시트] {ws.title}"))
+        for row in ws.iter_rows(values_only=True):
+            cells = [str(c).strip() for c in row if c is not None and str(c).strip()]
+            if cells:
+                blocks.append(Block(page=sheet_no, text=" | ".join(cells), is_table=True))
+    wb.close()
+    return blocks
+
+
+def extract_pptx(path: Path) -> list[Block]:
+    from pptx import Presentation
+
+    try:
+        prs = Presentation(str(path))
+    except Exception as e:
+        raise ExtractError(f"파워포인트 파일을 열 수 없어요: {e}") from e
+    blocks: list[Block] = []
+    for no, slide in enumerate(prs.slides, start=1):
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for para in shape.text_frame.paragraphs:
+                    text = "".join(r.text for r in para.runs).strip()
+                    if text:
+                        blocks.append(Block(page=no, text=text))
+            if getattr(shape, "has_table", False) and shape.has_table:
+                for row in shape.table.rows:
+                    cells = [c.text.strip() for c in row.cells if c.text.strip()]
+                    if cells:
+                        blocks.append(Block(page=no, text=" | ".join(cells), is_table=True))
+        if slide.has_notes_slide:
+            note = slide.notes_slide.notes_text_frame.text.strip()
+            if note:
+                blocks.append(Block(page=no, text=f"[발표자 노트] {note}"))
+    return blocks
+
+
+def extract_text_file(path: Path) -> list[Block]:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp949", "utf-16"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise ExtractError("글자 인코딩을 알 수 없어요.")
+    return [Block(page=None, text=p.strip()) for p in re.split(r"\n\s*\n", text) if p.strip()]

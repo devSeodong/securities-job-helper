@@ -22,10 +22,11 @@
 </section>
 
 {% if o.total %}
-<section class="card stats">
+<section class="card stats stats--5">
   <div><span class="stat__label">읽은 자료</span><strong class="stat__value">{{ o.read }}개</strong></div>
   <div><span class="stat__label">같은 내용이라 건너뜀</span><strong class="stat__value">{{ o.duplicates }}개</strong></div>
   <div><span class="stat__label">AI에 보낼 분량</span><strong class="stat__value">약 {{ "{:,}".format(o.tokens) }}토큰</strong></div>
+  <div><span class="stat__label">안 보내는 문단 (지우지 않음)</span><strong class="stat__value">{{ o.excluded }}개</strong></div>
   <div><span class="stat__label">개인정보를 가린 문단</span><strong class="stat__value">{{ o.masked }}개</strong></div>
 </section>
 
@@ -64,8 +65,8 @@
   <ul class="list">
     {% for f in o.files %}
     <li class="list__row">
-      <span class="list__main">{{ f.name }}</span>
-      <span class="muted">{{ f.kind|upper }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% endif %}</span>
+      <a class="list__main link" href="/materials/files/{{ f.id }}">{{ f.name }}</a>
+      <span class="muted">{{ f.name.rsplit('.', 1)[-1]|upper }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% if f.excluded_count %} (안 보냄 {{ f.excluded_count }}){% endif %}{% endif %}{% if f.raw_chars %} · 보내는 비율 {{ (100 * f.sent_chars / f.raw_chars)|round|int }}%{% endif %}</span>
       {% if f.dup_of_id %}
         <span class="tag tag--gray">중복</span>
       {% else %}
@@ -76,5 +77,14 @@
     {% endfor %}
   </ul>
 </section>
+{% if o.unsupported %}
+<section class="card stack">
+  <h2 class="card__title">읽을 수 없는 형식 <span class="tag tag--red">{{ o.unsupported|length }}</span></h2>
+  <p class="muted">아래 파일은 아직 읽지 못해요. PDF나 워드로 저장해서 폴더에 넣어 주면 읽을 수 있어요.</p>
+  <ul class="list">
+    {% for name in o.unsupported %}<li class="list__row"><span class="list__main">{{ name }}</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}

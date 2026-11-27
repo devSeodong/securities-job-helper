@@ -5,11 +5,13 @@ AI 를 부르지 않는 단계만 여기서 한다. 기본 정보 추출·경험
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from app.db.settings import get_setting, set_setting
 from app.services.ingest.extract import ExtractError, NeedsOcr, extract
 from app.services.ingest.scan import ScanResult, scan_folder
 from app.services.profile import store as profile_store
@@ -29,6 +31,14 @@ class ReadSummary:
 def read_file(conn: sqlite3.Connection, file_id: int) -> str:
     row = conn.execute("SELECT path, kind FROM source_files WHERE id = ?", (file_id,)).fetchone()
     profile_store.delete_for_file(conn, file_id)
+    # 동생이 직접 빼거나 다시 넣은 문단은 다시 읽어도 그대로 둔다 (문단 내용 해시로 기억)
+    user_choice = {
+        r["text_hash"]: ("user" if r["excluded"] == "user" else None)
+        for r in conn.execute(
+            "SELECT text_hash, excluded FROM chunks WHERE file_id = ? AND (excluded = 'user' OR user_included = 1)",
+            (file_id,),
+        )
+    }
     conn.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
     try:
         blocks = extract(Path(row["path"]), row["kind"])
@@ -37,7 +47,15 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
     except ExtractError:
         status = "error"
     else:
+        send_raw = conn.execute("SELECT send_raw FROM source_files WHERE id = ?", (file_id,)).fetchone()[0]
         paras = blocks_to_paras(blocks, from_pdf=row["kind"] == "pdf")
+        # 텍스트 사본: 스크립트가 옮긴 원문 전체. 내 PC 에만 남고 AI 로 나가지 않는다.
+        raw_text = "\n\n".join(p.text for p in paras)
+        conn.execute(
+            "INSERT INTO source_texts(file_id, text) VALUES (?, ?) "
+            "ON CONFLICT(file_id) DO UPDATE SET text = excluded.text, created_at = datetime('now')",
+            (file_id, raw_text),
+        )
         # 가리기 전에 원문에서 기본 정보를 뽑는다. 원래 값은 profile_fields 에만 남는다.
         fields = extract_fields([(p.idx, p.text) for p in paras])
         names = sorted(
@@ -47,13 +65,25 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
         chunk_ids: dict[int, int] = {}
         for p in paras:
             text, masked = mask_text(p.text, names)
+            excluded = None if send_raw else p.excluded
+            user_included = 0
+            if p.text_hash in user_choice:
+                excluded = user_choice[p.text_hash]
+                user_included = int(excluded is None)
             cur = conn.execute(
-                "INSERT INTO chunks(file_id, page, para_idx, text_clean, tokens, is_table, masked) VALUES (?,?,?,?,?,?,?)",
-                (file_id, p.page, p.idx, text, estimate_tokens(text), int(p.is_table), int(masked)),
+                "INSERT INTO chunks(file_id, page, para_idx, text_clean, tokens, is_table, masked, excluded,"
+                " user_included, text_hash) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (file_id, p.page, p.idx, text, estimate_tokens(text), int(p.is_table), int(masked), excluded,
+                 user_included, p.text_hash),
             )
             chunk_ids[p.idx] = cur.lastrowid
         profile_store.save_fields(conn, fields, chunk_ids)
-        status = "read"
+        conn.execute(
+            "UPDATE source_files SET raw_chars = ?, extract_method = 'text' WHERE id = ?",
+            (sum(len(p.text) for p in paras), file_id),
+        )
+        update_sent_chars(conn, file_id)
+        status = "ocr_check" if any(b.needs_ocr for b in blocks) else "read"
     conn.execute(
         "UPDATE source_files SET status = ?, read_at = ? WHERE id = ?",
         (status, datetime.now().isoformat(timespec="seconds"), file_id),
@@ -77,13 +107,83 @@ def read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
             summary.errors += 1
     profile_store.refresh_statuses(conn)
     profile_store.mask_names_everywhere(conn, profile_store.known_names(conn))
+    set_setting(conn, "materials.unsupported", summary.scan.unsupported)
     return summary
+
+
+def update_sent_chars(conn: sqlite3.Connection, file_id: int) -> None:
+    conn.execute(
+        "UPDATE source_files SET sent_chars = (SELECT COALESCE(SUM(LENGTH(text_clean)), 0) FROM chunks "
+        "WHERE file_id = ? AND excluded IS NULL) WHERE id = ?",
+        (file_id, file_id),
+    )
+
+
+def set_chunk_excluded(conn: sqlite3.Connection, chunk_id: int, exclude: bool) -> int:
+    """동생이 문단을 직접 빼거나 다시 넣는다. 파일 id 를 돌려준다."""
+    row = conn.execute("SELECT file_id FROM chunks WHERE id = ?", (chunk_id,)).fetchone()
+    if row is None:
+        raise KeyError(chunk_id)
+    if exclude:
+        conn.execute("UPDATE chunks SET excluded = 'user', user_included = 0 WHERE id = ?", (chunk_id,))
+    else:
+        conn.execute("UPDATE chunks SET excluded = NULL, user_included = 1 WHERE id = ?", (chunk_id,))
+    update_sent_chars(conn, row[0])
+    conn.commit()
+    return row[0]
+
+
+def set_send_raw(conn: sqlite3.Connection, file_id: int, on: bool) -> None:
+    """파일 전체를 정제 없이 보내는 스위치. 켜면 모든 문단을 보낸다(동생이 직접 뺀 문단 제외)."""
+    conn.execute("UPDATE source_files SET send_raw = ? WHERE id = ?", (int(on), file_id))
+    if on:
+        conn.execute("UPDATE chunks SET excluded = NULL WHERE file_id = ? AND excluded != 'user'", (file_id,))
+    else:
+        conn.execute("UPDATE source_files SET status = 'new' WHERE id = ?", (file_id,))
+    conn.commit()
+    if not on:
+        read_file(conn, file_id)
+    update_sent_chars(conn, file_id)
+    conn.commit()
+
+
+def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
+    f = conn.execute("SELECT * FROM source_files WHERE id = ?", (file_id,)).fetchone()
+    if f is None:
+        return None
+    text = conn.execute("SELECT text FROM source_texts WHERE file_id = ?", (file_id,)).fetchone()
+    chunks = [dict(r) for r in conn.execute(
+        "SELECT id, page, para_idx, text_clean, excluded, masked, tokens FROM chunks WHERE file_id = ? ORDER BY para_idx",
+        (file_id,),
+    )]
+    sent = [c for c in chunks if c["excluded"] is None]
+    return {
+        "file": dict(f) | {"name": Path(f["path"]).name},
+        "text_copy": text[0] if text else "",
+        "chunks": chunks,
+        "sent_count": len(sent),
+        "excluded_count": len(chunks) - len(sent),
+        "kept_ratio": round(100 * f["sent_chars"] / f["raw_chars"]) if f["raw_chars"] else 0,
+        "warnings": exclusion_warnings(chunks),
+    }
+
+
+# 뺀 문단인데 경험일 수 있는 신호: 1인칭, 과거형 서술, 숫자+단위
+EXPERIENCE_HINT_RE = re.compile(r"저는|제가|저의|했습니다|하였습니다|\d+\s*(?:명|개|건|%|회|시간|원|배)")
+
+
+def exclusion_warnings(chunks: list[dict]) -> list[dict]:
+    """뺀 문단 중 경험일 수 있는 것. 동생이 직접 뺀 문단은 경고하지 않는다."""
+    return [c for c in chunks if c["excluded"] in ("boilerplate", "duplicate") and EXPERIENCE_HINT_RE.search(c["text_clean"])]
 
 
 def materials_overview(conn: sqlite3.Connection) -> dict:
     files = [dict(r) for r in conn.execute(
         """SELECT f.id, f.path, f.kind, f.status, f.dup_of_id,
-                  COUNT(c.id) AS chunk_count, COALESCE(SUM(c.tokens), 0) AS tokens,
+                  f.raw_chars, f.sent_chars,
+                  COUNT(c.id) AS chunk_count,
+                  COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.tokens END), 0) AS tokens,
+                  COALESCE(SUM(c.excluded IS NOT NULL), 0) AS excluded_count,
                   COALESCE(SUM(c.masked), 0) AS masked
            FROM source_files f LEFT JOIN chunks c ON c.file_id = f.id
            GROUP BY f.id ORDER BY f.path"""
@@ -99,4 +199,6 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
         "errors": sum(f["status"] == "error" for f in files),
         "tokens": sum(f["tokens"] for f in files),
         "masked": sum(f["masked"] for f in files),
+        "excluded": sum(f["excluded_count"] for f in files),
+        "unsupported": get_setting(conn, "materials.unsupported", []),
     }

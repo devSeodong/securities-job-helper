@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ d.file.name }} · 내 자료{% endblock %}
+{% block content %}
+<p><a class="link muted" href="/materials">← 내 자료</a></p>
+<h1 class="headline">문단 {{ d.chunks|length }}개 중 {{ d.sent_count }}개를 AI에 보내요</h1>
+
+{% if d.warnings %}
+<p class="notice notice--warn">안 보내는 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있어요. 아래에서 확인해 주세요.</p>
+{% endif %}
+
+<section class="card stats">
+  <div><span class="stat__label">텍스트 사본</span><strong class="stat__value">{{ "{:,}".format(d.file.raw_chars) }}자</strong></div>
+  <div><span class="stat__label">AI에 보내는 글자</span><strong class="stat__value">{{ "{:,}".format(d.file.sent_chars) }}자</strong></div>
+  <div><span class="stat__label">보내는 비율</span><strong class="stat__value">{{ d.kept_ratio }}%</strong></div>
+  <div><span class="stat__label">안 보내는 문단</span><strong class="stat__value">{{ d.excluded_count }}개</strong></div>
+</section>
+
+<section class="card stack">
+  <div class="row row--between">
+    <h2 class="card__title">정제 없이 원문 그대로 보내기</h2>
+    <form method="post" action="/materials/files/{{ d.file.id }}/send-raw">
+      <input type="hidden" name="on" value="{{ 0 if d.file.send_raw else 1 }}">
+      <button class="btn {{ 'btn--primary' if d.file.send_raw else 'btn--weak' }}" type="submit">{{ "켜짐" if d.file.send_raw else "꺼짐" }}</button>
+    </form>
+  </div>
+  <p class="muted">켜면 안내문으로 분류된 문단까지 모두 AI에 보내요. 개인정보는 그대로 가려요.</p>
+</section>
+
+<section class="card stack">
+  <h2 class="card__title">문단</h2>
+  <p class="muted">회색 문단은 AI에 보내지 않지만 지우지 않았어요. 잘못 빠졌으면 「보내기」를 눌러 주세요.</p>
+  <ol class="paras">
+    {% for c in d.chunks %}
+    <li id="c{{ c.id }}" class="para{% if c.excluded %} para--excluded{% endif %}{% if c in d.warnings %} para--warn{% endif %}">
+      <div class="para__text">{{ c.text_clean }}</div>
+      <div class="para__meta">
+        {% if c.page %}<span class="muted">{{ c.page }}쪽</span>{% endif %}
+        {% if c.masked %}<span class="tag tag--gray">가림</span>{% endif %}
+        {% if c.excluded %}
+          <span class="tag tag--orange">{{ labels.get(c.excluded, c.excluded) }}</span>
+          <form method="post" action="/chunks/{{ c.id }}/include"><button class="btn btn--weak btn--sm" type="submit">보내기</button></form>
+        {% else %}
+          <form method="post" action="/chunks/{{ c.id }}/exclude"><button class="btn btn--ghost btn--sm" type="submit">빼기</button></form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+<section class="card stack">
+  <details>
+    <summary class="card__title">텍스트 사본 보기 (가리기 전 원문, 내 PC에만 있어요)</summary>
+    <pre class="textcopy">{{ d.text_copy }}</pre>
+  </details>
+</section>
+{% endblock %}
