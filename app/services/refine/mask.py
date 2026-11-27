@@ -8,20 +8,24 @@ from __future__ import annotations
 
 import re
 
+RRN_RE = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+MOBILE_RE = re.compile(r"(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)")
+PHONE_RE = re.compile(r"(?<!\d)0(?:2|[3-6][1-5]|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")
+
+ADDRESS_RE = re.compile(
+    r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주)"
+    r"[가-힣]*\s+[가-힣]+(?:시|군|구)(?:\s+[가-힣]+(?:구|시|군))?"
+    r"(?:\s+[가-힣0-9]+(?:로|길|동|읍|면|리))+(?:\s*\d+(?:-\d+)?(?:번길\s*\d+)?)?"
+    r"(?:\s*,?\s*(?:[A-Za-z]{1,3}|\d{1,5}(?:-\d{1,4})?)\s?(?:동|호|층)(?![가-힣])){0,3}"
+)
+
 PATTERNS: list[tuple[str, re.Pattern]] = [
-    ("[주민번호]", re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")),
-    ("[이메일]", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
-    ("[휴대폰]", re.compile(r"(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)")),
-    ("[전화번호]", re.compile(r"(?<!\d)0(?:2|[3-6][1-5]|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")),
-    (
-        "[주소]",
-        re.compile(
-            r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주)"
-            r"[가-힣]*\s+[가-힣]+(?:시|군|구)(?:\s+[가-힣]+(?:구|시|군))?"
-            r"(?:\s+[가-힣0-9]+(?:로|길|동|읍|면|리))+(?:\s*\d+(?:-\d+)?(?:번길\s*\d+)?)?"
-            r"(?:\s*,?\s*(?:[A-Za-z]{1,3}|\d{1,5}(?:-\d{1,4})?)\s?(?:동|호|층)(?![가-힣])){0,3}"
-        ),
-    ),
+    ("[주민번호]", RRN_RE),
+    ("[이메일]", EMAIL_RE),
+    ("[휴대폰]", MOBILE_RE),
+    ("[전화번호]", PHONE_RE),
+    ("[주소]", ADDRESS_RE),
 ]
 
 LABELLED: list[tuple[str, re.Pattern]] = [
@@ -29,9 +33,15 @@ LABELLED: list[tuple[str, re.Pattern]] = [
 ]
 
 
-def mask_text(text: str) -> tuple[str, bool]:
-    """가린 텍스트와 가린 것이 있었는지를 돌려준다."""
+def mask_text(text: str, names: list[str] | tuple[str, ...] = ()) -> tuple[str, bool]:
+    """가린 텍스트와 가린 것이 있었는지를 돌려준다. names 는 지원자 이름(기본 정보에서 찾은 값)."""
     changed = False
+    for name in names:
+        if len(name) >= 2:
+            n = text.count(name)
+            if n:
+                text = text.replace(name, "[이름]")
+                changed = True
     for label, pattern in LABELLED:
         text, n = pattern.subn(lambda m: m.group(1) + label, text)
         changed |= n > 0

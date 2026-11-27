@@ -29,6 +29,36 @@
   <div><span class="stat__label">개인정보를 가린 문단</span><strong class="stat__value">{{ o.masked }}개</strong></div>
 </section>
 
+{% if profile.conflicts %}
+<section class="card stack">
+  <h2 class="card__title">확인이 필요해요 <span class="tag tag--orange">{{ profile.conflicts|length }}</span></h2>
+  <p class="muted">파일마다 값이 달라요. 맞는 값을 골라 주세요.</p>
+  {% for c in profile.conflicts %}
+  <div class="choice">
+    <span class="choice__label">{{ c.label }}</span>
+    {% for opt in c.options %}
+    <form method="post" action="/profile-fields/{{ opt.id }}/confirm">
+      <button class="btn btn--weak choice__btn" type="submit">{{ opt.display }}<small>{{ opt.source }}</small></button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if profile.fields %}
+<section class="card stack">
+  <h2 class="card__title">확인된 정보</h2>
+  <p class="muted">양식 채울 때만 쓰고 AI에는 보내지 않아요.</p>
+  <dl class="facts">
+    {% for f in profile.fields %}
+    <dt>{{ f.label }}</dt>
+    <dd>{{ f.display }}{% if f.confirmed %} <span class="tag tag--blue">직접 고름</span>{% endif %}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+
 <section class="card stack">
   <h2 class="card__title">파일</h2>
   <ul class="list">

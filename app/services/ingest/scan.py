@@ -87,6 +87,11 @@ def scan_folder(conn: sqlite3.Connection, root: Path) -> ScanResult:
             result.added.append(file_id)
         elif row["sha256"] != sha:
             file_id = row["id"]
+            conn.execute(
+                "DELETE FROM profile_fields WHERE confirmed_value IS NULL AND source_chunk_id IN "
+                "(SELECT id FROM chunks WHERE file_id = ?)",
+                (file_id,),
+            )
             conn.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
             conn.execute(
                 "UPDATE source_files SET sha256=?, size=?, mtime=?, status='new', dup_of_id=NULL, read_at=NULL WHERE id=?",

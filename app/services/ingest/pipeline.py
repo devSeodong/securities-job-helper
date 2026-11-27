@@ -12,6 +12,8 @@ from pathlib import Path
 
 from app.services.ingest.extract import ExtractError, NeedsOcr, extract
 from app.services.ingest.scan import ScanResult, scan_folder
+from app.services.profile import store as profile_store
+from app.services.profile.extract import extract_fields
 from app.services.refine.clean import blocks_to_paras, estimate_tokens
 from app.services.refine.mask import mask_text
 
@@ -26,6 +28,7 @@ class ReadSummary:
 
 def read_file(conn: sqlite3.Connection, file_id: int) -> str:
     row = conn.execute("SELECT path, kind FROM source_files WHERE id = ?", (file_id,)).fetchone()
+    profile_store.delete_for_file(conn, file_id)
     conn.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
     try:
         blocks = extract(Path(row["path"]), row["kind"])
@@ -34,12 +37,22 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
     except ExtractError:
         status = "error"
     else:
-        for p in blocks_to_paras(blocks, from_pdf=row["kind"] == "pdf"):
-            text, masked = mask_text(p.text)
-            conn.execute(
+        paras = blocks_to_paras(blocks, from_pdf=row["kind"] == "pdf")
+        # 가리기 전에 원문에서 기본 정보를 뽑는다. 원래 값은 profile_fields 에만 남는다.
+        fields = extract_fields([(p.idx, p.text) for p in paras])
+        names = sorted(
+            set(profile_store.known_names(conn)) | {f.value for f in fields if f.key in profile_store.NAME_KEYS},
+            key=len, reverse=True,
+        )
+        chunk_ids: dict[int, int] = {}
+        for p in paras:
+            text, masked = mask_text(p.text, names)
+            cur = conn.execute(
                 "INSERT INTO chunks(file_id, page, para_idx, text_clean, tokens, is_table, masked) VALUES (?,?,?,?,?,?,?)",
                 (file_id, p.page, p.idx, text, estimate_tokens(text), int(p.is_table), int(masked)),
             )
+            chunk_ids[p.idx] = cur.lastrowid
+        profile_store.save_fields(conn, fields, chunk_ids)
         status = "read"
     conn.execute(
         "UPDATE source_files SET status = ?, read_at = ? WHERE id = ?",
@@ -62,6 +75,8 @@ def read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
             summary.ocr_check += 1
         else:
             summary.errors += 1
+    profile_store.refresh_statuses(conn)
+    profile_store.mask_names_everywhere(conn, profile_store.known_names(conn))
     return summary
 
 
