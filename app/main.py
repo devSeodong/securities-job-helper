@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import open_db
-from app.routes import pages
+from app.routes import materials, pages
 
 HOST = "127.0.0.1"
 PORT_FILE = "port.txt"
@@ -32,6 +32,7 @@ def create_app(paths: Paths | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.db = open_db(paths)
         app.state.paths = paths
+        app.state.flash = None
         try:
             yield
         finally:
@@ -39,6 +40,7 @@ def create_app(paths: Paths | None = None) -> FastAPI:
 
     app = FastAPI(title="증권사 취업 도우미", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=resource_dir() / "static"), name="static")
+    app.include_router(materials.router)
     app.include_router(pages.router)
 
     @app.get(HEALTH_PATH)

@@ -1,0 +1,41 @@
+"""F-03 개인정보 가리기.
+
+AI 에 보내는 텍스트(chunks.text_clean)에서 연락처·주민번호·주소·생년월일을 가린다.
+원래 값은 양식 채우기용으로 profile_fields 에만 둔다.
+"""
+
+from __future__ import annotations
+
+import re
+
+PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("[주민번호]", re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")),
+    ("[이메일]", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
+    ("[휴대폰]", re.compile(r"(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)")),
+    ("[전화번호]", re.compile(r"(?<!\d)0(?:2|[3-6][1-5]|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")),
+    (
+        "[주소]",
+        re.compile(
+            r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주)"
+            r"[가-힣]*\s+[가-힣]+(?:시|군|구)(?:\s+[가-힣]+(?:구|시|군))?"
+            r"(?:\s+[가-힣0-9]+(?:로|길|동|읍|면|리))+(?:\s*\d+(?:-\d+)?(?:번길\s*\d+)?)?"
+            r"(?:\s*,?\s*(?:[A-Za-z]{1,3}|\d{1,5}(?:-\d{1,4})?)\s?(?:동|호|층)(?![가-힣])){0,3}"
+        ),
+    ),
+]
+
+LABELLED: list[tuple[str, re.Pattern]] = [
+    ("[생년월일]", re.compile(r"(생년월일\s*[:：]?\s*)(\d{4}\s*[년./-]\s*\d{1,2}\s*[월./-]\s*\d{1,2}\s*일?)")),
+]
+
+
+def mask_text(text: str) -> tuple[str, bool]:
+    """가린 텍스트와 가린 것이 있었는지를 돌려준다."""
+    changed = False
+    for label, pattern in LABELLED:
+        text, n = pattern.subn(lambda m: m.group(1) + label, text)
+        changed |= n > 0
+    for label, pattern in PATTERNS:
+        text, n = pattern.subn(label, text)
+        changed |= n > 0
+    return text, changed
