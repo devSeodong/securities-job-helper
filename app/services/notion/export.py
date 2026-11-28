@@ -35,24 +35,45 @@ class NotionError(Exception):
     """동생에게 그대로 보여 줄 수 있는 해요체 문장."""
 
 
+class Unauthorized(NotionError):
+    pass
+
+
 # 토큰 보관 ----------------------------------------------------------------
 
-def save_token(token: str) -> None:
+def save_credentials(creds: dict) -> None:
+    """creds: {"kind": "oauth"|"internal", "access_token", "refresh_token"?, "workspace_name"?}"""
     import keyring
     from keyring.errors import KeyringError
     try:
-        keyring.set_password(KEYRING_SERVICE, KEYRING_USER, token)
+        keyring.set_password(KEYRING_SERVICE, KEYRING_USER, json.dumps(creds))
     except (KeyringError, RuntimeError) as e:
-        raise NotionError("이 PC의 비밀번호 보관함을 쓸 수 없어서 토큰을 저장하지 못했어요.") from e
+        raise NotionError("이 PC의 비밀번호 보관함을 쓸 수 없어서 노션 연결 정보를 저장하지 못했어요.") from e
+
+
+def save_token(token: str) -> None:
+    save_credentials({"kind": "internal", "access_token": token})
+
+
+def load_credentials() -> dict | None:
+    import keyring
+    from keyring.errors import KeyringError
+    try:
+        raw = keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
+    except (KeyringError, RuntimeError):
+        return None
+    if not raw:
+        return None
+    try:
+        d = json.loads(raw)
+        return d if isinstance(d, dict) and d.get("access_token") else None
+    except ValueError:  # 예전 형식: 토큰 문자열만
+        return {"kind": "internal", "access_token": raw}
 
 
 def load_token() -> str | None:
-    import keyring
-    from keyring.errors import KeyringError
-    try:
-        return keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
-    except (KeyringError, RuntimeError):
-        return None
+    c = load_credentials()
+    return c["access_token"] if c else None
 
 
 def delete_token() -> None:
@@ -167,7 +188,7 @@ class NotionClient:
         except httpx.HTTPError as e:
             raise NotionError("노션에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.") from e
         if r.status_code == 401:
-            raise NotionError("노션 토큰이 맞지 않아요. 설정에서 토큰을 다시 넣어 주세요.")
+            raise Unauthorized("노션 연결이 풀렸어요. 설정에서 노션에 다시 로그인해 주세요.")
         if r.status_code == 404:
             raise LookupError(path)
         if r.status_code == 429:
@@ -196,16 +217,49 @@ class NotionClient:
             cursor = data.get("next_cursor")
 
 
+def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> list[dict]:
+    """로그인할 때 동생이 허용한 페이지 목록(부모 페이지 고르기용)."""
+    client = NotionClient(token, transport)
+    try:
+        data = client.call("POST", "/search", {"filter": {"property": "object", "value": "page"}, "page_size": 50})
+    finally:
+        client.close()
+    pages = []
+    for r in data.get("results", []):
+        if r.get("archived") or r.get("in_trash"):
+            continue
+        title = ""
+        for prop in (r.get("properties") or {}).values():
+            if prop.get("type") == "title":
+                title = "".join(t.get("plain_text", "") for t in prop.get("title", []))
+        if title == PAGE_TITLE and r.get("parent", {}).get("type") == "page_id":
+            continue  # 우리가 만든 「경험 장부」 페이지는 부모 후보에서 뺀다
+        pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url")})
+    return pages
+
+
 @dataclass
 class ExportResult:
     markdown_path: Path
     notion_url: str | None = None
     error: str | None = None
     count: int = 0
+    unauthorized: bool = False
 
 
 def export(conn: sqlite3.Connection, outputs_dir: Path, token: str | None = None,
-           transport: httpx.BaseTransport | None = None, now: datetime | None = None) -> ExportResult:
+           transport: httpx.BaseTransport | None = None, now: datetime | None = None,
+           refresher=None) -> ExportResult:
+    """refresher: 토큰이 만료됐을 때 새 토큰을 돌려주는 함수(OAuth). 없거나 None 을 돌려주면 다시 로그인하라고 알린다."""
+    first = _export(conn, outputs_dir, token, transport, now)
+    if first.unauthorized and refresher:
+        new = refresher()
+        if new:
+            return _export(conn, outputs_dir, new, transport, now)
+    return first
+
+
+def _export(conn, outputs_dir, token, transport, now) -> ExportResult:
     now = now or datetime.now()
     nodes = build_nodes(conn, now)
     count = conn.execute("SELECT COUNT(*) FROM experiences").fetchone()[0]
@@ -256,6 +310,7 @@ def export(conn: sqlite3.Connection, outputs_dir: Path, token: str | None = None
         result.notion_url = page.get("url")
     except NotionError as e:
         result.error = str(e)
+        result.unauthorized = isinstance(e, Unauthorized)
     finally:
         client.close()
     return result

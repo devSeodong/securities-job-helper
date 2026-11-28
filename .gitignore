@@ -13,3 +13,5 @@ data/
 *.db-wal
 *.db-shm
 .env
+app/notion_oauth.json
+notion_oauth.json
