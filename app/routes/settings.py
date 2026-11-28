@@ -140,7 +140,8 @@ def notion_disconnect(request: Request):
 
 
 def _redirect_uri(request: Request) -> str:
-    return str(request.base_url).rstrip("/") + oauth.REDIRECT_PATH
+    # 노션은 리디렉션 주소에 IP(127.0.0.1)를 받지 않는다. 같은 PC를 가리키는 localhost 로 바꿔 보낸다.
+    return oauth.redirect_uri(str(request.base_url))
 
 
 @router.get("/settings/notion/login")

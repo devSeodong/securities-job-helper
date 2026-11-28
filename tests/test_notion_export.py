@@ -276,7 +276,13 @@ def test_token_exchange_uses_basic_auth():
         seen["body"] = json.loads(req.content)
         return httpx.Response(200, json={"access_token": "a"})
 
-    oauth.exchange_code(oauth.OAuthApp("id", "sec"), "code", "http://127.0.0.1:47615/settings/notion/callback",
+    oauth.exchange_code(oauth.OAuthApp("id", "sec"), "code", "http://localhost:47615/settings/notion/callback",
                         transport=httpx.MockTransport(handler))
     assert seen["auth"] == "Basic " + base64.b64encode(b"id:sec").decode()
     assert seen["body"]["grant_type"] == "authorization_code" and seen["body"]["code"] == "code"
+
+
+def test_redirect_uses_localhost_not_ip():
+    from app.services.notion import oauth
+    assert oauth.redirect_uri("http://127.0.0.1:47615/") == "http://localhost:47615/settings/notion/callback"
+    assert oauth.redirect_uri("http://localhost:47615/") == "http://localhost:47615/settings/notion/callback"
