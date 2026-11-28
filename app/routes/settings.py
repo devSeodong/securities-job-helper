@@ -150,6 +150,10 @@ def notion_login(request: Request):
     if app is None:
         return _flash(request, "노션 버튼 로그인이 아직 준비되지 않았어요. 앱을 만든 사람이 노션 공개 통합을 등록해야 해요. "
                                "그 전까지는 아래 「직접 넣기」로 연결할 수 있어요.")
+    from app.main import PREFERRED_PORT
+    if request.url.hostname in ("127.0.0.1", "localhost") and request.url.port != PREFERRED_PORT:
+        return _flash(request, f"다른 프로그램이 {PREFERRED_PORT} 포트를 쓰고 있어서 노션 버튼 로그인을 할 수 없어요. "
+                               "그 프로그램을 끄고 앱을 다시 켜거나, 아래 「직접 넣기」로 연결해 주세요.")
     state = oauth.new_state()
     request.app.state.notion_oauth_state = state
     return RedirectResponse(oauth.authorize_url(app, _redirect_uri(request), state), status_code=303)

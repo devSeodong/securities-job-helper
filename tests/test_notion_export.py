@@ -286,3 +286,16 @@ def test_redirect_uses_localhost_not_ip():
     from app.services.notion import oauth
     assert oauth.redirect_uri("http://127.0.0.1:47615/") == "http://localhost:47615/settings/notion/callback"
     assert oauth.redirect_uri("http://localhost:47615/") == "http://localhost:47615/settings/notion/callback"
+
+
+def test_login_blocked_when_preferred_port_busy(paths, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    monkeypatch.setenv("SJH_NOTION_CLIENT_ID", "cid")
+    monkeypatch.setenv("SJH_NOTION_CLIENT_SECRET", "csec")
+    with TestClient(create_app(paths, watch=False), base_url="http://127.0.0.1:50001") as c:
+        r = c.get("/settings/notion/login")
+        assert "47615 포트를 쓰고 있어서" in r.text
+    with TestClient(create_app(paths, watch=False), base_url="http://127.0.0.1:47615") as c:
+        r = c.get("/settings/notion/login", follow_redirects=False)
+        assert r.status_code == 303 and "redirect_uri=http%3A%2F%2Flocalhost%3A47615" in r.headers["location"]
