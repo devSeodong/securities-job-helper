@@ -19,3 +19,21 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+
+  # 읽기 누락 검사: 별도 판독기 kordoc 이 읽은 단어가 우리 결과에 모두 있는지 (tests/test_kordoc_oracle.py)
+  kordoc-oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g kordoc@4.25.29 --omit=optional
+      - run: python -m pip install -e ".[dev]"
+      - name: Compare with kordoc
+        env:
+          SJH_REQUIRE_KORDOC: "1"
+        run: python -m pytest -q tests/test_kordoc_oracle.py
