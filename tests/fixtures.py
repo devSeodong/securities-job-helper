@@ -109,3 +109,83 @@ def make_form_docx(path: Path, overrides: dict[str, str] | None = None) -> Path:
     d.add_paragraph(ESSAY + f" 저 {FAKE_NAME}는 끝까지 맞춥니다.")
     d.save(path)
     return path
+
+
+# 읽기 누락이 잘 생기는 모양을 모은 가짜 문서 (공개 HWPX 샘플에서 실제로 놓쳤던 모양을 흉내 냄)
+HIDDEN_WORDS = {
+    "hwpx": ["증권분석학회", "학회장", "모의투자대회", "공모전수상", "봉사시간", "인턴십소감"],
+    "docx": ["증권분석학회", "머리말경험", "꼬리말경험", "공모전수상", "글상자경험", "메모경험", "콘텐츠컨트롤경험"],
+    "pptx": ["그룹도형경험", "모의투자"],
+}
+
+TRICKY_HWPX_SECTION = """<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p><hp:run><hp:t>[증권분석학회]<hp:lineBreak/>[학회장] 반도체 리포트 작성</hp:t></hp:run></hp:p>
+  <hp:p><hp:run><hp:tbl><hp:tr>
+    <hp:tc><hp:subList><hp:p><hp:run><hp:t>모의투자대회</hp:t></hp:run></hp:p></hp:subList></hp:tc>
+    <hp:tc><hp:subList><hp:p><hp:run><hp:tbl><hp:tr>
+      <hp:tc><hp:subList><hp:p><hp:run><hp:t>공모전수상</hp:t></hp:run></hp:p></hp:subList></hp:tc>
+    </hp:tr></hp:tbl></hp:run></hp:p></hp:subList></hp:tc>
+  </hp:tr></hp:tbl><hp:t>봉사시간 120시간은 표 아래 같은 문단에 적었어요.</hp:t></hp:run></hp:p>
+  <hp:p><hp:run><hp:t>인턴십소감<hp:tab/>배운 점</hp:t></hp:run></hp:p>
+</hs:sec>
+"""
+
+
+def make_tricky_hwpx(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/hwp+zip")
+        z.writestr("Contents/section0.xml", TRICKY_HWPX_SECTION)
+    return path
+
+
+_TEXTBOX_RUN = (
+    '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+    'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+    '<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline><wp:extent cx="100" cy="100"/>'
+    '<wp:docPr id="1" name="box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+    '<wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>글상자경험 투자대회 본선</w:t></w:r></w:p></w:txbxContent></wps:txbx>'
+    '<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>'
+    '<mc:Fallback><w:pict><w:txbxContent><w:p><w:r><w:t>글상자경험 투자대회 본선</w:t></w:r></w:p></w:txbxContent></w:pict></mc:Fallback>'
+    '</mc:AlternateContent></w:r>'
+)
+
+_SDT_BLOCK = (
+    '<w:sdt xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:sdtContent>'
+    '<w:p><w:r><w:t>콘텐츠컨트롤경험 자격증 취득</w:t></w:r></w:p></w:sdtContent></w:sdt>'
+)
+
+
+def make_tricky_docx(path: Path) -> Path:
+    import docx
+    from docx.oxml import parse_xml
+
+    d = docx.Document()
+    d.sections[0].header.paragraphs[0].text = "머리말경험 동아리 회장"
+    d.sections[0].footer.paragraphs[0].text = "꼬리말경험 봉사활동"
+    p = d.add_paragraph("증권분석학회 리서치 팀원")
+    d.add_comment(p.runs[0], text="메모경험 발표 맡음", author="나")
+    t = d.add_table(rows=1, cols=2)
+    t.cell(0, 0).text = "바깥칸 인턴십"
+    t.cell(0, 1).add_table(rows=1, cols=1).cell(0, 0).text = "안쪽표 공모전수상"
+    box = d.add_paragraph("글상자 앞")
+    box._p.append(parse_xml(_TEXTBOX_RUN))
+    d.element.body.insert(len(d.element.body) - 1, parse_xml(_SDT_BLOCK))
+    d.save(path)
+    return path
+
+
+def make_group_pptx(path: Path) -> Path:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    group = slide.shapes.add_group_shape()
+    group.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "그룹도형경험 리서치 발표"
+    slide.shapes.add_textbox(Inches(1), Inches(3), Inches(3), Inches(1)).text_frame.text = "모의투자 수익률 12%"
+    prs.save(path)
+    return path

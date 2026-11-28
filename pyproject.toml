@@ -15,6 +15,7 @@ dependencies = [
   "python-docx>=1.1",
   "lxml>=5",
   "olefile>=0.47",
+  "syhwp>=0.0.8",  # HWP·HWPX 두 번째 판독기(MIT). 배포용 문서도 읽는다
   "openpyxl>=3.1",
   "python-pptx>=1.0",
   "pillow>=10",  # 스캔 PDF 쪽에서 이미지 꺼내기
