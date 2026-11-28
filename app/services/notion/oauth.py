@@ -7,7 +7,8 @@
   환경 변수 SJH_NOTION_CLIENT_ID / SJH_NOTION_CLIENT_SECRET
   > 데이터 폴더의 notion_oauth.json
   > 실행 파일에 같이 묶은 app/notion_oauth.json (깃에는 올리지 않는다)
-노션 개발자 화면에 등록할 리디렉션 주소는 REDIRECT_PATH 와 앱의 고정 포트(app.main.PREFERRED_PORT)로 만든다.
+노션 개발자 화면에 등록할 리디렉션 주소: http://localhost:47615/settings/notion/callback
+(노션은 IP 주소를 받지 않아서 127.0.0.1 대신 localhost. 포트는 app.main.PREFERRED_PORT)
 """
 
 from __future__ import annotations
@@ -48,6 +49,11 @@ def load_app(data_dir: Path | None = None) -> OAuthApp | None:
         if d.get("client_id") and d.get("client_secret"):
             return OAuthApp(d["client_id"], d["client_secret"])
     return None
+
+
+def redirect_uri(base_url: str) -> str:
+    """노션은 IP 주소 리디렉션을 거절한다. 127.0.0.1 은 localhost 로 바꾼다(노션에는 localhost 주소를 등록)."""
+    return base_url.rstrip("/").replace("://127.0.0.1", "://localhost") + REDIRECT_PATH
 
 
 def new_state() -> str:
