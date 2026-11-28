@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services.llm import connect
+from app.services.notion import export as notion
 
 router = APIRouter()
 
@@ -25,7 +26,17 @@ def settings_page(request: Request):
         "nav": NAV, "page": page, "ais": ais, "message": message,
         "ledger_auto": get_setting(conn, "ledger.auto", True),
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
+        "notion": notion_state(conn),
     })
+
+
+def notion_state(conn) -> dict:
+    return {
+        "connected": bool(get_setting(conn, "notion.parent_id")) and bool(notion.load_token()),
+        "parent_url": get_setting(conn, "notion.parent_url") or "",
+        "page_url": get_setting(conn, "notion.page_url"),
+        "last_export": get_setting(conn, "notion.last_export"),
+    }
 
 
 def _flash(request: Request, text: str) -> RedirectResponse:
@@ -64,3 +75,33 @@ def ledger_settings(request: Request, auto: int = Form(1), provider: str = Form(
     set_setting(conn, "llm.ledger", provider if provider in ("claude", "gemini") else None)
     conn.commit()
     return _flash(request, "경험 장부 설정을 저장했어요.")
+
+
+@router.post("/settings/notion")
+def notion_connect(request: Request, token: str = Form(""), parent: str = Form("")):
+    conn = request.app.state.db
+    token = token.strip()
+    parent_id = notion.page_id_from(parent)
+    if not parent_id:
+        return _flash(request, "노션 페이지 주소를 알아보지 못했어요. 페이지에서 「링크 복사」한 주소를 붙여 넣어 주세요.")
+    token = token or notion.load_token() or ""
+    if not token:
+        return _flash(request, "노션 통합 토큰을 넣어 주세요.")
+    try:
+        notion.check(token, parent_id)
+        notion.save_token(token)
+    except notion.NotionError as e:
+        return _flash(request, str(e))
+    if get_setting(conn, "notion.parent_id") != parent_id:
+        set_setting(conn, "notion.page_id", None)  # 부모가 바뀌면 새 페이지를 만든다
+        set_setting(conn, "notion.page_url", None)
+    set_setting(conn, "notion.parent_id", parent_id)
+    set_setting(conn, "notion.parent_url", parent.strip())
+    return _flash(request, "노션을 연결했어요. 자료 화면에서 「노션으로 내보내기」를 누르면 경험 장부가 올라가요.")
+
+
+@router.post("/settings/notion/disconnect")
+def notion_disconnect(request: Request):
+    notion.delete_token()
+    set_setting(request.app.state.db, "notion.parent_id", None)
+    return _flash(request, "노션 연결을 끊었어요. 이미 올린 페이지는 노션에 그대로 있어요.")

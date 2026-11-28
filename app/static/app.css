@@ -64,6 +64,7 @@ button { font: inherit; letter-spacing: inherit; }
 /* 카드 */
 .card { background: var(--t-white); border-radius: var(--t-radius); padding: 28px; }
 .card + .card { margin-top: 20px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
 .card__title { font-size: 20px; font-weight: 700; margin: 0; }
 .subhead { font-size: 15px; font-weight: 700; margin: 24px 0 4px; color: var(--t-gray700); }

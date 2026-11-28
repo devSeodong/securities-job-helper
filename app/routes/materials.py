@@ -90,6 +90,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
             "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
+            "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
         },
     )
 
