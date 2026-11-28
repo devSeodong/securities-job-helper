@@ -48,7 +48,10 @@ def resolve(request: Request, conflict_id: int, use_new: int = Form(...)):
 @router.post("/experiences/export-notion")
 async def export_notion(request: Request):
     """F-28. 노션이 연결돼 있지 않아도 데이터 폴더 outputs/ 에 마크다운은 남긴다."""
-    r = await run_in_threadpool(notion.export, request.app.state.db, request.app.state.paths.outputs_dir)
+    from app.routes.settings import refresher
+    paths = request.app.state.paths
+    r = await run_in_threadpool(notion.export, request.app.state.db, paths.outputs_dir,
+                                refresher=refresher(paths.data_dir))
     if r.notion_url:
         request.app.state.flash = f"경험 {r.count}개를 노션에 올렸어요."
     elif r.error == "노션이 아직 연결되지 않았어요.":

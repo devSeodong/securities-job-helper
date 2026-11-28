@@ -9,6 +9,7 @@ from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services.llm import connect
 from app.services.notion import export as notion
+from app.services.notion import oauth
 
 router = APIRouter()
 
@@ -26,17 +27,46 @@ def settings_page(request: Request):
         "nav": NAV, "page": page, "ais": ais, "message": message,
         "ledger_auto": get_setting(conn, "ledger.auto", True),
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
-        "notion": notion_state(conn),
+        "notion": notion_state(conn, request.app.state.paths.data_dir),
     })
 
 
-def notion_state(conn) -> dict:
-    return {
-        "connected": bool(get_setting(conn, "notion.parent_id")) and bool(notion.load_token()),
+def notion_state(conn, data_dir=None) -> dict:
+    creds = notion.load_credentials()
+    parent = get_setting(conn, "notion.parent_id")
+    st = {
+        "connected": bool(parent) and bool(creds),
+        "logged_in": bool(creds),
+        "workspace": (creds or {}).get("workspace_name") or "",
+        "oauth_ready": oauth.load_app(data_dir) is not None,
         "parent_url": get_setting(conn, "notion.parent_url") or "",
+        "parent_title": get_setting(conn, "notion.parent_title") or "",
         "page_url": get_setting(conn, "notion.page_url"),
         "last_export": get_setting(conn, "notion.last_export"),
+        "pages": [],
     }
+    if creds and not parent:  # 로그인은 했는데 올릴 페이지를 아직 안 고름
+        try:
+            st["pages"] = notion.shared_pages(creds["access_token"])
+        except notion.NotionError:
+            pass
+    return st
+
+
+def refresher(data_dir):
+    """OAuth 토큰이 만료됐을 때 새로 받아 저장하고 돌려준다."""
+    def run() -> str | None:
+        creds, app = notion.load_credentials(), oauth.load_app(data_dir)
+        if not creds or creds.get("kind") != "oauth" or not creds.get("refresh_token") or not app:
+            return None
+        try:
+            data = oauth.refresh(app, creds["refresh_token"])
+            notion.save_credentials(creds | {"access_token": data["access_token"],
+                                             "refresh_token": data.get("refresh_token") or creds["refresh_token"]})
+        except (notion.NotionError, KeyError):
+            return None
+        return data["access_token"]
+    return run
 
 
 def _flash(request: Request, text: str) -> RedirectResponse:
@@ -90,6 +120,7 @@ def notion_connect(request: Request, token: str = Form(""), parent: str = Form("
     try:
         notion.check(token, parent_id)
         notion.save_token(token)
+        set_setting(conn, "notion.parent_title", None)
     except notion.NotionError as e:
         return _flash(request, str(e))
     if get_setting(conn, "notion.parent_id") != parent_id:
@@ -104,4 +135,71 @@ def notion_connect(request: Request, token: str = Form(""), parent: str = Form("
 def notion_disconnect(request: Request):
     notion.delete_token()
     set_setting(request.app.state.db, "notion.parent_id", None)
+    set_setting(request.app.state.db, "notion.parent_title", None)
     return _flash(request, "노션 연결을 끊었어요. 이미 올린 페이지는 노션에 그대로 있어요.")
+
+
+def _redirect_uri(request: Request) -> str:
+    return str(request.base_url).rstrip("/") + oauth.REDIRECT_PATH
+
+
+@router.get("/settings/notion/login")
+def notion_login(request: Request):
+    app = oauth.load_app(request.app.state.paths.data_dir)
+    if app is None:
+        return _flash(request, "노션 버튼 로그인이 아직 준비되지 않았어요. 앱을 만든 사람이 노션 공개 통합을 등록해야 해요. "
+                               "그 전까지는 아래 「직접 넣기」로 연결할 수 있어요.")
+    state = oauth.new_state()
+    request.app.state.notion_oauth_state = state
+    return RedirectResponse(oauth.authorize_url(app, _redirect_uri(request), state), status_code=303)
+
+
+@router.get("/settings/notion/callback")
+def notion_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    expected = getattr(request.app.state, "notion_oauth_state", None)
+    request.app.state.notion_oauth_state = None
+    if error:
+        return _flash(request, "노션 로그인을 취소했어요." if error == "access_denied" else f"노션 로그인을 마치지 못했어요. ({error})")
+    if not code or not expected or state != expected:
+        return _flash(request, "노션 로그인 확인이 맞지 않아요. 「노션으로 로그인」을 다시 눌러 주세요.")
+    app = oauth.load_app(request.app.state.paths.data_dir)
+    conn = request.app.state.db
+    try:
+        data = oauth.exchange_code(app, code, _redirect_uri(request))
+        notion.save_credentials({"kind": "oauth", "access_token": data["access_token"],
+                                 "refresh_token": data.get("refresh_token"),
+                                 "workspace_name": data.get("workspace_name")})
+        pages = notion.shared_pages(data["access_token"])
+    except notion.NotionError as e:
+        return _flash(request, str(e))
+    if len(pages) == 1:
+        _set_parent(conn, pages[0])
+        return _flash(request, f"노션에 로그인했어요. 「{pages[0]['title']}」 페이지 아래에 경험 장부를 올릴게요.")
+    set_setting(conn, "notion.parent_id", None)
+    if not pages:
+        return _flash(request, "노션에 로그인했는데 허용한 페이지가 없어요. 「노션으로 로그인」을 다시 눌러 올릴 페이지를 골라 주세요.")
+    return _flash(request, "노션에 로그인했어요. 경험 장부를 올릴 페이지를 골라 주세요.")
+
+
+def _set_parent(conn, page: dict) -> None:
+    if get_setting(conn, "notion.parent_id") != page["id"]:
+        set_setting(conn, "notion.page_id", None)
+        set_setting(conn, "notion.page_url", None)
+    set_setting(conn, "notion.parent_id", page["id"])
+    set_setting(conn, "notion.parent_url", page.get("url") or "")
+    set_setting(conn, "notion.parent_title", page.get("title") or "")
+
+
+@router.post("/settings/notion/parent")
+def notion_parent(request: Request, page_id: str = Form(...)):
+    token = notion.load_token()
+    if not token:
+        return _flash(request, "노션에 먼저 로그인해 주세요.")
+    try:
+        page = next((p for p in notion.shared_pages(token) if p["id"] == page_id), None)
+    except notion.NotionError as e:
+        return _flash(request, str(e))
+    if page is None:
+        return _flash(request, "그 페이지를 찾지 못했어요. 다시 골라 주세요.")
+    _set_parent(request.app.state.db, page)
+    return _flash(request, f"「{page['title']}」 페이지 아래에 경험 장부를 올릴게요.")

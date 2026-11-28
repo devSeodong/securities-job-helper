@@ -24,6 +24,8 @@ from app.services.ingest.watch import FolderWatcher
 HOST = "127.0.0.1"
 PORT_FILE = "port.txt"
 HEALTH_PATH = "/healthz"
+# 노션 버튼 로그인의 리디렉션 주소가 고정이어야 해서 이 포트를 먼저 쓴다. 쓰고 있으면 빈 포트로 띄운다.
+PREFERRED_PORT = 47615
 
 
 def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
@@ -59,7 +61,14 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     return app
 
 
-def find_free_port() -> int:
+def find_free_port(preferred: int | None = PREFERRED_PORT) -> int:
+    if preferred:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((HOST, preferred))
+                return preferred
+            except OSError:
+                pass
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((HOST, 0))
         return s.getsockname()[1]

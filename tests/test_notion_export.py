@@ -142,7 +142,7 @@ def test_long_text_is_split():
     assert len(parts) == 3 and all(len(p["text"]["content"]) <= 2000 for p in parts)
 
 
-@pytest.mark.parametrize("status,needle", [(401, "토큰"), (429, "1분 뒤"), (500, "500")])
+@pytest.mark.parametrize("status,needle", [(401, "다시 로그인"), (429, "1분 뒤"), (500, "500")])
 def test_errors_are_friendly(ledger_db, paths, status, needle):
     set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
     r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=FakeNotion(status=status).transport())
@@ -158,24 +158,125 @@ def test_parent_not_shared(ledger_db, paths):
         notion.check("t", notion.page_id_from(PARENT), transport=FakeNotion(parent_ok=False).transport())
 
 
-def test_settings_and_export_routes(client, monkeypatch):
+def fake_keyring(monkeypatch):
+    import keyring
     store = {}
-    monkeypatch.setattr(notion, "save_token", lambda t: store.__setitem__("t", t))
-    monkeypatch.setattr(notion, "load_token", lambda: store.get("t"))
+    monkeypatch.setattr(keyring, "set_password", lambda s, u, v: store.__setitem__("v", v))
+    monkeypatch.setattr(keyring, "get_password", lambda s, u: store.get("v"))
+    monkeypatch.setattr(keyring, "delete_password", lambda s, u: store.pop("v", None))
+    return store
+
+
+def test_settings_and_export_routes(client, monkeypatch):
+    store = fake_keyring(monkeypatch)
     monkeypatch.setattr(notion, "check", lambda token, pid, transport=None: None)
 
     r = client.post("/settings/notion", data={"token": "ntn_x", "parent": "https://www.notion.so/"})
     assert "알아보지 못했어요" in r.text
     r = client.post("/settings/notion", data={"token": "ntn_x", "parent": f"https://www.notion.so/a-{PARENT}"})
     assert r.status_code == 200 and "노션을 연결했어요" in r.text
-    assert store["t"] == "ntn_x" and "연결 끊기" in r.text
+    assert json.loads(store["v"])["access_token"] == "ntn_x" and "연결 끊기" in r.text
 
     # 경험이 없어도 내보내기는 파일을 남기고, 노션 호출이 실패해도 화면은 열린다
     calls = []
     real = notion.export
-    monkeypatch.setattr(notion, "export", lambda conn, out: calls.append(out) or real(conn, out, token="",))
+    monkeypatch.setattr(notion, "export", lambda conn, out, refresher=None: calls.append(out) or real(conn, out, token="",))
     r = client.post("/experiences/export-notion")
     assert r.status_code == 200 and "파일로만 저장했어요" in r.text and calls
 
     r = client.post("/settings/notion/disconnect")
     assert "연결을 끊었어요" in r.text
+
+
+def test_old_plain_token_still_loads(monkeypatch):
+    store = fake_keyring(monkeypatch)
+    store["v"] = "ntn_old"
+    assert notion.load_token() == "ntn_old"
+
+
+def test_oauth_button_flow(client, monkeypatch):
+    from app.services.notion import oauth
+    store = fake_keyring(monkeypatch)
+    r = client.get("/settings/notion/login")
+    assert "아직 준비되지 않았어요" in r.text  # 공개 통합 정보가 없을 때
+
+    monkeypatch.setenv("SJH_NOTION_CLIENT_ID", "cid")
+    monkeypatch.setenv("SJH_NOTION_CLIENT_SECRET", "csec")
+    r = client.get("/settings/notion/login", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith(oauth.AUTHORIZE_URL)
+    assert "redirect_uri=http%3A%2F%2Ftestserver%2Fsettings%2Fnotion%2Fcallback" in r.headers["location"]
+    state = client.app.state.notion_oauth_state
+
+    # state 가 다르면 받지 않는다
+    r = client.get("/settings/notion/callback", params={"code": "c", "state": "wrong"})
+    assert "맞지 않아요" in r.text
+
+    seen = {}
+    def exchange(app, code, redirect_uri, transport=None):
+        seen.update(code=code, redirect=redirect_uri, cid=app.client_id)
+        return {"access_token": "acc", "refresh_token": "ref", "workspace_name": "동생 노션"}
+    monkeypatch.setattr(oauth, "exchange_code", exchange)
+    monkeypatch.setattr(notion, "shared_pages", lambda token, transport=None: [
+        {"id": "p1", "title": "취업", "url": "https://notion.so/p1"},
+        {"id": "p2", "title": "메모", "url": "https://notion.so/p2"}])
+
+    client.get("/settings/notion/login", follow_redirects=False)
+    state = client.app.state.notion_oauth_state
+    r = client.get("/settings/notion/callback", params={"code": "c1", "state": state})
+    assert "페이지를 골라 주세요" in r.text and "이 페이지에 올리기" in r.text
+    assert seen == {"code": "c1", "redirect": "http://testserver/settings/notion/callback", "cid": "cid"}
+    creds = json.loads(store["v"])
+    assert creds["kind"] == "oauth" and creds["refresh_token"] == "ref"
+
+    r = client.post("/settings/notion/parent", data={"page_id": "p2"})
+    assert "「메모」 페이지 아래" in r.text and "동생 노션" in r.text and "연결 끊기" in r.text
+
+    r = client.get("/settings/notion/callback", params={"error": "access_denied", "state": "x"})
+    assert "취소했어요" in r.text
+
+
+def test_expired_oauth_token_is_refreshed(ledger_db, paths):
+    fake = FakeNotion()
+    set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
+    calls = []
+
+    def handler(req):
+        if req.headers["Authorization"] == "Bearer old":
+            return httpx.Response(401, json={"message": "expired"})
+        return fake.handler(req)
+
+    def refresher():
+        calls.append(1)
+        return "new"
+
+    r = notion.export(ledger_db, paths.outputs_dir, token="old", transport=httpx.MockTransport(handler),
+                      refresher=refresher)
+    assert calls == [1] and r.error is None and r.notion_url
+
+
+def test_shared_pages_skips_our_own_ledger_page():
+    def handler(req):
+        return httpx.Response(200, json={"results": [
+            {"id": "a", "url": "u", "parent": {"type": "workspace"},
+             "properties": {"title": {"type": "title", "title": [{"plain_text": "취업"}]}}},
+            {"id": "b", "url": "u", "parent": {"type": "page_id"},
+             "properties": {"title": {"type": "title", "title": [{"plain_text": "경험 장부"}]}}},
+        ]})
+    pages = notion.shared_pages("t", transport=httpx.MockTransport(handler))
+    assert [p["id"] for p in pages] == ["a"]
+
+
+def test_token_exchange_uses_basic_auth():
+    import base64
+    from app.services.notion import oauth
+    seen = {}
+
+    def handler(req):
+        seen["auth"] = req.headers["Authorization"]
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json={"access_token": "a"})
+
+    oauth.exchange_code(oauth.OAuthApp("id", "sec"), "code", "http://127.0.0.1:47615/settings/notion/callback",
+                        transport=httpx.MockTransport(handler))
+    assert seen["auth"] == "Basic " + base64.b64encode(b"id:sec").decode()
+    assert seen["body"]["grant_type"] == "authorization_code" and seen["body"]["code"] == "code"
