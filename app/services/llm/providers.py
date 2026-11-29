@@ -50,17 +50,36 @@ class Provider(Protocol):
     def run(self, prompt: str) -> Reply: ...
 
 
+# 앱을 끌 때 돌고 있는 AI 프로그램도 같이 끈다(남으면 앱이 몇 분씩 안 꺼진다)
+RUNNING: set[subprocess.Popen] = set()
+
+
+def kill_running() -> int:
+    n = 0
+    for proc in list(RUNNING):
+        if proc.poll() is None:
+            proc.kill()
+            n += 1
+    return n
+
+
 def _run_cli(cmd: list[str], prompt: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory(prefix="sjh-ai-") as empty:
         try:
-            return subprocess.run(
-                cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                cwd=empty, timeout=TIMEOUT, env=os.environ.copy(),
-            )
-        except subprocess.TimeoutExpired as e:
-            raise LLMError("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8", cwd=empty, env=os.environ.copy())
         except OSError as e:
             raise LLMError(f"AI 프로그램을 실행하지 못했어요: {e}") from e
+        RUNNING.add(proc)
+        try:
+            out, err = proc.communicate(prompt, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired as e:
+            proc.kill()
+            proc.communicate()
+            raise LLMError("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
+        finally:
+            RUNNING.discard(proc)
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _needs_login(msg: str) -> bool:
@@ -75,6 +94,7 @@ def _stream_cli(cmd: list[str], prompt: str, handle: Callable[[Iterable[str]], R
                                     text=True, encoding="utf-8", errors="replace", cwd=empty, env=os.environ.copy())
         except OSError as e:
             raise LLMError(f"AI 프로그램을 실행하지 못했어요: {e}") from e
+        RUNNING.add(proc)
         timer = threading.Timer(TIMEOUT, proc.kill)
         timer.start()
         err: list[str] = []
@@ -87,6 +107,7 @@ def _stream_cli(cmd: list[str], prompt: str, handle: Callable[[Iterable[str]], R
             proc.wait()
         finally:
             timer.cancel()
+            RUNNING.discard(proc)
             if proc.poll() is None:
                 proc.kill()
         t_err.join(timeout=2)

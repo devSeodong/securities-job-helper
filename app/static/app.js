@@ -67,4 +67,16 @@
     document.querySelectorAll("button.is-busy").forEach(b => { b.disabled = false; b.classList.remove("is-busy"); });
     if (toast) toast.hidden = true;
   });
+
+  // 확인된 정보 「고치기」: 줄 아래에 입력 칸을 펼친다
+  document.addEventListener("click", e => {
+    const open = e.target.closest("[data-edit]");
+    const cancel = e.target.closest("[data-edit-cancel]");
+    const row = (open || cancel)?.closest(".kv__row");
+    if (!row) return;
+    const box = row.querySelector(".kvedit");
+    box.hidden = !!cancel;
+    row.querySelector("[data-edit]").hidden = !cancel;
+    if (open) box.querySelector("input")?.focus();
+  });
 })();
