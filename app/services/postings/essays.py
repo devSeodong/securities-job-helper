@@ -149,3 +149,32 @@ def preview(conn: sqlite3.Connection, pid: int) -> dict | None:
             "written": sum(it["state"] != "empty" for it in items),
             "over": sum(it["state"] == "over" for it in items),
             "total_chars": sum(it["counts"]["with_spaces"] for it in items), "repeated": repeated}
+
+
+_TOK = re.compile(r"\s+|[^\s]+")
+
+
+def diff(conn: sqlite3.Connection, pid: int, qid: int, a: int, b: int) -> dict:
+    """두 버전을 낱말 단위로 비교한다. [(종류, 글)] 종류는 same·add·del."""
+    _question(conn, pid, qid)
+    rows = {r["version"]: r for r in conn.execute(
+        "SELECT version, text, char_count, created_at FROM essay_answers WHERE essay_question_id = ? AND version IN (?, ?)",
+        (qid, a, b))}
+    if a not in rows or b not in rows:
+        raise KeyError((a, b))
+    import difflib
+    ta, tb = _TOK.findall(rows[a]["text"]), _TOK.findall(rows[b]["text"])
+    parts: list[tuple[str, str]] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ta, tb, autojunk=False).get_opcodes():
+        if op == "equal":
+            parts.append(("same", "".join(ta[i1:i2])))
+            continue
+        if i2 > i1:
+            parts.append(("del", "".join(ta[i1:i2])))
+        if j2 > j1:
+            parts.append(("add", "".join(tb[j1:j2])))
+    added = sum(len(t) for k, t in parts if k == "add")
+    removed = sum(len(t) for k, t in parts if k == "del")
+    return {"a": dict(rows[a]), "b": dict(rows[b]), "parts": parts, "added": added, "removed": removed,
+            "all": [r["version"] for r in conn.execute(
+                "SELECT version FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (qid,))]}

@@ -94,3 +94,27 @@ def test_preview_page(client, monkeypatch):
     client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "첫 줄\n둘째 줄"})
     r = client.get(f"/postings/{pid}/preview")
     assert "문항 2개 중 1개를 썼어요" in r.text and "첫 줄\n둘째 줄" in r.text and "전체 복사" in r.text
+
+
+def test_diff_words(db, posting):
+    pid, qid = posting
+    essays.save(db, pid, qid, "보고서를 맡았습니다.\n편차가 컸습니다.", [])
+    essays.save(db, pid, qid, "보고서 세 건을 맡았습니다.\n편차가 컸습니다.", [])
+    d = essays.diff(db, pid, qid, 1, 2)
+    assert ("del", "보고서를") in d["parts"] and ("add", "보고서 세 건을") in d["parts"]
+    assert any(k == "same" and "편차가 컸습니다." in t for k, t in d["parts"])
+    assert d["all"] == [2, 1]
+    with pytest.raises(KeyError):
+        essays.diff(db, pid, qid, 1, 9)
+
+
+def test_diff_fragment(client, monkeypatch):
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    pid = r.url.path.rsplit("/", 1)[1]
+    qid = client.app.state.db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "처음 <글>"})
+    r = client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "고친 <글>"})
+    assert 'data-diff="1:2"' in r.text
+    r = client.get(f"/postings/{pid}/essays/{qid}/diff", params={"a": 1, "b": 2})
+    assert "<del>처음</del>" in r.text and "<ins>고친</ins>" in r.text and "&lt;글&gt;" in r.text

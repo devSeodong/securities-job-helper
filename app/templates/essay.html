@@ -60,7 +60,8 @@
       {% for r in v.versions %}
       <li class="item"><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자</strong>
         <small>{{ r.created_at }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
-        {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
+        {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
+        <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
         {% else %}<span class="tag tag--gray">지금</span>{% endif %}
       </li>
       {% endfor %}
@@ -70,7 +71,28 @@
   </div>
 </form>
 
+<dialog class="modal" id="diff">
+  <div class="card__head"><h2 class="card__title">버전 비교</h2><button class="btn btn--ghost btn--sm" type="button" data-close>닫기</button></div>
+  <div id="diff-body"></div>
+</dialog>
+
 <script>
+(() => {
+  const dlg = document.getElementById("diff"), body = document.getElementById("diff-body");
+  const base = "/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/diff";
+  const load = async (a, b) => {
+    const r = await fetch(`${base}?a=${a}&b=${b}`);
+    body.innerHTML = await r.text();
+    const f = body.querySelector("[data-diff-form]");
+    if (f) f.addEventListener("change", () => load(f.a.value, f.b.value));
+  };
+  document.querySelectorAll("[data-diff]").forEach(btn => btn.addEventListener("click", async () => {
+    const [a, b] = btn.dataset.diff.split(":");
+    await load(a, b); dlg.showModal();
+  }));
+  dlg.querySelector("[data-close]").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+})();
 (() => {
   const t = document.getElementById("text"), box = document.getElementById("counter");
   const limit = parseInt(box.dataset.limit || "0", 10), saved = t.value;

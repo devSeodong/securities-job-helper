@@ -1,0 +1,10 @@
+<div class="diff__head">
+  <form class="diff__pick" data-diff-form>
+    <select class="input" name="a">{% for n in d.all %}<option value="{{ n }}" {{ "selected" if n == d.a.version }}>{{ n }}번째</option>{% endfor %}</select>
+    <span>→</span>
+    <select class="input" name="b">{% for n in d.all %}<option value="{{ n }}" {{ "selected" if n == d.b.version }}>{{ n }}번째</option>{% endfor %}</select>
+  </form>
+  <p class="muted">{{ "{:,}".format(d.a.char_count) }}자 → {{ "{:,}".format(d.b.char_count) }}자 · 더한 글 {{ "{:,}".format(d.added) }}자 · 뺀 글 {{ "{:,}".format(d.removed) }}자</p>
+</div>
+<div class="diff__body">{% for kind, text in d.parts %}{% if kind == "same" %}{{ text }}{% elif kind == "add" %}<ins>{{ text }}</ins>{% else %}<del>{{ text }}</del>{% endif %}{% endfor %}</div>
+{% if not d.added and not d.removed %}<p class="muted">두 버전의 글이 같아요.</p>{% endif %}

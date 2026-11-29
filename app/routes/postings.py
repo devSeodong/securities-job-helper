@@ -169,3 +169,12 @@ def preview_page(request: Request, pid: int):
     else:
         page["headline"] = f"문항 {n}개를 모두 썼어요"
     return templates.TemplateResponse(request, "essay_preview.html", {"nav": NAV, "page": page, "v": v})
+
+
+@router.get("/postings/{pid}/essays/{qid}/diff", response_class=HTMLResponse)
+def essay_diff(request: Request, pid: int, qid: int, a: int, b: int):
+    try:
+        d = essays.diff(request.app.state.db, pid, qid, a, b)
+    except KeyError:
+        return HTMLResponse('<p class="muted">비교할 버전을 찾지 못했어요.</p>', status_code=404)
+    return templates.TemplateResponse(request, "essay_diff.html", {"d": d, "pid": pid, "qid": qid})
