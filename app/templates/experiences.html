@@ -26,56 +26,60 @@
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
-<div class="cols cols--wide">
-  <div class="cols__main">
-    <section class="card">
-      <div class="card__head"><h2 class="card__title">경험 카드</h2></div>
-      {% if open_questions %}<p class="muted">경험 카드에 빈 칸이 있어요. <a href="/questions">질문 {{ open_questions }}개에 답하러 가기</a></p>{% endif %}
-      {% if notion.page_url %}<p class="muted">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
-      {% if not exps %}<p class="muted">아직 정리된 경험이 없어요.</p>{% endif %}
-      {% if uncategorized and exps %}
-      <div class="catnote">
-        <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
-        {% if busy("category") %}<span class="btn btn--weak btn--sm is-busy" data-job="category" aria-busy="true"><span class="spinner spinner--dark"></span>나누는 중</span>
-        {% else %}<form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">AI로 분류하기</button></form>{% endif %}
-      </div>
-      {% endif %}
-      {% if groups|length > 1 %}
-      <nav class="catbar">{% for grp in groups %}<a class="catbar__item" href="#cat-{{ loop.index }}"><span>{{ grp.name }}</span><b>{{ grp.exps|length }}</b></a>{% endfor %}</nav>
-      {% endif %}
-      {% for grp in groups %}
-      <section class="catgroup" id="cat-{{ loop.index }}">
-        {% if groups|length > 1 %}<h3 class="catgroup__head">{{ grp.name }} <span class="muted">{{ grp.exps|length }}개{% if grp.todo %} · 채울 곳 있는 카드 {{ grp.todo }}개{% endif %}</span></h3>{% endif %}
-        <ul class="rows">
-        {% for e in grp.exps %}
-        <li>
-          <a class="item" href="/experiences/{{ e.id }}">
-            <span class="item__avatar">{{ e.initial }}</span>
-            <span class="item__body">
-              <strong>{{ e.title }}{% if e.recent %} <span class="chip is-blue">최근 갱신</span>{% endif %}</strong>
-              <small>{{ [e.period, e.metrics or e.result]|select|join(" · ") or "근거 문단 " ~ e.sources ~ "개" }}</small>
-              {% if e.status == "orphan" %}<span class="item__note is-gray">근거 파일이 폴더에서 사라졌어요</span>
-              {% elif e.open_conflicts %}<span class="item__note is-warn">자료마다 다른 값이 {{ e.open_conflicts }}개 있어요</span>
-              {% elif e.missing %}<span class="item__note is-warn">{{ e.missing[0] }}{% if e.missing|length > 1 %} (외 {{ e.missing|length - 1 }}개){% endif %}</span>
-              {% else %}<span class="item__note is-ok">다 채워졌어요</span>{% endif %}
-            </span>
-            <span class="item__tags">{% for t in e.tags[:2] %}<span class="chip">{{ t }}</span>{% endfor %}</span>
-            <span class="item__chev">›</span>
-          </a>
-        </li>
-        {% endfor %}
-        </ul>
-      </section>
-      {% endfor %}
-    </section>
+{% if exps %}
+{% set todo_n = exps|selectattr("missing")|list|length %}
+{% set conf_n = exps|selectattr("open_conflicts")|list|length %}
+<section class="xsum">
+  <div class="xsum__stats">
+    <div class="xstat"><span>경험</span><b>{{ exps|length }}<small>개</small></b></div>
+    <div class="xstat"><span>분류</span><b>{{ groups|length }}<small>가지</small></b></div>
+    <a class="xstat{% if todo_n %} is-warn{% endif %}" href="{{ '/questions' if open_questions else '#' }}"><span>채울 칸 있는 경험</span><b>{{ todo_n }}<small>개</small></b>{% if open_questions %}<em>질문 {{ open_questions }}개에 답하러 가기 ›</em>{% endif %}</a>
+    {% if conf_n %}<div class="xstat is-warn"><span>자료마다 다른 값</span><b>{{ conf_n }}<small>개</small></b></div>{% endif %}
   </div>
+  <div class="xfilter" role="tablist">
+    <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length }}</b></button>
+    {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
+    {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
+  </div>
+  {% if uncategorized %}
+  <div class="catnote">
+    <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
+    {% if busy("category") %}<span class="btn btn--weak btn--sm is-busy" data-job="category" aria-busy="true"><span class="spinner spinner--dark"></span>나누는 중</span>
+    {% else %}<form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">AI로 분류하기</button></form>{% endif %}
+  </div>
+  {% endif %}
+  {% if notion.page_url %}<p class="muted small">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
+</section>
 
-  <div class="cols__side">
-    <section class="card">
-      <div class="card__head"><h2 class="card__title">관심 직무에 더 필요한 경험</h2></div>
-      <p class="muted">설정의 관심 직무마다 경험 카드를 살펴봐요. 직무 하나에 AI를 1번 불러요. 원문과 연락처는 보내지 않아요.</p>
+<div class="xgrid" id="cards">
+  {% for grp in groups %}{% set gi = loop.index %}
+  {% for e in grp.exps %}
+  <a class="xcard" href="/experiences/{{ e.id }}" data-c="{{ grp.name }}" data-group="cat-{{ gi }}"{% if e.missing or e.open_conflicts %} data-todo{% endif %}>
+    <span class="xcard__top"><span class="xcard__cat"><i class="cdot"></i>{{ grp.name }}</span><span class="xcard__period">{{ e.period or "기간 없음" }}</span></span>
+    <strong class="xcard__title">{{ e.title }}</strong>
+    {% if e.role %}<span class="xcard__role">{{ e.role }}</span>{% endif %}
+    {% if e.metrics %}<span class="xcard__metric">{{ e.metrics }}</span>{% endif %}
+    {% if e.tags %}<span class="xcard__tags">{% for t in e.tags[:3] %}<span class="chip">{{ t }}</span>{% endfor %}</span>{% endif %}
+    <span class="xcard__foot">
+      {% if e.status == "orphan" %}<span class="is-gray">● 근거 파일이 사라졌어요</span>
+      {% elif e.open_conflicts %}<span class="is-warn">● 다른 값 {{ e.open_conflicts }}개</span>
+      {% elif e.missing %}<span class="is-warn" title="{{ e.missing|join(' · ') }}">● 채울 칸 {{ e.missing|length }}개</span>
+      {% else %}<span class="is-ok">● 다 채워졌어요</span>{% endif %}
+      {% if e.recent %}<span class="chip is-blue">최근 갱신</span>{% endif %}
+    </span>
+  </a>
+  {% endfor %}
+  {% endfor %}
+</div>
+{% else %}
+<section class="card"><p class="muted">아직 정리된 경험이 없어요.</p></section>
+{% endif %}
+
+<section class="xgroup xgroup--jobs">
+  <h2 class="xgroup__head">관심 직무에 더 필요한 경험 <span class="muted">직무 하나에 AI를 1번 불러요. 원문과 연락처는 보내지 않아요.</span></h2>
+  <div class="xgrid xgrid--jobs">
       {% for g in gaps %}
-      <div class="ask gap" id="gap-{{ g.job }}">
+      <div class="card ask gap" id="gap-{{ g.job }}">
         <div class="gap__head">
           <p class="ask__q">{{ g.job }}</p>
           {% if exps %}
@@ -107,9 +111,23 @@
         {% endif %}
       </div>
       {% endfor %}
-      <p class="muted small">관심 직무는 <a href="/settings">설정</a>에서 바꿀 수 있어요.</p>
-    </section>
   </div>
-</div>
+  <p class="muted small">관심 직무는 <a href="/settings">설정</a>에서 바꿀 수 있어요.</p>
+</section>
+<script>
+(() => {
+  const btns = document.querySelectorAll("[data-filter]");
+  const show = (f) => {
+    btns.forEach((b) => b.classList.toggle("is-on", b.dataset.filter === f));
+    document.querySelectorAll("#cards .xcard").forEach((c) => {
+      c.hidden = !(f === "all" || (f === "todo" ? c.hasAttribute("data-todo") : c.dataset.group === f));
+    });
+    try { sessionStorage.setItem("exp:filter", f); } catch (e) {}
+  };
+  btns.forEach((b) => b.addEventListener("click", () => show(b.dataset.filter)));
+  let saved = null; try { saved = sessionStorage.getItem("exp:filter"); } catch (e) {}
+  if (saved && document.querySelector(`[data-filter="${saved}"]`)) show(saved);
+})();
+</script>
 <script>document.addEventListener("jobs:done", () => location.reload());</script>
 {% endblock %}

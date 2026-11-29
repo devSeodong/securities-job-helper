@@ -629,3 +629,46 @@ input.input--sm[type=number] { width: 90px; }
 .toast.toast--float.is-leaving { opacity: 0; transform: translate(-50%, 8px); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .imgset__form label { cursor: pointer; }
+
+/* 내 경험: 한눈에 보는 요약 + 분류별 카드 격자 */
+.xsum { background: var(--t-white); border-radius: var(--t-radius); padding: 20px 24px; margin-bottom: 24px; display: flex; flex-direction: column; gap: 16px; }
+.xsum__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 220px)); gap: 10px; }
+.xstat { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+.xstat span { color: var(--t-gray600); font-size: 13px; font-weight: 600; }
+.xstat b { font-size: 22px; font-weight: 700; }
+.xstat b small { font-size: 14px; font-weight: 600; margin-left: 2px; color: var(--t-gray600); }
+.xstat em { font-style: normal; font-size: 13px; color: var(--t-blue); font-weight: 600; }
+.xstat.is-warn b { color: #c76a00; }
+.xfilter { display: flex; flex-wrap: wrap; gap: 8px; }
+.xfilter__item { display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer; padding: 8px 14px; border-radius: 999px;
+  background: var(--t-gray100); color: var(--t-gray700); font-size: 14px; font-weight: 600; }
+.xfilter__item b { color: var(--t-gray500); font-weight: 700; }
+.xfilter__item:hover { background: var(--t-gray200); }
+.xfilter__item.is-on { background: var(--t-gray900); color: #fff; }
+.xfilter__item.is-on b { color: #fff; opacity: .7; }
+.xsum .catnote { margin: 0; }
+.cdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--c, var(--t-gray500)); flex: none; }
+[data-c="경력·인턴"] { --c: #3182f6; } [data-c="아르바이트"] { --c: #fe9800; } [data-c="학교·학회"] { --c: #03b26c; }
+[data-c="동아리·대외활동"] { --c: #8b5cf6; } [data-c="공모전·수상"] { --c: #f5b800; } [data-c="자격·어학·교육"] { --c: #a0703c; }
+[data-c="개인 프로젝트"] { --c: #f0568f; } [data-c="기타"] { --c: #8b95a1; } [data-c="아직 안 나눔"] { --c: #c4cad1; }
+.xgroup { margin-bottom: 28px; scroll-margin-top: 80px; }
+.xgroup__head { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; margin: 0 4px 12px; }
+.xgroup__head .muted { font-size: 13px; font-weight: 500; }
+.xgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.xgrid--jobs { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); margin-bottom: 8px; }
+.xgrid--jobs .gap { margin: 0; }
+.xcard { position: relative; background: var(--t-white); border-radius: 16px; padding: 16px 18px 14px 20px; color: inherit; text-decoration: none;
+  display: flex; flex-direction: column; gap: 6px; min-height: 150px; transition: transform .12s, box-shadow .12s; overflow: hidden; }
+.xcard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c, var(--t-gray200)); }
+.xcard:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0, 0, 0, .06); }
+.xcard[hidden], .xgroup[hidden] { display: none; }
+.xcard__top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.xcard__period { color: var(--t-gray500); font-size: 13px; font-weight: 600; }
+.xcard__title { font-size: 16px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.xcard__role, .xcard__metric { font-size: 13px; color: var(--t-gray700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xcard__metric { color: var(--t-blue); font-weight: 600; }
+.xcard__tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.xcard__foot { margin-top: auto; font-size: 12px; font-weight: 600; padding-top: 4px; }
+#cards { margin-bottom: 36px; }
+.xcard__cat { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--t-gray700); }
+.xcard__foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
