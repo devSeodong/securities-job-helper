@@ -253,6 +253,10 @@ a.btn { text-decoration: none; }
 /* 버전 비교 창 */
 .modal { border: 0; border-radius: var(--t-radius); padding: 28px; width: min(760px, 92vw); max-height: 86vh; overflow: auto; }
 .modal::backdrop { background: rgba(0, 0, 0, .4); }
+.modal--confirm { width: min(420px, 92vw); padding: 24px; }
+.modal__msg { margin: 0 0 20px; font-size: 16px; line-height: 1.55; color: var(--t-gray900); white-space: pre-line; }
+.modal__btns { display: flex; gap: 8px; }
+.modal__btns .btn { flex: 1; justify-content: center; }
 .diff__head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .diff__pick { display: flex; gap: 8px; align-items: center; }
 .diff__pick .input { width: auto; padding: 8px 12px; }
