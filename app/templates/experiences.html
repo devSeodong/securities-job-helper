@@ -20,7 +20,7 @@
   </div>
   <div class="pagehead__actions">
     <form method="post" action="/experiences/refresh"><button class="btn btn--white" type="submit">경험 장부 갱신</button></form>
-    {% if exps %}<form method="post" action="/experiences/export-notion"><button class="btn btn--white" type="submit">노션으로 내보내기</button></form>{% endif %}
+    {% if exps %}{% if busy("notion") %}<span class="btn btn--white is-busy" data-job="{{ "notion" }}" aria-busy="true"><span class="spinner spinner--dark"></span>노션에 올리는 중</span>{% else %}<form method="post" action="/experiences/export-notion"><button class="btn btn--white" type="submit">노션으로 내보내기</button></form>{% endif %}{% endif %}
   </div>
 </div>
 
@@ -64,9 +64,13 @@
         <div class="gap__head">
           <p class="ask__q">{{ g.job }}</p>
           {% if exps %}
-          <form method="post" action="/experiences/gaps/{{ g.job }}">
+          {% if busy("gaps:" ~ g.job) %}
+          <span class="btn btn--weak btn--sm is-busy" data-job="gaps:{{ g.job }}" aria-busy="true"><span class="spinner spinner--dark"></span>살펴보는 중</span>
+          {% else %}
+          <form method="post" action="/experiences/gaps/{{ g.job }}" data-nobusy>
             <button class="btn btn--weak btn--sm" type="submit">{{ "다시 살펴보기" if g.result else "살펴보기" }}</button>
           </form>
+          {% endif %}
           {% endif %}
         </div>
         {% if g.result %}

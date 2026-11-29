@@ -37,6 +37,14 @@ def _static_version() -> str:
 
 templates.env.globals["static_v"] = _static_version()
 
+
+def _busy(key: str) -> bool:
+    from app.services import jobs as bg
+    return bg.running(key)
+
+
+templates.env.globals["busy"] = _busy   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
+
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},
@@ -71,6 +79,7 @@ def progress(request: Request) -> dict:
     from app.services.ledger.update import PROGRESS as LEDGER
     watch = request.app.state.watcher.state()
     jobs = []
+    finished = []
 
     def eta(p: dict) -> int | None:
         if p["done"] < 1 or not p.get("started"):
@@ -87,4 +96,13 @@ def progress(request: Request) -> dict:
     elif watch.get("ledger") == "waiting":
         jobs.append({"kind": "ledger", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
                      "detail": "", "eta": None, "unit": ""})
-    return {"jobs": jobs}
+    from app.services import jobs as bg
+    for j in bg.visible():
+        elapsed = round((j["finished"] or time.time()) - j["started"])
+        if not j["done"]:
+            jobs.append({"kind": "job", "key": j["key"], "label": j["label"], "done": 0, "total": 0,
+                         "detail": f"{elapsed}초 지났어요" + (f" · {j['hint']}" if j["hint"] else ""),
+                         "eta": None, "unit": ""})
+        else:
+            finished.append({"id": f"{j['key']}@{j['started']}", "key": j["key"], "ok": not j["error"], "text": j["error"] or j["message"] or "끝났어요."})
+    return {"jobs": jobs, "finished": finished}

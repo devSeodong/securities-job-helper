@@ -6,6 +6,8 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
+from app.services import jobs as bg
+
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
 from app.services.llm.providers import LLMError
@@ -70,15 +72,11 @@ def detail_page(request: Request, pid: int):
 
 
 @router.post("/postings/{pid}/refresh")
-async def refresh(request: Request, pid: int):
-    conn = request.app.state.db
-    try:
-        msg = await run_in_threadpool(store.refresh, conn, pid, _ocr(conn))
-    except KeyError:
-        return RedirectResponse("/", status_code=303)
-    except FetchError as e:
-        msg = str(e)
-    request.app.state.flash = msg
+def refresh(request: Request, pid: int):
+    """공고 다시 읽기 + 요건 카드. 뒤에서 돌린다."""
+    ocr = _ocr(request.app.state.db)
+    bg.start_for(request, f"posting:{pid}", "공고를 다시 읽고 요건 카드를 정리하고 있어요",
+                 lambda conn: store.refresh(conn, pid, ocr), hint="보통 20초~1분 걸려요")
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
@@ -194,46 +192,41 @@ def essay_diff(request: Request, pid: int, qid: int, a: int, b: int):
 
 
 @router.post("/postings/{pid}/plan")
-async def essay_plan(request: Request, pid: int):
-    try:
-        out = await run_in_threadpool(draft.plan, request.app.state.db, pid)
-        request.app.state.flash = f"문항 {len(out)}개에 쓸 경험을 나눴어요." if out else "나눌 문항이 없어요."
-    except KeyError:
-        return RedirectResponse("/", status_code=303)
-    except LLMError as e:
-        request.app.state.flash = str(e)
+def essay_plan(request: Request, pid: int):
+    def work(conn):
+        out = draft.plan(conn, pid)
+        return f"문항 {len(out)}개에 쓸 경험을 나눴어요." if out else "나눌 문항이 없어요."
+
+    bg.start_for(request, f"plan:{pid}", "AI가 문항별로 쓸 경험을 나누고 있어요", work)
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
 @router.post("/postings/{pid}/essays/{qid}/draft")
-async def essay_draft(request: Request, pid: int, qid: int):
-    try:
-        r = await run_in_threadpool(draft.write_draft, request.app.state.db, pid, qid)
-        if not r["new"]:
-            msg = "자료가 그대로라 초안도 그대로예요."
-        else:
-            msg = f"AI 초안을 {r['version']}번째 버전으로 썼어요."
-            if r["gaps"]:
-                msg += f" 자료에 없는 내용 {r['gaps']}개는 빈 자리로 두고 질문을 만들었어요."
-            if r["flagged"]:
-                msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
-        request.app.state.flash = msg
-    except KeyError:
-        return RedirectResponse(f"/postings/{pid}", status_code=303)
-    except LLMError as e:
-        request.app.state.flash = str(e)
+def essay_draft(request: Request, pid: int, qid: int):
+    bg.start_for(request, f"draft:{pid}:{qid}", "AI가 자소서 초안을 쓰고 있어요",
+                 lambda conn: _draft_message(draft.write_draft(conn, pid, qid)), hint="보통 30초~1분 걸려요")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 
+def _draft_message(r: dict) -> str:
+    if not r["new"]:
+        msg = "자료가 그대로라 초안도 그대로예요."
+    else:
+        msg = f"AI 초안을 {r['version']}번째 버전으로 썼어요."
+        if r["gaps"]:
+            msg += f" 자료에 없는 내용 {r['gaps']}개는 빈 자리로 두고 질문을 만들었어요."
+        if r["flagged"]:
+            msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
+    return msg
+
+
 @router.post("/postings/{pid}/essays/{qid}/review")
-async def essay_review(request: Request, pid: int, qid: int):
-    try:
-        r = await run_in_threadpool(quick.run, request.app.state.db, pid, qid)
-        request.app.state.flash = "빠른 검토를 마쳤어요." if r["new"] else "글이 그대로라 지난 검토를 보여 드려요."
-    except ValueError as e:
-        request.app.state.flash = str(e)
-    except LLMError as e:
-        request.app.state.flash = str(e)
+def essay_review(request: Request, pid: int, qid: int):
+    def work(conn):
+        r = quick.run(conn, pid, qid)
+        return "빠른 검토를 마쳤어요." if r["new"] else "글이 그대로라 지난 검토를 보여 드려요."
+
+    bg.start_for(request, f"review:{pid}:{qid}", "AI가 자소서를 빠르게 검토하고 있어요", work)
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#review", status_code=303)
 
 
