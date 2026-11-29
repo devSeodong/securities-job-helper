@@ -86,7 +86,7 @@
     {% set n_exp = ledger.experiences|length %}
     <li class="step{% if watch.ledger_error or ledger.unclassified %} step--warn{% elif not n_exp and not ledger.evidence %} step--todo{% endif %}">
       <span class="step__no">4</span><strong>경험 카드</strong>
-      <small>{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif n_exp %}{{ n_exp }}개 · 문단 {{ ledger.evidence + ledger.none }}개 분류{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</small>
+      <small>{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif n_exp %}{{ n_exp }}개{% if ledger.last_run %} · {{ ledger.last_run.when }} 갱신{% else %} · 문단 {{ ledger.evidence + ledger.none }}개 분류{% endif %}{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</small>
     </li>
     <li class="step step--todo">
       <span class="step__no">5</span><strong>찾기 색인</strong>

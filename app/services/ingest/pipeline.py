@@ -106,7 +106,7 @@ def read_file(conn: sqlite3.Connection, file_id: int) -> str:
 FOLDER_LOCK = threading.RLock()
 
 
-PROGRESS = {"done": 0, "total": 0, "name": ""}   # 화면의 「읽는 중 3/40」
+PROGRESS = {"done": 0, "total": 0, "name": "", "started": 0.0}   # 화면의 「읽는 중 3/40」
 
 
 def read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
@@ -119,7 +119,8 @@ def _read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
     pending = [r[0] for r in conn.execute(
         "SELECT id FROM source_files WHERE status = 'new' AND dup_of_id IS NULL ORDER BY id"
     )]
-    PROGRESS.update(done=0, total=len(pending), name="")
+    import time
+    PROGRESS.update(done=0, total=len(pending), name="", started=time.time())
     for file_id in pending:
         row = conn.execute("SELECT path FROM source_files WHERE id = ?", (file_id,)).fetchone()
         PROGRESS["name"] = Path(row[0]).name if row else ""

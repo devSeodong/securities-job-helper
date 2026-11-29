@@ -61,3 +61,30 @@ def _render(request: Request, path: str) -> HTMLResponse:
 
 
 
+
+
+@router.get("/progress")
+def progress(request: Request) -> dict:
+    """모든 화면 위 진행 막대가 2초마다 묻는다. 지금 도는 일과 몇 번째인지, 남은 시간 어림."""
+    import time
+    from app.services.ingest.pipeline import PROGRESS as READ
+    from app.services.ledger.update import PROGRESS as LEDGER
+    watch = request.app.state.watcher.state()
+    jobs = []
+
+    def eta(p: dict) -> int | None:
+        if p["done"] < 1 or not p.get("started"):
+            return None
+        per = (time.time() - p["started"]) / p["done"]
+        return round(per * max(0, p["total"] - p["done"]))
+
+    if watch["status"] == "reading" and READ["total"]:
+        jobs.append({"kind": "read", "label": "폴더의 자료를 읽고 있어요", "done": READ["done"], "total": READ["total"],
+                     "detail": READ["name"], "eta": eta(READ), "unit": "파일"})
+    if LEDGER["running"] or watch.get("ledger") == "running":
+        jobs.append({"kind": "ledger", "label": "AI가 경험 장부를 정리하고 있어요", "done": LEDGER["done"],
+                     "total": LEDGER["total"], "detail": "", "eta": eta(LEDGER), "unit": "번"})
+    elif watch.get("ledger") == "waiting":
+        jobs.append({"kind": "ledger", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
+                     "detail": "", "eta": None, "unit": ""})
+    return {"jobs": jobs}
