@@ -91,3 +91,26 @@ def test_word_glued_before_email_merges(tmp_path):
                 dict(enumerate(ids)))
     refresh_statuses(conn)
     assert [r[0] for r in conn.execute("SELECT DISTINCT value FROM profile_fields WHERE key='email'")] == ["hong@example.com"]
+
+
+def test_edit_and_unconfirm_profile_value(client, tmp_path):
+    from app.services.ingest.pipeline import read_folder
+    from app.services.profile import store
+    db = client.app.state.db
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "이력서.txt").write_text("출신 고교 가나고등학교 졸업", encoding="utf-8")
+    read_folder(db, folder)
+    assert {x["key"]: x for x in store.profile_view(db)["fields"]}["high_school"]["display"] == "가나고등학교"
+    db.execute("INSERT INTO profile_fields(key, value, status, confirmed_value) VALUES ('gpa', '3.1/4.5', 'confirmed', '3.1/4.5')")
+    db.commit()
+    client.post("/profile/high_school/edit", data={"value": "다라고등학교"})
+    f = {x["key"]: x for x in store.profile_view(db)["fields"]}
+    assert f["high_school"]["display"] == "다라고등학교" and f["high_school"]["confirmed"]
+    client.post("/profile/high_school/unconfirm")
+    f = {x["key"]: x for x in store.profile_view(db)["fields"]}
+    assert f["high_school"]["display"] == "가나고등학교" and not f["high_school"]["confirmed"]
+    client.post("/profile/gpa/unconfirm")   # 자료에 근거가 없는 확정값은 사라진다
+    assert "gpa" not in {x["key"] for x in store.profile_view(db)["fields"]}
+    client.post("/profile/military/edit", data={"value": "x"})
+    assert not db.execute("SELECT 1 FROM profile_fields WHERE key = 'military'").fetchone()

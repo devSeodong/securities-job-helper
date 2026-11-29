@@ -171,8 +171,8 @@
 
     {% if checks.warnings %}
     <details class="ask">
-      <summary class="ask__q">안내문으로 보고 뺀 문단 중 {{ checks.warnings|sum(attribute="count") }}개가 경험일 수도 있어요</summary>
-      <p class="ask__hint">AI에 안 보내기로 한 문단이에요. 경험이 맞으면 파일을 눌러 「보내기」를 눌러 주세요.</p>
+      <summary class="ask__q">안내문으로 표시한 문단 중 {{ checks.warnings|sum(attribute="count") }}개를 AI가 아직 못 봤어요</summary>
+      <p class="ask__hint">안내문으로 표시한 문단도 경험 장부를 만들 때 AI가 다시 읽고, 경험이 숨어 있으면 경험으로 잡아요. 장부가 갱신되면 이 줄은 사라져요.</p>
       <ul class="plain asklist">{% for w in checks.warnings %}<li><a href="/materials/files/{{ w.id }}">{{ w.name }}</a> <span class="muted small">문단 {{ w.count }}개</span></li>{% endfor %}</ul>
     </details>
     {% endif %}
@@ -189,7 +189,7 @@
 
     {% if profile.fields %}
     <h3 class="subhead">확인된 정보</h3>
-    <dl class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
+    <dl id="profile" class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
       {% for f in profile.fields %}
       <div class="kv__row">
         <dt>{{ f.label }}</dt>
@@ -197,6 +197,22 @@
           {% if f.private %}<button class="reveal" type="button" data-value="{{ f.display }}">{{ PRIVATE_NOTE }}</button>
           {% else %}{{ f.display }}{% endif %}
           {% if f.confirmed %}<span class="tag tag--blue">직접 고름</span>{% endif %}
+          {% if f.editable or f.confirmed %}
+          <details class="kvedit">
+            <summary>고치기</summary>
+            {% if f.editable %}
+            <form method="post" action="/profile/{{ f.key }}/edit" class="kvedit__form">
+              <input class="input" name="value" value="{{ '' if f.private else f.value }}" placeholder="{{ f.label }}" aria-label="{{ f.label }}">
+              <button class="btn btn--primary btn--sm" type="submit">저장</button>
+            </form>
+            {% endif %}
+            {% if f.confirmed %}
+            <form method="post" action="/profile/{{ f.key }}/unconfirm">
+              <button class="btn btn--ghost btn--sm" type="submit">자료에서 읽은 값으로 되돌리기</button>
+            </form>
+            {% endif %}
+          </details>
+          {% endif %}
         </dd>
       </div>
       {% endfor %}

@@ -177,6 +177,25 @@ def confirm_field(request: Request, field_id: int):
     return RedirectResponse("/materials", status_code=303)
 
 
+@router.post("/profile/{key}/edit")
+def edit_profile_value(request: Request, key: str, value: str = Form("")):
+    try:
+        profile_store.set_value(request.app.state.db, key, value)
+        request.app.state.flash = "고친 값으로 바꿨어요. 파일을 다시 읽어도 이 값을 써요."
+    except KeyError:
+        request.app.state.flash = "이 항목은 고칠 수 없어요."
+    except ValueError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse("/materials#profile", status_code=303)
+
+
+@router.post("/profile/{key}/unconfirm")
+def unconfirm_profile_value(request: Request, key: str):
+    profile_store.unconfirm(request.app.state.db, key)
+    request.app.state.flash = "자료에서 읽은 값으로 되돌렸어요."
+    return RedirectResponse("/materials#profile", status_code=303)
+
+
 EXCLUDE_LABELS = {"boilerplate": "안내문", "duplicate": "같은 파일 안 반복", "user": "직접 뺌", "copy": "다른 파일과 같은 내용"}
 
 

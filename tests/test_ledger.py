@@ -226,3 +226,17 @@ def test_paraphrase_is_not_appended_twice():
     new = "업무관리 영역 10개 화면 개발. 요구사항 정의서 항목 단위 기능 구현, GS 인증 시험 대응."
     assert _append(old, new) == old
     assert _append(old, "후배 두 명에게 코드 리뷰를 해 줌") == old + "\n후배 두 명에게 코드 리뷰를 해 줌"
+
+
+def test_boilerplate_warning_clears_once_ai_has_read_it(db, tmp_path):
+    from app.services.ingest.pipeline import file_detail, warning_files
+    folder = tmp_path / "f"
+    folder.mkdir()
+    write(folder, "a.txt", "※ 개인정보 수집 및 이용에 동의합니다. 동아리 회비 30만 원을 관리했습니다.\n\n서포터즈 기획을 했어요.")
+    read_folder(db, folder)
+    assert warning_files(db) and warning_files(db)[0]["count"] == 1   # AI 가 보기 전엔 알려 준다
+    update_ledger(db, FakeLLM())
+    assert warning_files(db) == []                                     # 장부가 다시 읽었으면 묻지 않는다
+    fid = db.execute("SELECT id FROM source_files").fetchone()[0]
+    d = file_detail(db, fid)
+    assert d["warnings"] == [] and all(c["verdict"] for c in d["chunks"])

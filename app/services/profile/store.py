@@ -73,6 +73,32 @@ def confirm(conn: sqlite3.Connection, field_id: int) -> None:
     conn.commit()
 
 
+# 동생이 직접 고칠 수 있는 칸. 병역처럼 여러 칸을 묶은 값은 고르기·되돌리기만 한다
+EDITABLE_KEYS = tuple(k for k in SINGLE_KEYS if k != "military")
+
+
+def set_value(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """동생이 직접 적은 값. 파일을 다시 읽어도 이 값이 이긴다."""
+    if key not in EDITABLE_KEYS:
+        raise KeyError(key)
+    value = value.strip()
+    if key == "phone":
+        value = "".join(ch for ch in value if ch.isdigit())
+    if not value:
+        raise ValueError("값을 적어 주세요.")
+    if conn.execute("SELECT 1 FROM profile_fields WHERE key = ?", (key,)).fetchone() is None:
+        conn.execute("INSERT INTO profile_fields(key, value, status, confirmed_value) VALUES (?, ?, 'confirmed', ?)",
+                     (key, value, value))
+    conn.execute("UPDATE profile_fields SET status = 'confirmed', confirmed_value = ? WHERE key = ?", (value, key))
+    conn.commit()
+
+
+def unconfirm(conn: sqlite3.Connection, key: str) -> None:
+    """「직접 고름」을 풀고 자료에서 읽은 값으로 되돌린다. 자료마다 다르면 다시 「확인이 필요해요」로 간다."""
+    conn.execute("UPDATE profile_fields SET confirmed_value = NULL WHERE key = ?", (key,))
+    refresh_statuses(conn)
+
+
 def known_names(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute(
         "SELECT DISTINCT COALESCE(confirmed_value, value) FROM profile_fields WHERE key IN (?, ?, ?)", NAME_KEYS
@@ -130,7 +156,8 @@ def profile_view(conn: sqlite3.Connection) -> dict:
                 continue
             seen_multi.add((key, value))
         fields.append({"key": key, "label": LABELS.get(key, key), "display": display_value(key, value),
-                       "confirmed": r["status"] == "confirmed"})
+                       "value": value, "confirmed": r["status"] == "confirmed",
+                       "editable": key in EDITABLE_KEYS})
 
     fields.sort(key=lambda f: order.get(f["key"], 99))
     return {
