@@ -24,7 +24,10 @@ def client(paths, monkeypatch):
     monkeypatch.setattr(jobs, "SYNC", True)   # 화면 테스트는 AI 작업을 그 자리에서 끝낸다
     with TestClient(create_app(paths, watch=False)) as c:
         yield c
+        # 요청 스레드 연결이 commit 안 하고 끝나면 쓰기 잠금을 쥔다(「database is locked」)
+        leaks = c.app.state.db.open_transactions()
     jobs.JOBS.clear()
+    assert not leaks, f"commit 안 하고 끝난 요청 연결 {leaks}개"
 
 
 @pytest.fixture(autouse=True)
