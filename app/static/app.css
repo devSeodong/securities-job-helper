@@ -748,3 +748,22 @@ input.input--sm[type=number] { width: 90px; }
 /* 경험 상세: 「자료마다 달라요」 칸이 아래 요약 숫자와 붙지 않게 */
 .ask--card { background: var(--t-white); border-radius: var(--t-radius); padding: 20px 24px; margin-bottom: 16px; box-shadow: inset 3px 0 0 var(--t-orange, #ff8a00); }
 .ask--card + .ask--card { margin-top: 0; }
+
+/* F-16 웹 지원서 */
+.apsteps { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.apsteps .card + .card { margin-top: 0; }
+.apstep { display: flex; flex-direction: column; gap: 10px; }
+.apstep__no { margin: 0; width: 26px; height: 26px; border-radius: 50%; background: var(--t-blue); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+.apstep__row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.apstep__row .input { flex: 1; min-width: 200px; }
+.aprows { display: flex; flex-direction: column; }
+.aprow { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(240px, 1.3fr); gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--t-gray100); }
+.aprow:last-child { border-bottom: 0; }
+.aprow__label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aprow__label small { flex-basis: 100%; color: var(--t-gray500); font-size: 12px; }
+.aprow__val { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aprow__val > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.aprow__key { max-width: 180px; }
+.apbar { display: flex; align-items: center; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
+.apskip summary { cursor: pointer; }
+@media (max-width: 720px) { .aprow { grid-template-columns: 1fr; } }
