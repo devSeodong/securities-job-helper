@@ -36,18 +36,16 @@ def settings_page(request: Request):
         "usage": usage.month(conn), "budget": {k: usage.setting(conn, k) for k in usage.DEFAULTS},
         "token_choices": usage.TOKEN_CHOICES, "review_ai": get_setting(conn, "llm.review") or "",
         "collect": {k: get_setting(conn, k, d) for k, d in COLLECT_DEFAULTS.items()},
-        "collect_times": COLLECT_TIMES, "collect_jobs": COLLECT_JOBS,
+        "collect_jobs": COLLECT_JOBS, "start_url": get_setting(conn, "collect.start_url") or "",
         "paths": {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""},
         "last_backup": backup.last(request.app.state.paths.backups_dir),
     })
 
 
 # F-21 공고 모으기 설정(수집기 F-07·F-08 이 이 값대로 돈다)
-COLLECT_DEFAULTS = {"collect.sites": True, "collect.company_pages": True, "collect.cafe": False,
-                    "collect.times": ["start", "09"], "collect.jobs": ["리서치", "IB", "리스크"]}
-COLLECT_TIMES = [("start", "앱 켤 때"), ("09", "오전 9시"), ("18", "오후 6시")]
+COLLECT_DEFAULTS = {"collect.jobs": ["리서치", "IB", "리스크"]}
 COLLECT_JOBS = ["리서치", "IB", "리스크", "WM", "S&T", "디지털", "IT", "경영지원"]
-TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse", "collect.sites", "collect.company_pages", "collect.cafe"}
+TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse"}
 
 
 def notion_state(conn, data_dir=None) -> dict:
@@ -191,7 +189,7 @@ def review_ai(request: Request, provider: str = Form("")):
 
 @router.post("/settings/chip")
 def chip(request: Request, group: str = Form(...), value: str = Form(...)):
-    allowed = {"times": [k for k, _ in COLLECT_TIMES], "jobs": COLLECT_JOBS}
+    allowed = {"jobs": COLLECT_JOBS}
     if group not in allowed or value not in allowed[group]:
         raise HTTPException(400)
     conn = request.app.state.db
@@ -332,3 +330,15 @@ def notion_parent(request: Request, page_id: str = Form(...)):
         return _flash(request, "그 페이지를 찾지 못했어요. 다시 골라 주세요.")
     _set_parent(request.app.state.db, page)
     return _flash(request, f"「{page['title']}」 페이지 아래에 경험 장부를 올릴게요.")
+
+
+@router.post("/settings/collect-start")
+def collect_start(request: Request, url: str = Form("")):
+    conn = request.app.state.db
+    url = url.strip()
+    if url and not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    set_setting(conn, "collect.start_url", url)
+    conn.commit()
+    request.app.state.flash = "공고 찾는 창을 열면 이 주소부터 보여 줄게요." if url else "시작 주소를 비웠어요."
+    return RedirectResponse("/settings#collect", status_code=303)
