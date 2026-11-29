@@ -21,7 +21,7 @@
   </div>
 </div>
 
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% if g.result %}
 {% if g.result.summary %}<section class="card"><div class="md">{{ g.result.summary|md }}</div></section>{% endif %}

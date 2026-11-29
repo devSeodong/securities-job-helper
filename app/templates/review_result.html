@@ -11,7 +11,7 @@
   </div>
   <div class="pagehead__actions"><a class="btn btn--white" href="/reviews/{{ v.id }}/live">토론 다시 보기</a></div>
 </div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 <div class="stat-cards">
   <div class="card stat-card"><span class="stat__label">남은 지적</span><strong class="stat__value is-red">{{ v.left|length }}개</strong></div>

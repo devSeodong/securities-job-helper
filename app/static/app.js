@@ -126,4 +126,30 @@
     row.querySelector("[data-edit]").hidden = !cancel;
     if (open) box.querySelector("input")?.focus();
   });
+
+  // 파일을 고르면 바로 올린다(「올리기」를 또 누르지 않게)
+  document.addEventListener("change", e => {
+    const input = e.target.closest("input[type=file][data-autosubmit]");
+    if (input && input.files.length) input.form.requestSubmit();
+  });
+
+  // 저장하고 같은 화면으로 돌아오면 보던 자리에 머문다(맨 위로 튀지 않게)
+  document.addEventListener("submit", e => {
+    if (e.defaultPrevented) return;
+    try { sessionStorage.setItem("scroll:" + location.pathname, String(window.scrollY)); } catch (_) { /* 없어도 된다 */ }
+  });
+  try {
+    const key = "scroll:" + location.pathname;
+    const y = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    if (y && !location.hash) window.scrollTo(0, Number(y));
+  } catch (_) { /* 없어도 된다 */ }
+
+  // 「저장했어요」 같은 알림은 화면 위에 박지 않고 아래에 잠깐 떴다 사라진다
+  document.querySelectorAll("p.toast[data-flash]").forEach(t => {
+    t.classList.add("toast--float");
+    t.addEventListener("click", () => t.remove());
+    setTimeout(() => t.classList.add("is-leaving"), t.classList.contains("toast--error") ? 7000 : 4000);
+    setTimeout(() => t.remove(), t.classList.contains("toast--error") ? 7400 : 4400);
+  });
 })();

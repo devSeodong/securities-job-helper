@@ -14,7 +14,7 @@
   </div>
   {% if b.submitted %}<div class="pagehead__actions"><a class="btn btn--white" href="/applications?record=1#record">결과 기록하기</a></div>{% endif %}
 </div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% if b.total %}
 <nav class="segtabs">

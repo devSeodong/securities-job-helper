@@ -4,7 +4,7 @@
 <div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
   {% if v.total %}<p class="sub">질문 {{ v.position }} / {{ v.total }}{% if v.later %} · 나중에로 미룬 질문 {{ v.later }}개{% endif %}</p>{% endif %}
 </div></div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% set c = v.current %}
 {% if c %}

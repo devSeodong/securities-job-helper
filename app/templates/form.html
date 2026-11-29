@@ -13,7 +13,7 @@
     <form method="post" action="/forms/{{ v.form.id }}/fill"><button class="btn btn--primary">{{ "작성본 다시 만들기" if v.run else "작성본 만들기" }}</button></form>
   </div>
 </div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 <div class="fill">
   <div>

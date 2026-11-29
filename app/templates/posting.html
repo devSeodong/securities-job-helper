@@ -13,7 +13,7 @@
     {% if p.canonical_url %}<a class="btn btn--weak" href="{{ p.canonical_url }}" target="_blank" rel="noopener">원문 보기</a>{% endif %}
   </div>
 </div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 {% if p.changed_at %}<p class="toast toast--error">공고 내용이 {{ p.changed_at[:10] }}에 바뀌었어요. 요건 카드와 문항을 다시 확인해 주세요.</p>{% endif %}
 
 <div class="qlayout">

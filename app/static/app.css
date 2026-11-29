@@ -621,3 +621,11 @@ input.input--sm[type=number] { width: 90px; }
 .catgroup__head .muted { font-size: 13px; font-weight: 500; }
 .catpick { display: flex; align-items: center; gap: 8px; }
 .catpick select { width: auto; }
+
+/* 알림(저장했어요 등): 화면 아래 가운데에 떴다 사라짐 */
+.toast.toast--float { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 58; margin: 0;
+  max-width: min(560px, calc(100vw - 32px)); box-shadow: 0 8px 24px rgba(0,0,0,.18); cursor: pointer;
+  animation: toast-in .2s ease-out; transition: opacity .4s ease, transform .4s ease; }
+.toast.toast--float.is-leaving { opacity: 0; transform: translate(-50%, 8px); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.imgset__form label { cursor: pointer; }
