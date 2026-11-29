@@ -5,7 +5,7 @@
   <h1 class="headline">{{ page.headline }}</h1>
   {% if page.sub %}<p class="sub">{{ page.sub }}</p>{% endif %}
 </div></div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% if v.postings %}
 <section class="card stats">

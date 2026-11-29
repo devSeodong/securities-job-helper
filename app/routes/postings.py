@@ -76,7 +76,7 @@ def refresh(request: Request, pid: int):
     """공고 다시 읽기 + 요건 카드. 뒤에서 돌린다."""
     ocr = _ocr(request.app.state.db)
     bg.start_for(request, f"posting:{pid}", "공고를 다시 읽고 요건 카드를 정리하고 있어요",
-                 lambda conn: store.refresh(conn, pid, ocr), hint="보통 20초~1분 걸려요")
+                 lambda conn: store.refresh(conn, pid, ocr), hint="보통 20초~1분 걸려요", short="공고 확인하는 중")
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
@@ -197,14 +197,14 @@ def essay_plan(request: Request, pid: int):
         out = draft.plan(conn, pid)
         return f"문항 {len(out)}개에 쓸 경험을 나눴어요." if out else "나눌 문항이 없어요."
 
-    bg.start_for(request, f"plan:{pid}", "AI가 문항별로 쓸 경험을 나누고 있어요", work)
+    bg.start_for(request, f"plan:{pid}", "AI가 문항별로 쓸 경험을 나누고 있어요", work, short="경험 나누는 중")
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
 @router.post("/postings/{pid}/essays/{qid}/draft")
 def essay_draft(request: Request, pid: int, qid: int):
     bg.start_for(request, f"draft:{pid}:{qid}", "AI가 자소서 초안을 쓰고 있어요",
-                 lambda conn: _draft_message(draft.write_draft(conn, pid, qid)), hint="보통 30초~1분 걸려요")
+                 lambda conn: _draft_message(draft.write_draft(conn, pid, qid)), hint="보통 30초~1분 걸려요", short="초안 쓰는 중")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 
@@ -226,7 +226,7 @@ def essay_review(request: Request, pid: int, qid: int):
         r = quick.run(conn, pid, qid)
         return "빠른 검토를 마쳤어요." if r["new"] else "글이 그대로라 지난 검토를 보여 드려요."
 
-    bg.start_for(request, f"review:{pid}:{qid}", "AI가 자소서를 빠르게 검토하고 있어요", work)
+    bg.start_for(request, f"review:{pid}:{qid}", "AI가 자소서를 빠르게 검토하고 있어요", work, short="빠른 검토 중")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#review", status_code=303)
 
 

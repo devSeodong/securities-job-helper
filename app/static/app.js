@@ -1,25 +1,43 @@
-// 모든 화면 공통: 위쪽 진행 막대와, 오래 걸리는 버튼의 「처리하는 중」 표시
+// 모든 화면 공통: 오른쪽 아래 진행 칩과, 오래 걸리는 버튼의 「처리하는 중」 표시
 (() => {
   const fmt = s => s == null ? "" : s < 60 ? `${Math.max(1, Math.round(s))}초` : `${Math.round(s / 60)}분`;
 
-  // 1) 폴더 읽기 · 경험 장부처럼 뒤에서 도는 일. 도는 동안 2초, 쉴 때 10초마다 묻는다
-  const bar = document.getElementById("jobbar");
+  // 1) 폴더 읽기 · 경험 장부 · 뒤에서 도는 AI 작업. 오른쪽 아래 작은 칩 하나로 보여 주고, 누르면 자세히 펼친다.
+  //    도는 동안 2초, 쉴 때 10초마다 묻는다.
+  const chip = document.getElementById("jobchip");
+  const pill = document.getElementById("jobpill");
+  const panel = document.getElementById("jobpanel");
+  const esc = t => String(t ?? "").replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
   let wasBusy = false;
+  if (pill) pill.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    pill.setAttribute("aria-expanded", String(!panel.hidden));
+    const chev = pill.querySelector(".jobchip__chev");
+    if (chev) chev.textContent = panel.hidden ? "⌃" : "⌄";
+  });
   async function poll() {
     let busy = false;
     try {
       const { jobs, finished = [] } = await (await fetch("/progress", { cache: "no-store" })).json();
       announce(finished);
       busy = jobs.length > 0;
-      bar.hidden = !busy;
-      bar.innerHTML = jobs.map(j => {
-        const pct = j.total ? Math.round(100 * j.done / j.total) : null;
-        const count = j.total ? ` <b>${j.done}/${j.total}${j.unit ? " " + j.unit : ""}</b>` : "";
-        const eta = j.eta != null ? ` · 약 ${fmt(j.eta)} 남았어요` : (j.total ? " · 남은 시간을 재는 중이에요" : "");
-        const detail = j.detail ? ` · ${j.detail.replace(/[<>&]/g, "")}` : "";
-        return `<div class="jobbar__row"><p>${j.label}${count}${eta}<span class="jobbar__detail">${detail}</span></p>`
-          + `<div class="jobbar__track${pct == null ? " is-wait" : ""}"><span style="width:${pct ?? 100}%"></span></div></div>`;
-      }).join("");
+      chip.hidden = !busy;
+      if (busy) {
+        const one = jobs[0];
+        const pct = j => j.total ? Math.round(100 * j.done / j.total) : null;
+        const count = j => j.total ? ` ${j.done}/${j.total}` : "";
+        const eta = j => j.eta != null ? `약 ${fmt(j.eta)} 남음` : "";
+        pill.innerHTML = `<span class="spinner spinner--dark"></span>`
+          + (jobs.length === 1
+             ? `<span>${esc(one.short || one.label)}${count(one)}</span>${eta(one) ? `<small>${eta(one)}</small>` : ""}`
+             : `<span>작업 ${jobs.length}개 하는 중</span>`)
+          + `<i class="jobchip__chev">${panel.hidden ? "⌃" : "⌄"}</i>`;
+        panel.innerHTML = jobs.map(j => `<div class="jobchip__row"><p><strong>${esc(j.label)}</strong>`
+          + `<small>${[j.total ? `${j.done}/${j.total}${j.unit ? " " + j.unit : ""}` : "", eta(j), esc(j.detail)].filter(Boolean).join(" · ")}</small></p>`
+          + `<div class="jobchip__track${pct(j) == null ? " is-wait" : ""}"><span style="width:${pct(j) ?? 100}%"></span></div></div>`).join("");
+      } else {
+        panel.hidden = true;
+      }
       if (wasBusy && !busy) document.dispatchEvent(new Event("jobs:done"));
     } catch (_) { /* 앱이 꺼졌으면 조용히 */ }
     wasBusy = busy;
@@ -57,7 +75,7 @@
     first = false;
     try { sessionStorage.setItem("jobs:seen", JSON.stringify(seen.slice(-50))); } catch (_) { /* 저장이 안 돼도 괜찮다 */ }
   }
-  if (bar) poll();
+  if (chip) poll();
 
   // 2) 눌렀을 때 오래 걸리는 버튼. 주소 모양으로 무엇을 하는지, 얼마나 걸리는지 알려 준다
   const HINTS = [
@@ -107,5 +125,31 @@
     box.hidden = !!cancel;
     row.querySelector("[data-edit]").hidden = !cancel;
     if (open) box.querySelector("input")?.focus();
+  });
+
+  // 파일을 고르면 바로 올린다(「올리기」를 또 누르지 않게)
+  document.addEventListener("change", e => {
+    const input = e.target.closest("input[type=file][data-autosubmit]");
+    if (input && input.files.length) input.form.requestSubmit();
+  });
+
+  // 저장하고 같은 화면으로 돌아오면 보던 자리에 머문다(맨 위로 튀지 않게)
+  document.addEventListener("submit", e => {
+    if (e.defaultPrevented) return;
+    try { sessionStorage.setItem("scroll:" + location.pathname, String(window.scrollY)); } catch (_) { /* 없어도 된다 */ }
+  });
+  try {
+    const key = "scroll:" + location.pathname;
+    const y = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    if (y && !location.hash) window.scrollTo(0, Number(y));
+  } catch (_) { /* 없어도 된다 */ }
+
+  // 「저장했어요」 같은 알림은 화면 위에 박지 않고 아래에 잠깐 떴다 사라진다
+  document.querySelectorAll("p.toast[data-flash]").forEach(t => {
+    t.classList.add("toast--float");
+    t.addEventListener("click", () => t.remove());
+    setTimeout(() => t.classList.add("is-leaving"), t.classList.contains("toast--error") ? 7000 : 4000);
+    setTimeout(() => t.remove(), t.classList.contains("toast--error") ? 7400 : 4400);
   });
 })();

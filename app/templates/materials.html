@@ -42,7 +42,7 @@
   {% endif %}
 </div>
 
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 {% if error %}<p class="toast toast--error">{{ error }}</p>{% endif %}
 
 {% if not folder %}

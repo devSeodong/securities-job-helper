@@ -18,8 +18,11 @@
       <span class="nav__usage">{{ ai_usage(request) or "AI 연결 전이에요" }}</span>
     </div>
   </header>
-  <div class="jobbar" id="jobbar" hidden aria-live="polite"></div>
   <div class="busy" id="busy" hidden role="status" aria-live="polite"></div>
+  <div class="jobchip" id="jobchip" hidden>
+    <div class="jobchip__panel" id="jobpanel" hidden></div>
+    <button class="jobchip__pill" id="jobpill" type="button" aria-expanded="false" aria-live="polite"></button>
+  </div>
   <main class="page">
     {% block content %}{% endblock %}
   </main>
