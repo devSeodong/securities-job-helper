@@ -160,3 +160,33 @@ def test_needs_open_window(client):
     assert "먼저 「지원서 창 열기」를 눌러 주세요" in client.post("/postings/3/apply/scan").text
     assert "/postings/3/apply" in client.get("/postings/3").text
     browser.set_session(None)
+
+
+POSTING = """<!doctype html><html><head><meta charset="utf-8"><title>가나증권 2027 상반기 IB 인턴 채용</title></head><body>
+<nav>홈 채용 커뮤니티</nav>
+<iframe srcdoc="<p>가나증권 IB본부 인턴 모집. 지원 자격: 2027년 2월 졸업 예정자, 투자자산운용사 우대. 마감 2027-03-10. 자기소개서 1. 지원 동기 (700자) 2. 협업 경험 (500자)</p>"></iframe>
+</body></html>"""
+
+
+def test_save_posting_from_browser(client, tmp_path, sess):
+    import functools
+    import http.server
+    import threading
+    (tmp_path / "posting.html").write_text(POSTING, encoding="utf-8")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/posting.html"
+    try:
+        assert "보고 있는 공고 저장하기" in client.get("/").text
+        assert "공고 화면이 아니에요" in client.post("/postings/from-browser").text   # 빈 탭
+        sess.call(lambda ctx: ctx.pages[-1].goto(url))
+        sess.call(lambda ctx: ctx.pages[-1].wait_for_timeout(300))
+        client.post("/postings/from-browser")
+        db = client.app.state.db
+        row = db.execute("SELECT title, body_text, canonical_url, added_by FROM postings").fetchone()
+        assert "가나증권 2027 상반기" in row["body_text"] and "투자자산운용사 우대" in row["body_text"]   # iframe 글도
+        assert row["canonical_url"] == url and row["added_by"] == "paste"
+        assert "이미 넣은 공고예요" in client.post("/postings/from-browser").text
+    finally:
+        srv.shutdown()

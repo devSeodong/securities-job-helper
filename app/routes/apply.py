@@ -162,3 +162,78 @@ def essays(request: Request, pid: int):
         return _say(request, pid, "이 화면에서 새 자소서 문항을 찾지 못했어요. 문항이 보이는 화면에서 다시 눌러 주세요.")
     request.app.state.flash = f"자소서 문항 {n}개를 가져왔어요."
     return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+# ---------------------------------------------------------------- F-07 보고 있는 공고 저장
+# 공고 모음 사이트(링커리어 약관 제16조·제39조 등)는 프로그램으로 모으는 걸 막는다. 그래서 앱이 돌아다니며
+# 모으지 않고, 동생이 앱 전용 창에서 연 공고 한 건을 동생이 누를 때만 저장한다.
+START = "collect.start_url"
+
+
+@router.post("/postings/browser/open")
+def open_finder(request: Request):
+    conn = request.app.state.db
+    start = get_setting(conn, START) or "https://linkareer.com/list/recruit"
+
+    def go(ctx):
+        page = ctx.pages[-1] if ctx.pages else ctx.new_page()
+        if page.url in ("about:blank", "chrome://newtab/", ""):
+            page.goto(start, wait_until="domcontentloaded", timeout=30000)
+        page.bring_to_front()
+        return page.url
+
+    try:
+        _session(request).call(go)
+    except Exception as e:
+        request.app.state.flash = f"창을 열지 못했어요. 크롬이 깔려 있는지 확인해 주세요. ({str(e)[:80]})"
+        return RedirectResponse("/", status_code=303)
+    request.app.state.flash = "창을 열었어요. 공고를 연 다음 「지금 화면을 공고로 저장」을 눌러 주세요."
+    return RedirectResponse("/", status_code=303)
+
+
+READ_TEXT = "() => [document.title || '', document.body ? document.body.innerText : '']"
+
+
+def read_current(ctx) -> tuple[str, str, str]:
+    """(주소, 제목, 본문). 공고 본문이 iframe 안에 있는 사이트가 많아 프레임 글도 모은다."""
+    page = browser.current_page(ctx)
+    title, text = "", ""
+    for i, fr in enumerate(page.frames):
+        try:
+            t, body = fr.evaluate(READ_TEXT)
+        except Exception:
+            continue
+        if i == 0:
+            title = t
+        if body and body.strip() and body.strip() not in text:
+            text += ("\n\n" if text else "") + body.strip()
+    return page.url, title, text
+
+
+@router.post("/postings/from-browser")
+def save_current(request: Request):
+    from app.services.postings.fetch import FetchError
+    from app.services.postings.store import MIN_PASTE
+    conn = request.app.state.db
+    if not _session(request).is_open():
+        request.app.state.flash = "먼저 「공고 찾는 창 열기」를 눌러 공고를 열어 주세요."
+        return RedirectResponse("/", status_code=303)
+    try:
+        url, title, text = _session(request).call(read_current)
+    except Exception as e:
+        request.app.state.flash = f"화면을 읽지 못했어요. 창이 닫혔으면 다시 열어 주세요. ({str(e)[:80]})"
+        return RedirectResponse("/", status_code=303)
+    if not url.startswith(("http://", "https://")):
+        request.app.state.flash = "공고 화면이 아니에요. 공고를 연 다음 다시 눌러 주세요."
+        return RedirectResponse("/", status_code=303)
+    try:
+        if len(text.strip()) >= MIN_PASTE:
+            pid, msg = store.add_posting(conn, url=url, text=f"{title}\n{text}" if title else text)
+        else:   # 글이 거의 없으면(이미지 공고) 주소로 읽어 글자 인식
+            from app.routes.postings import _ocr
+            pid, msg = store.add_posting(conn, url=url, ocr=_ocr(conn))
+    except FetchError as e:
+        request.app.state.flash = str(e)
+        return RedirectResponse("/", status_code=303)
+    request.app.state.flash = msg
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
