@@ -18,10 +18,41 @@
       </span></div>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions"><button class="btn btn--primary" type="submit">저장</button>
+      {% if v.current %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>{% endif %}
       <button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
     <p class="muted">AI 초안은 경험 카드와 동생 답에 있는 사실로만 써요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.</p>
   </section>
+
+  {% set rv = v.review %}
+  {% if rv %}
+  <section class="card" id="review">
+    <div class="card__head"><h2 class="card__title">빠른 검토 · {{ rv.version }}번째 버전</h2>
+      {% if rv.stale %}<span class="tag tag--orange">그 뒤로 글이 바뀌었어요</span>{% endif %}</div>
+    {% if rv.result.summary %}<p>{{ rv.result.summary }}</p>{% endif %}
+    <div class="scores">{% for label, n in rv.scores %}
+      <div class="score"><span class="stat__label">{{ label }}</span>
+        <span class="score__bar"><i style="width: {{ n * 20 }}%" class="{{ 'is-low' if n <= 2 }}"></i></span><strong>{{ n }}</strong></div>
+    {% endfor %}</div>
+    {% if rv.issues %}
+    <h3 class="card__sub">고칠 곳</h3>
+    <ul class="rows">{% for i in rv.issues %}
+      <li class="item issue"><span class="item__body">
+        <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span> <span class="wrap">{{ i.detail }}</span></span>
+        {% if i.suggestion_before %}<small class="wrap">「{{ i.suggestion_before }}」</small>{% endif %}
+        {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
+        {% if i.question_id %}<small><a href="/questions?q={{ i.question_id }}">고치려면 답이 필요해요 · 답하러 가기</a></small>{% endif %}
+      </span>
+      {% if i.suggestion_after and i.status != "resolved" %}<button class="btn btn--weak btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/apply">이렇게 고치기</button>
+      {% elif i.status == "resolved" %}<span class="tag tag--green">고침</span>{% endif %}</li>
+    {% endfor %}</ul>
+    {% endif %}
+    {% if rv.result.interview %}
+    <h3 class="card__sub">면접에서 나올 꼬리 질문</h3>
+    <ul class="bullets">{% for x in rv.result.interview %}<li>{{ x }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endif %}
 
   {% if v.gaps or (v.current and v.current.notes) %}
   <section class="card">

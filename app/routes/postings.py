@@ -10,6 +10,7 @@ from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
 from app.services.llm.providers import LLMError
 from app.services.postings import draft, essays, store
+from app.services.review import quick
 from app.services.postings.fetch import FetchError
 
 router = APIRouter()
@@ -121,6 +122,7 @@ def delete_essay(request: Request, pid: int, qid: int):
 def essay_page(request: Request, pid: int, qid: int):
     try:
         v = essays.editor(request.app.state.db, pid, qid)
+        v["review"] = quick.latest(request.app.state.db, qid)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))
@@ -209,5 +211,29 @@ async def essay_draft(request: Request, pid: int, qid: int):
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     except LLMError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/review")
+async def essay_review(request: Request, pid: int, qid: int):
+    try:
+        r = await run_in_threadpool(quick.run, request.app.state.db, pid, qid)
+        request.app.state.flash = "빠른 검토를 마쳤어요." if r["new"] else "글이 그대로라 지난 검토를 보여 드려요."
+    except ValueError as e:
+        request.app.state.flash = str(e)
+    except LLMError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#review", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/issues/{iid}/apply")
+def essay_apply_fix(request: Request, pid: int, qid: int, iid: int):
+    try:
+        ver = quick.apply_fix(request.app.state.db, pid, qid, iid)
+        request.app.state.flash = f"고친 문장을 넣어 {ver}번째 버전으로 저장했어요."
+    except KeyError:
+        pass
+    except ValueError as e:
         request.app.state.flash = str(e)
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
