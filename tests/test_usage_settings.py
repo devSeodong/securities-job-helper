@@ -86,8 +86,7 @@ def test_settings_page_and_forms(client):
     client.post("/settings/chip", data={"group": "jobs", "value": "WM"})
     assert "WM" in db.execute("SELECT value_json FROM settings WHERE key = 'collect.jobs'").fetchone()[0]
     assert "채용 사이트 · RSS" not in page                                    # 하지 않는 자동 수집 설정은 없앰
-    r = client.post("/settings/collect-start", data={"url": "linkareer.com/list/recruit"})
-    assert "이 주소부터" in r.text and "https://linkareer.com/list/recruit" in r.text
+    assert "chrome://extensions" in page                                     # 공고 찾는 창 대신 크롬 확장
     client.post("/settings/review-ai", data={"provider": "gemini"})
     assert '"gemini"' in db.execute("SELECT value_json FROM settings WHERE key = 'llm.review'").fetchone()[0]
     assert "백업했어요" in client.post("/settings/backup").text

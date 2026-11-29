@@ -3,118 +3,42 @@
 {% block content %}
 <a class="back" href="/postings/{{ p.id }}">‹ {{ p.company or "공고" }} {{ p.title or "" }}</a>
 <div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
-  <p class="sub">앱 전용 크롬 창에서 지원서를 열고, 화면의 칸을 내 자료로 채워요. 제출은 직접 눌러 주세요.</p>
+  <p class="sub">크롬 확장 옆 패널이 보고 있는 탭의 칸을 내 자료로 채우고, 직접 할 칸은 주황색으로 짚어 줘요. 제출은 직접 눌러 주세요.</p>
 </div></div>
-{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 <div class="apsteps">
   <section class="card apstep">
     <p class="apstep__no">1</p>
-    <h2 class="card__title">지원서 창 열기</h2>
-    <form method="post" action="/postings/{{ p.id }}/apply/open" class="apstep__row">
-      <input class="input" name="url" value="{{ url or p.canonical_url or '' }}" placeholder="증권사 채용 사이트 주소">
-      <button class="btn btn--primary" type="submit">{{ "다시 열기" if open else "창 열기" }}</button>
-    </form>
-    <p class="muted small">공고의 「지원하기」 화면 주소를 넣어 주세요. 비밀번호는 앱이 저장하지 않고, 로그인 상태만 이 창에 남아요.</p>
+    <h2 class="card__title">지원서 열기</h2>
+    {% if url %}<p><a class="btn btn--primary" href="{{ url }}" target="_blank" rel="noopener">평소 크롬에서 열기</a></p>{% endif %}
+    <p class="muted small">평소 쓰는 크롬에서 열면 돼요. 로그인도 늘 하던 대로 직접 해 주세요. 앱은 비밀번호를 모르고 저장하지 않아요.</p>
   </section>
   <section class="card apstep">
     <p class="apstep__no">2</p>
-    <h2 class="card__title">지원 시작하기 (동의·본인 정보)</h2>
-    <ul class="apcheck">
-      <li><b>직접</b>개인정보 수집·이용 동의 체크</li>
-      <li><b class="is-app">앱</b>이름·휴대폰·이메일 채우기</li>
-      <li><b>직접</b>비밀번호 정하기·본인 인증, 「다음」 누르기</li>
-    </ul>
-    <p class="muted small">그 화면에서 아래 「이 화면 칸 읽기」 → 「창에 채우기」를 누르면 이름·연락처를 넣어 드려요. 비밀번호는 동생만 알게 직접 적어 주세요.</p>
+    <h2 class="card__title">패널 열고 공고 고르기</h2>
+    <p class="muted small">툴바의 확장 아이콘(파란 체크)을 누르면 옆 패널이 열려요. 「어느 공고에 지원하나요?」에서 <b>{{ p.company or "" }} {{ p.title or "" }}</b>를 골라 주세요. 다음부터는 같은 사이트면 알아서 골라 둬요.</p>
+    {% if not seen %}<p class="muted small">확장을 아직 안 깔았으면 <a href="/settings#extension">설정 › 크롬 확장</a>에서 한 번만 깔아 주세요.</p>{% endif %}
   </section>
   <section class="card apstep">
     <p class="apstep__no">3</p>
-    <h2 class="card__title">지원서 화면에서 칸 읽기</h2>
-    <div class="apstep__row">
-      <form method="post" action="/postings/{{ p.id }}/apply/scan"><button class="btn btn--primary" type="submit"{% if not open %} disabled{% endif %}>이 화면 칸 읽기</button></form>
-      <form method="post" action="/postings/{{ p.id }}/apply/essays"><button class="btn btn--weak" type="submit"{% if not open %} disabled{% endif %}>자소서 문항 가져오기</button></form>
-    </div>
-    <p class="muted small">칸 이름표만 AI에 보내 짝을 맞추고, 이름·연락처 같은 값은 보내지 않아요. 지원서가 여러 쪽이면 쪽마다 눌러 주세요.</p>
+    <h2 class="card__title">「이 화면 읽기」 → 「차례대로 하기」</h2>
+    <ul class="apcheck">
+      <li><b class="is-app">앱</b>이름·연락처·자격증·자소서 답처럼 내 자료에 있는 칸</li>
+      <li><b>직접</b>동의 체크·비밀번호·인증 번호·파일·내 자료에 없는 칸</li>
+    </ul>
+    <p class="muted small">칸 이름표만 AI에 보내 짝을 맞추고, 값은 보내지 않아요. 「다음」을 눌러 화면이 바뀌면 패널이 새 화면을 다시 읽어요.</p>
   </section>
 </div>
-
-{% if entry %}
-<section class="card apentry">
-  <div class="card__head"><h2 class="card__title">지원서 시작 화면이에요</h2><span class="muted small">이 순서로 하면 돼요</span></div>
-  <ol class="apentry__steps">
-    {% if entry.consent %}<li class="{{ 'is-done' if entry.consent_done >= entry.consent }}"><b>직접</b>창에서 동의 체크 {{ entry.consent }}개{% if entry.consent_done %} · {{ entry.consent_done }}개 체크됨{% endif %}</li>{% endif %}
-    {% if entry.mine %}<li><b class="is-app">앱</b>{{ entry.mine|join(" · ") }} — 아래 「창에 채우기」를 누르면 넣어요{% if entry.mine_ready < entry.mine|length %} (비어 있는 건 아래에 적어 주세요){% endif %}</li>{% endif %}
-    {% if entry.password %}<li><b>직접</b>비밀번호 {{ entry.password }}칸 — 앱은 읽지도 저장하지도 않아요. 잊지 않게 따로 적어 두세요</li>{% endif %}
-    {% if entry.verify %}<li><b>직접</b>인증 번호·보안 문자 입력</li>{% endif %}
-    <li><b>직접</b>창에서 「다음」·「지원서 작성」 누르기 → 지원서 화면이 나오면 「이 화면 칸 읽기」를 다시 눌러 주세요</li>
-  </ol>
-</section>
-{% endif %}
 
 {% if scan %}
 <section class="xsum">
   <div class="xsum__stats">
-    <div class="xstat"><span>바로 채울 칸</span><b>{{ summary.ready }}<small>개</small></b></div>
+    <div class="xstat"><span>앱이 채울 칸</span><b>{{ summary.ready }}<small>개</small></b></div>
     <div class="xstat{% if summary.ask %} is-warn{% endif %}"><span>적어 줄 칸</span><b>{{ summary.ask }}<small>개</small></b></div>
     <div class="xstat"><span>직접 할 칸</span><b>{{ summary.skip }}<small>개</small></b></div>
     <div class="xstat"><span>이미 적힌 칸</span><b>{{ summary.filled }}<small>개</small></b></div>
   </div>
-  <p class="muted small">{{ scan.at }}에 읽은 화면 · {{ scan.url|truncate(70) }}</p>
+  <p class="muted small">{{ scan.at }}에 패널이 읽은 화면{% if entry %} · 지원서 시작 화면{% endif %} · {{ scan.url|truncate(70) }}</p>
 </section>
-
-<form method="post" action="/postings/{{ p.id }}/apply/fill">
-  {% set asks = scan.rows|selectattr("status", "equalto", "ask")|list %}
-  {% if asks %}
-  <section class="card">
-    <div class="card__head"><h2 class="card__title">적어 주세요 {{ asks|length }}</h2><span class="muted small">적은 값은 다음 지원서에서도 써요</span></div>
-    <div class="aprows">
-      {% for r in asks %}
-      <div class="aprow">
-        <div class="aprow__label"><strong>{{ r.f.label|truncate(60) }}</strong>{% if r.f.required %}<span class="tag tag--orange">필수</span>{% endif %}<small>{{ r.why }}</small></div>
-        {% if r.f.kind == "essay" %}
-        <select class="input input--sm" name="k_{{ r.f.sjh }}"><option value="">자소서 문항 고르기</option>{% for k, l in catalog if k.startswith("essay.") %}<option value="{{ k }}"{% if k == r.key %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
-        {% elif r.f.options %}
-        <select class="input input--sm" name="v_{{ r.f.sjh }}"><option value="">고르기</option>{% for o in r.f.options %}<option>{{ o }}</option>{% endfor %}</select>
-        {% else %}
-        <input class="input input--sm" name="v_{{ r.f.sjh }}" placeholder="{{ r.f.label|truncate(20) }}"{% if r.f.maxlength %} maxlength="{{ r.f.maxlength }}"{% endif %}>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
-  </section>
-  {% endif %}
-
-  {% set readies = scan.rows|selectattr("status", "equalto", "ready")|list %}
-  {% if readies %}
-  <section class="card">
-    <div class="card__head"><h2 class="card__title">내 자료로 채울 칸 {{ readies|length }}</h2></div>
-    <div class="aprows">
-      {% for r in readies %}
-      <div class="aprow">
-        <div class="aprow__label"><strong>{% if r.f.row_no %}{{ r.f.section or "" }} {{ r.f.row_no }} · {% endif %}{{ r.f.label|truncate(60) }}</strong>{% if r.why %}<small>{{ r.why }}</small>{% endif %}</div>
-        <div class="aprow__val">
-          <span title="{{ r.value }}">{{ r.value|truncate(40) }}</span>
-          {% if r.result == "ok" %}<span class="tag tag--blue">넣음</span>{% elif r.result %}<span class="tag tag--orange">확인 필요</span>{% endif %}
-          {% if r.key %}<select class="input input--sm aprow__key" name="k_{{ r.f.sjh }}" title="다른 항목으로 바꾸기"><option value="">비우기</option>{% for k, l in catalog %}<option value="{{ k }}"{% if k == r.key %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endif %}
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-  </section>
-  {% endif %}
-
-  <div class="apbar">
-    <button class="btn btn--primary" type="submit">창에 채우기</button>
-    <span class="muted small">비어 있는 칸만 채우고, 제출·임시 저장 버튼은 누르지 않아요.</span>
-  </div>
-</form>
-
-{% set skips = scan.rows|selectattr("status", "in", ["skip", "filled"])|list %}
-{% if skips %}
-<details class="card apskip">
-  <summary class="card__title">직접 할 칸·이미 적힌 칸 {{ skips|length }}</summary>
-  <ul class="plain">{% for r in skips %}<li><strong>{{ r.f.label|truncate(50) or "(이름표 없음)" }}</strong> <span class="muted small">{{ r.why }}</span></li>{% endfor %}</ul>
-</details>
-{% endif %}
 {% endif %}
 {% endblock %}

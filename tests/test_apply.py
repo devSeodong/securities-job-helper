@@ -1,4 +1,5 @@
-"""F-16·F-23 웹 지원서: 가짜 지원서 화면(로컬 HTML)을 실제 브라우저(화면 없이)로 열어 읽고 채운다."""
+"""F-16·F-23·F-07 크롬 확장: 확장의 화면 스크립트(app/extension/content.js)를 실제 브라우저(화면 없이)의
+가짜 지원서에 붙여 읽고, 앱 창구(/ext/…)로 짝을 맞춘 뒤 다시 화면에 넣는다."""
 
 import json
 import os
@@ -6,12 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from app.services.apply import browser, web
+from app.routes import ext
+from app.services.apply import web
 from app.services.llm.providers import Reply
 from app.services.postings import essays
 from tests.fixtures import FAKE_EMAIL, FAKE_NAME, FAKE_PHONE
 
-pw = pytest.importorskip("playwright.sync_api")
+CONTENT = Path(__file__).resolve().parent.parent / "app" / "extension" / "content.js"
+H = {"X-SJH": "1", "Origin": ext.ORIGIN}
 
 FORM = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <h2>인적사항</h2>
@@ -57,24 +60,37 @@ class MapLLM:
         return Reply(text=json.dumps({"map": {str(n): "email"}}))
 
 
-def _launcher(p):
-    exe = "/opt/pw-browsers/chromium"
-    b = p.chromium.launch(executable_path=exe) if os.path.exists(exe) else p.chromium.launch()
-    return b.new_context()
-
-
 @pytest.fixture
-def sess():
-    s = browser.Session(_launcher)
-    try:
-        s.call(lambda ctx: ctx.new_page())
-    except Exception as e:   # 브라우저가 없는 곳
-        pytest.skip(f"브라우저를 띄우지 못함: {e}")
-    browser.set_session(s)
-    web.SCANS.clear()
-    yield s
-    s.close()
-    browser.set_session(None)
+def page():
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        exe = "/opt/pw-browsers/chromium"
+        try:
+            b = p.chromium.launch(executable_path=exe) if os.path.exists(exe) else p.chromium.launch()
+        except Exception as e:   # 브라우저가 없는 곳
+            pytest.skip(f"브라우저를 띄우지 못함: {e}")
+        pg = b.new_page()
+        yield pg
+        b.close()
+
+
+def _open(page, tmp_path, html):
+    f = tmp_path / "apply.html"
+    f.write_text(html, encoding="utf-8")
+    page.goto(f.as_uri())
+    page.add_script_tag(path=str(CONTENT))
+    return page.evaluate("() => window.__sjh.scan('f')")
+
+
+def _fill(page, rows, extra=None):
+    items = [{"sjh": r["sjh"], "value": r["value"]} for r in rows if r["status"] == "ready"]
+    items += [{"sjh": k, "value": v} for k, v in (extra or {}).items()]
+    return page.evaluate("(items) => window.__sjh.fill(items)", items)
+
+
+def _values(page):
+    return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('input,textarea,select')]
+        .map(e => [e.name, e.type === 'checkbox' ? String(e.checked) : e.value]))""")
 
 
 def _seed(db):
@@ -90,76 +106,107 @@ def _seed(db):
     essays.save(db, 1, 11, "증권사의 IB 업무를 배우고 싶어 지원했습니다.", [])
 
 
-def test_scan_plan_fill(client, tmp_path, sess, monkeypatch):
+def test_scan_plan_fill(client, tmp_path, page, monkeypatch):
     db = client.app.state.db
     _seed(db)
     llm = MapLLM()
     from app.services.forms import mapping
     monkeypatch.setattr(mapping, "pick_provider", lambda conn, purpose: llm)
-    page_file = tmp_path / "apply.html"
-    page_file.write_text(FORM, encoding="utf-8")
+    fields = _open(page, tmp_path, FORM)
+    assert all(f["value"] == "" for f in fields if f["type"] == "password")
+    r = client.post("/ext/plan", json={"pid": 1, "url": "https://recruit.gana.example/apply", "fields": fields}, headers=H)
+    j = r.json()
+    assert j["ok"] and "개를 내 자료로 채울 수 있어요" in j["msg"] and j["essays"] == 2
 
-    r = client.get("/postings/1/apply")
-    assert "지원서 화면을 열고 칸을 읽어 올게요" in r.text
-    r = client.post("/postings/1/apply/open", data={"url": page_file.as_uri()})
-    assert "지원서 창을 열었어요" in r.text
-    r = client.post("/postings/1/apply/scan")
-    assert "칸" in r.text and "개를 읽었어요" in r.text
-
-    rows = {x["f"]["label"]: x for x in web.SCANS[1]["rows"]}
-    assert rows["비밀번호"]["status"] == "skip" and rows["비밀번호"]["f"]["value"] == ""   # 자리만 알고 값은 안 읽음
+    rows = {x["label"]: x for x in j["rows"]}
+    assert rows["비밀번호"]["status"] == "skip"
     assert rows["성명 *"]["value"] == FAKE_NAME and rows["휴대폰"]["status"] == "ready"
     assert rows["이메일 주소"]["key"] == "email"                          # 규칙에 없는 이름표는 AI 가 짝지음
     assert FAKE_NAME not in llm.prompts[0] and FAKE_EMAIL not in llm.prompts[0]   # 값은 AI 에 안 보냄
     assert rows["생년월일"]["value"] == "1999-01-05"                       # 날짜 칸 형식
     assert rows["보안문자"]["status"] == "skip" and rows["이미 적은 칸"]["status"] == "filled"
-    assert rows["추천인"]["status"] == "ask" and rows["희망 근무지"]["status"] == "ask"
-    e1 = next(x for x in web.SCANS[1]["rows"] if x["f"]["kind"] == "essay" and "동기" in x["f"]["label"])
+    assert rows["추천인"]["status"] == "ask" and rows["추천인"]["value"] == ""
+    assert rows["희망 근무지"]["status"] == "ask"
+    e1 = next(x for x in j["rows"] if x["kind"] == "essay" and "동기" in x["label"])
     assert e1["status"] == "ready" and e1["key"] == "essay.11"
-    certs = [x for x in web.SCANS[1]["rows"] if x["f"]["section"] == "자격증"]
+    certs = [x for x in j["rows"] if x["section"] == "자격증"]
     assert [c["value"] for c in certs[:6]] == ["투자자산운용사", "금융투자협회", "2024-05", "SQLD", "한국데이터산업진흥원", "2025-12-12"]
 
-    sj = {lab: x["f"]["sjh"] for lab, x in rows.items()}
-    r = client.post("/postings/1/apply/fill", data={f"v_{sj['추천인']}": "없음", f"v_{sj['희망 근무지']}": "서울"})
-    assert "칸을 넣었어요" in r.text and "제출은 직접" in r.text
-
-    def read(ctx):
-        pg = browser.current_page(ctx)
-        return pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('input,textarea,select')]
-            .map(e => [e.name, e.type === 'checkbox' ? String(e.checked) : e.value]))""")
-    v = sess.call(read)
+    res = _fill(page, j["rows"], {rows["희망 근무지"]["sjh"]: "서울"})
+    # 비밀번호·체크·파일 칸은 값을 줘도 화면 스크립트가 넣지 않는다
+    res.update(page.evaluate("(items) => window.__sjh.fill(items)", [
+        {"sjh": rows["비밀번호"]["sjh"], "value": "x"},
+        {"sjh": next(x["sjh"] for x in j["rows"] if x["type"] == "checkbox"), "value": "체크함"}]))
+    v = _values(page)
     assert v["nm"] == FAKE_NAME and v["em"] == FAKE_EMAIL and v["bd"] == "1999-01-05"
-    assert v["loc"] == "S" and v["ref"] == "없음" and v["done"] == "그대로"
+    assert v["loc"] == "S" and v["done"] == "그대로"
     assert v["c2"] == "SQLD" and v["d1"] == "2024-05"
     assert v["e1"].startswith("증권사의 IB") and v["e2"] == ""
     assert v["agree"] == "false" and v["cap"] == "" and v["pw"] == ""     # 동의·보안 문자·비밀번호는 안 건드림
+
+    # 동생이 화면에 직접 적은 값은 기억해서 다음 지원서에 쓴다. 민감한 칸·자소서는 안 남긴다.
+    assert client.post("/ext/typed", json={"label": "추천인", "value": "없음", "kind": "text", "type": "text"}, headers=H).json()["kept"]
+    assert not client.post("/ext/typed", json={"label": "주민등록번호", "value": "000000", "kind": "text"}, headers=H).json()["kept"]
+    assert not client.post("/ext/typed", json={"label": "비밀번호", "value": "x", "type": "password"}, headers=H).json()["kept"]
     from app.db.settings import get_setting
-    assert get_setting(db, web.ANSWERS)["추천인"] == "없음"                # 다음 지원서에서 다시 씀
+    assert get_setting(db, web.ANSWERS) == {"추천인": "없음"}
+    client.post("/ext/filled", json={"pid": 1}, headers=H)
     assert db.execute("SELECT status FROM postings WHERE id = 1").fetchone()[0] == "writing"
+    # 같은 사이트를 다시 열면 이 공고를 먼저 골라 둔다
+    h = client.get("/ext/hello", params={"url": "https://recruit.gana.example/apply/step2"}, headers=H).json()
+    assert h["match"] == 1 and h["postings"][0]["label"].startswith("가나증권")
+    assert "칸 " in client.get("/postings/1/apply").text
 
 
-def test_import_essays_from_screen(client, tmp_path, sess):
+def test_guide_points_and_reports_done(tmp_path, page):
+    """직접 할 칸: 주황 테두리·말풍선으로 짚고, 채우면 끝났다고 알린다. 비밀번호는 값 없이 「채움」만."""
+    fields = _open(page, tmp_path, FORM)
+    pw = next(f for f in fields if f["type"] == "password")
+    page.evaluate("""() => { window.__done = [];
+        window.chrome = { runtime: { sendMessage: (m) => window.__done.push(m) } }; }""")
+    assert page.evaluate("([s]) => window.__sjh.point(s, '비밀번호는 직접 입력해 주세요', 3, true)", [pw["sjh"]])
+    assert "비밀번호는 직접" in page.inner_text("[data-sjh-layer]")
+    page.fill("input[name=pw]", "secret-typed")
+    page.focus("input[name=nm]")
+    done = page.evaluate("() => window.__done")
+    assert done == [{"type": "sjh-done", "sjh": pw["sjh"], "step": 3, "value": ""}]   # 비밀번호 값은 안 보냄
+    page.evaluate("() => window.__sjh.clear()")
+    assert page.query_selector("[data-sjh-layer]") is None
+
+
+def test_import_essays_from_screen(client, tmp_path, page):
     db = client.app.state.db
     db.execute("INSERT INTO postings(id, company, title) VALUES (2, '다라증권', '리서치')")
     db.commit()
-    page_file = tmp_path / "apply.html"
-    page_file.write_text(FORM, encoding="utf-8")
-    client.post("/postings/2/apply/open", data={"url": page_file.as_uri()})
-    r = client.post("/postings/2/apply/essays")
-    assert "자소서 문항 2개를 가져왔어요" in r.text
+    fields = _open(page, tmp_path, FORM)
+    r = client.post("/ext/essays", json={"pid": 2, "fields": fields}, headers=H).json()
+    assert r["msg"] == "자소서 문항 2개를 앱에 가져왔어요."
     qs = db.execute("SELECT no, text, char_limit FROM essay_questions WHERE posting_id = 2 ORDER BY no").fetchall()
     assert [tuple(q) for q in qs] == [(1, "1. 우리 회사에 지원한 동기를 구체적으로 작성해 주세요", 1000),
                                      (2, "2. 가장 힘들었던 경험과 극복 과정을 작성해 주세요", 800)]
-    assert "새 자소서 문항을 찾지 못했어요" in client.post("/postings/2/apply/essays").text   # 두 번 넣지 않음
+    assert client.post("/ext/essays", json={"pid": 2, "fields": fields}, headers=H).json()["n"] == 0   # 두 번 넣지 않음
 
 
-def test_needs_open_window(client):
-    browser.set_session(browser.Session(lambda p: (_ for _ in ()).throw(RuntimeError("no"))))
-    client.app.state.db.execute("INSERT INTO postings(id, company, title) VALUES (3, '마바증권', '인턴')")
-    client.app.state.db.commit()
-    assert "먼저 「지원서 창 열기」를 눌러 주세요" in client.post("/postings/3/apply/scan").text
-    assert "/postings/3/apply" in client.get("/postings/3").text
-    browser.set_session(None)
+def test_only_our_extension_can_call(client):
+    assert client.get("/ext/hello").status_code == 403                              # 머리글 없음
+    assert client.get("/ext/hello", headers={"X-SJH": "1", "Origin": "https://evil.example"}).status_code == 403
+    pre = client.options("/ext/plan", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+    assert pre.status_code == 403
+    pre = client.options("/ext/plan", headers={"Origin": ext.ORIGIN, "Access-Control-Request-Method": "POST",
+                                               "Access-Control-Request-Headers": "content-type,x-sjh"})
+    assert pre.status_code == 204 and pre.headers["access-control-allow-origin"] == ext.ORIGIN
+    r = client.get("/ext/hello", headers=H)
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == ext.ORIGIN
+    assert "/postings" in client.get("/").text    # 다른 화면은 그대로
+
+
+def test_extension_id_matches_manifest_key():
+    import base64
+    import hashlib
+    man = json.loads((CONTENT.parent / "manifest.json").read_text(encoding="utf-8"))
+    h = hashlib.sha256(base64.b64decode(man["key"])).hexdigest()[:32]
+    assert "".join(chr(ord("a") + int(c, 16)) for c in h) == ext.EXT_ID
+    assert set(man["permissions"]) == {"sidePanel", "scripting", "storage"}
 
 
 POSTING = """<!doctype html><html><head><meta charset="utf-8"><title>가나증권 2027 상반기 IB 인턴 채용</title></head><body>
@@ -168,70 +215,18 @@ POSTING = """<!doctype html><html><head><meta charset="utf-8"><title>가나증�
 </body></html>"""
 
 
-def test_save_posting_from_browser(client, tmp_path, sess):
-    import functools
-    import http.server
-    import threading
-    (tmp_path / "posting.html").write_text(POSTING, encoding="utf-8")
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{srv.server_address[1]}/posting.html"
-    try:
-        assert "보고 있는 공고 저장하기" in client.get("/").text
-        assert "공고 화면이 아니에요" in client.post("/postings/from-browser").text   # 빈 탭
-        sess.call(lambda ctx: ctx.pages[-1].goto(url))
-        sess.call(lambda ctx: ctx.pages[-1].wait_for_timeout(300))
-        client.post("/postings/from-browser")
-        db = client.app.state.db
-        row = db.execute("SELECT title, body_text, canonical_url, added_by FROM postings").fetchone()
-        assert "가나증권 2027 상반기" in row["body_text"] and "투자자산운용사 우대" in row["body_text"]   # iframe 글도
-        assert row["canonical_url"] == url and row["added_by"] == "paste"
-        assert "이미 넣은 공고예요" in client.post("/postings/from-browser").text
-    finally:
-        srv.shutdown()
-
-
-def test_new_tab_links_open_in_same_tab(sess, tmp_path):
-    target = tmp_path / "post.html"
-    target.write_text("<html><body>공고 본문</body></html>", encoding="utf-8")
-    lst = tmp_path / "list.html"
-    lst.write_text(f'<html><body><input name=q><a id=go href="{target.as_uri()}" target="_blank">공고</a></body></html>',
-                   encoding="utf-8")
-    form = tmp_path / "form.html"
-    form.write_text(f'<html><body><textarea></textarea><a id=go href="{target.as_uri()}" target="_blank">약관</a></body></html>',
-                    encoding="utf-8")
-
-    def click(url):
-        def go(ctx):
-            browser.same_tab(ctx)   # 테스트 창은 Session 이 아니라 직접 띄워서 여기서 붙인다
-            for extra in ctx.pages[1:]:
-                extra.close()
-            pg = ctx.pages[0]
-            pg.goto(url)
-            pg.click("#go")
-            pg.wait_for_timeout(500)
-            return len(ctx.pages), pg.url
-        return sess.call(go)
-
-    n, url = click(lst.as_uri())
-    assert n == 1 and url.endswith("post.html")           # 공고 목록: 같은 탭에서 열림
-    n, url = click(form.as_uri())
-    assert n == 2 and url.endswith("form.html")           # 쓰던 칸이 있는 화면: 그대로 새 탭
-def test_missing_playwright_message(client):
-    class NoTool:
-        def call(self, fn, timeout=60):
-            raise browser.BrowserError(browser.MISSING)
-
-        def is_open(self):
-            return False
-
-    browser.set_session(NoTool())
-    try:
-        r = client.post("/postings/browser/open", follow_redirects=True)
-        assert "pip install -e ." in r.text and "크롬이 깔려 있는지" not in r.text
-    finally:
-        browser.set_session(None)
+def test_save_posting_from_extension(client):
+    text = ("가나증권 IB본부 인턴 모집. 지원 자격: 2027년 2월 졸업 예정자, 투자자산운용사 우대. 마감 2027-03-10. "
+            "자기소개서 1. 지원 동기 (700자) 2. 협업 경험 (500자)")
+    url = "https://linkareer.example/activity/1"
+    assert client.post("/ext/posting", json={"url": "chrome://newtab/", "text": text}, headers=H).status_code == 400
+    r = client.post("/ext/posting", json={"url": url, "title": "가나증권 2027 상반기 IB 인턴 채용", "text": text}, headers=H).json()
+    assert r["ok"] and r["open"] == f"/postings/{r['pid']}"
+    db = client.app.state.db
+    row = db.execute("SELECT body_text, canonical_url, added_by FROM postings").fetchone()
+    assert "가나증권 2027 상반기" in row["body_text"] and "투자자산운용사 우대" in row["body_text"]
+    assert row["canonical_url"] == url and row["added_by"] == "paste"
+    assert "이미 넣은 공고예요" in client.post("/ext/posting", json={"url": url, "text": text}, headers=H).json()["msg"]
 
 
 ENTRY = """<!doctype html><html><head><meta charset="utf-8"></head><body>
@@ -247,21 +242,21 @@ ENTRY = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 </table><button>다음</button></body></html>"""
 
 
-def test_entry_screen_fills_contact_not_password_or_consent(client, sess, tmp_path):
+def test_entry_screen_fills_contact_not_password_or_consent(client, page, tmp_path):
     db = client.app.state.db
     _seed(db)
-    pid = 1
-    page = tmp_path / "entry.html"
-    page.write_text(ENTRY, encoding="utf-8")
-    sess.call(lambda ctx: ctx.pages[0].goto(page.as_uri()))
-    r = client.post(f"/postings/{pid}/apply/scan", follow_redirects=True)
-    assert "지원서 시작 화면이에요" in r.text and "동의 체크 2개" in r.text and "비밀번호 2칸" in r.text
-    assert "secret-typed" not in r.text                      # 비밀번호 값은 읽지 않는다
-    rows = web.SCANS[pid]["rows"]
-    form = {f"k_{x['f']['sjh']}": x["key"] for x in rows if x["status"] == "ready"}
-    client.post(f"/postings/{pid}/apply/fill", data=form)
-    got = sess.call(lambda ctx: ctx.pages[0].evaluate(
-        "() => [...document.querySelectorAll('input')].map(e => e.type === 'checkbox' ? e.checked : e.value)"))
+    fields = _open(page, tmp_path, ENTRY)
+    assert "secret-typed" not in json.dumps(fields, ensure_ascii=False)      # 비밀번호 값은 읽지 않는다
+    j = client.post("/ext/plan", json={"pid": 1, "url": "https://x.example/start", "fields": fields}, headers=H).json()
+    assert j["entry"]["consent"] == 2 and j["entry"]["password"] == 2 and "시작하는 화면" in j["msg"]
+    _fill(page, j["rows"])
+    got = page.evaluate("() => [...document.querySelectorAll('input')].map(e => e.type === 'checkbox' ? e.checked : e.value)")
     assert got[0] is False and got[1] is False                # 동의는 직접
     assert got[2] == FAKE_NAME and got[3] and got[4] == FAKE_EMAIL
     assert got[5] == "secret-typed" and got[6] == ""          # 비밀번호 칸은 건드리지 않음
+
+
+def test_settings_shows_extension_install(client):
+    r = client.get("/settings")
+    assert "chrome://extensions" in r.text and "압축해제된 확장 프로그램 로드" in r.text and "extension" in r.text
+    assert "크롬 확장 깔기" in client.get("/").text or "크롬 확장" in client.get("/postings").text

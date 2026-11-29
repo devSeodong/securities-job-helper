@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
+from app.config import resource_dir
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services.forms import store as forms_store
@@ -36,7 +37,8 @@ def settings_page(request: Request):
         "usage": usage.month(conn), "budget": {k: usage.setting(conn, k) for k in usage.DEFAULTS},
         "token_choices": usage.TOKEN_CHOICES, "review_ai": get_setting(conn, "llm.review") or "",
         "collect": {k: get_setting(conn, k, d) for k, d in COLLECT_DEFAULTS.items()},
-        "collect_jobs": COLLECT_JOBS, "start_url": get_setting(conn, "collect.start_url") or "",
+        "collect_jobs": COLLECT_JOBS, "ext_seen": get_setting(conn, "ext.last_seen") or "",
+        "ext_dir": str(resource_dir() / "extension"),
         "paths": {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""},
         "last_backup": backup.last(request.app.state.paths.backups_dir),
     })
@@ -330,15 +332,3 @@ def notion_parent(request: Request, page_id: str = Form(...)):
         return _flash(request, "그 페이지를 찾지 못했어요. 다시 골라 주세요.")
     _set_parent(request.app.state.db, page)
     return _flash(request, f"「{page['title']}」 페이지 아래에 경험 장부를 올릴게요.")
-
-
-@router.post("/settings/collect-start")
-def collect_start(request: Request, url: str = Form("")):
-    conn = request.app.state.db
-    url = url.strip()
-    if url and not url.startswith(("http://", "https://")):
-        url = "https://" + url
-    set_setting(conn, "collect.start_url", url)
-    conn.commit()
-    request.app.state.flash = "공고 찾는 창을 열면 이 주소부터 보여 줄게요." if url else "시작 주소를 비웠어요."
-    return RedirectResponse("/settings#collect", status_code=303)

@@ -845,3 +845,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 /* T-03 지원할 직무 고르기 */
 .rolepick.is-open { box-shadow: inset 3px 0 0 var(--t-blue); }
 .rolepick .chips { margin: 4px 0 8px; align-items: center; }
+
+/* 설정 › 크롬 확장 깔기 순서 */
+.extsteps { margin: 8px 0 12px; padding-left: 20px; color: var(--grey-700, #4e5968); font-size: 14px; line-height: 1.7; }
+.extsteps code { padding: 1px 6px; border-radius: 6px; background: var(--grey-100, #f2f4f6); font-size: 13px; }

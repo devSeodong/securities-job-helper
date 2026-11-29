@@ -88,12 +88,8 @@
     [/\/materials\/(folder|rescan|pick)$/, "폴더를 확인하고 있어요", "파일이 많으면 조금 걸려요"],
     [/\/settings\/backup$/, "백업 파일을 만들고 있어요", "자료가 많으면 조금 걸려요"],
     [/\/settings\/notion/, "노션에 연결하고 있어요", "보통 10~30초 걸려요"],
-    [/\/apply\/open$/, "지원서 창을 열고 있어요", "처음엔 10초쯤 걸려요"],
-    [/\/postings\/from-browser$/, "보고 있는 공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
-    [/\/postings\/browser\/open$/, "공고 찾는 창을 열고 있어요", "처음엔 10초쯤 걸려요"],
     [/\/postings\/found\/run$/, "새 공고를 찾고 있어요", "모을 곳마다 몇 초씩 걸려요"],
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
-    [/\/apply\/(scan|fill)$/, "지원서 화면의 칸을 읽고 맞추고 있어요", "보통 5~30초 걸려요"],
   ];
   const toast = document.getElementById("busy");
   // 지우기처럼 되돌릴 수 없는 버튼은 한 번 더 묻는다
