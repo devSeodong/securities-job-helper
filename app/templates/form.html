@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}지원서 채우기 · {{ v.posting.company or "공고" }}{% endblock %}
+{% block content %}
+{# 피그마 T-06 양식 채우기. 파일 양식(DOCX·HWPX)은 브라우저 대신 양식 미리보기를 오른쪽에 둔다. #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    <a class="back" href="/postings/{{ v.posting.id }}">‹ {{ v.posting.company or "공고" }} · {{ v.posting.title }}</a>
+    <h1 class="headline">{% if v.done == v.total %}지원서 칸을 다 채웠어요 <em>{{ v.done }} / {{ v.total }}</em>
+      {% else %}지원서를 채우고 있어요 <em>{{ v.done }} / {{ v.total }}</em>{% endif %}</h1>
+  </div>
+  <div class="pagehead__actions">
+    {% if v.run and v.run.output_path %}<a class="btn btn--white" href="/forms/{{ v.form.id }}/download">작성본 내려받기</a>{% endif %}
+    <form method="post" action="/forms/{{ v.form.id }}/fill"><button class="btn btn--primary">{{ "작성본 다시 만들기" if v.run else "작성본 만들기" }}</button></form>
+  </div>
+</div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+<div class="fill">
+  <div>
+    <section class="card">
+      <div class="bar bar--lg"><i style="width: {{ (100 * v.done / v.total)|round|int if v.total else 0 }}%"></i></div>
+      <ol class="checklist">
+        {% for g in v.groups %}
+        <li class="check check--{{ g.state }}">
+          <span class="check__mark">{{ {"done": "✓", "stop": "!", "over": "!", "wait": ""}[g.state] }}</span>
+          <span class="check__body"><strong>{{ g.name }}</strong>
+            <small>{% if g.state == "stop" %}내 자료에 없는 칸이라 멈췄어요{% elif g.state == "over" %}글자 수가 넘었어요{% elif g.state == "wait" %}아직 확정한 답이 없어요{% else %}{{ g.summary }}{% endif %}</small></span>
+          {% if g.state == "stop" %}{% set first = g.rows|selectattr("state", "equalto", "stop")|first %}<a class="btn btn--weak btn--sm" href="#{{ first.anchor }}">직접 입력</a>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    <section class="card callout">
+      <h2 class="callout__title">이건 직접 해주세요</h2>
+      <p>내 자료에 없는 칸, 사진·서명, 마지막 제출은 직접 해 주세요. 도우미는 작성본을 새 파일로 만들 뿐 제출하지 않아요.</p>
+    </section>
+    {% if v.run %}
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">작성본 검사</h2></div>
+      <p class="muted small">{{ v.run.file_name }}</p>
+      <ul class="rows">
+        <li class="item"><span class="item__body"><span>글자 수</span><small>{% if v.run.check.over %}{% for x in v.run.check.over %}{{ x.label[:20] }}: {{ x.note }}{% if not loop.last %} / {% endif %}{% endfor %}{% else %}넘은 칸이 없어요{% endif %}</small></span>
+          <span class="tag {{ 'tag--red' if v.run.check.over else 'tag--green' }}">{{ "고쳐야 해요" if v.run.check.over else "통과" }}</span></li>
+        <li class="item"><span class="item__body"><span>필수 칸</span><small>{{ v.run.check.required_empty|join(", ") if v.run.check.required_empty else "모두 채웠어요" }}</small></span>
+          <span class="tag {{ 'tag--red' if v.run.check.required_empty else 'tag--green' }}">{{ "비었어요" if v.run.check.required_empty else "통과" }}</span></li>
+        <li class="item"><span class="item__body"><span>잘림</span><small>{{ v.run.check.cut|join(", ") if v.run.check.cut else "넣은 글이 작성본에 다 들어갔어요" }}</small></span>
+          <span class="tag {{ 'tag--red' if v.run.check.cut else 'tag--green' }}">{{ "확인해 주세요" if v.run.check.cut else "통과" }}</span></li>
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+
+  <section class="card frame">
+    <div class="frame__bar"><span class="frame__dots"><i></i><i></i><i></i></span><span class="frame__url">{{ v.form.name }} · {{ v.form.format|upper }}</span></div>
+    <div class="frame__banner"><span>칸을 고르고 직접 넣으면 작성본에 바로 들어가요</span><span>원본 양식은 바꾸지 않아요</span></div>
+    <div class="frame__body">
+      {% for g in v.groups %}
+      <h3 class="frame__group">{{ g.name }}</h3>
+      {% for r in g.rows %}
+      <div class="ffield ffield--{{ r.state }}" id="{{ r.anchor }}">
+        <div class="ffield__head"><strong class="wrap">{{ r.label }}{% if r.required %} <span class="is-red">*</span>{% endif %}</strong>
+          <span class="tag {{ {'filled': 'tag--gray', 'over': 'tag--red', 'wait': 'tag--orange', 'stop': 'tag--orange'}[r.state] }}">{{ {'filled': '직접 넣음' if r.source == 'manual' else '입력됨', 'over': '글자 수 넘음', 'wait': '비워 둠', 'stop': '멈춤'}[r.state] }}</span>
+          {% if r.limit %}<span class="muted small">{{ "{:,}".format(r.value|length if r.value else 0) }} / {{ "{:,}".format(r.limit) }}</span>{% endif %}</div>
+        <div class="ffield__value wrap{% if not r.value %} is-empty{% endif %}">{{ r.value if r.value else r.note }}</div>
+        <details class="ffield__edit"{% if r.state == "stop" %} open{% endif %}>
+          <summary>{{ "직접 입력" if r.state == "stop" else "바꾸기" }}</summary>
+          <form method="post" action="/forms/{{ v.form.id }}/fields" class="ffield__form">
+            <input type="hidden" name="field_id" value="{{ r.id }}">
+            <select class="input select" name="key">
+              <option value="" {% if not r.key %}selected{% endif %}>내 자료와 잇지 않음</option>
+              {% for k, label in v.catalog %}<option value="{{ k }}" {% if k == r.key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            {% if r.kind == "essay" %}<textarea class="input textarea" name="value" rows="3" placeholder="직접 넣을 글 (비우면 내 자료 값을 써요)">{{ r.value if r.source == "manual" else "" }}</textarea>
+            {% else %}<input class="input" name="value" placeholder="직접 넣을 값 (비우면 내 자료 값을 써요)" value="{{ r.value if r.source == 'manual' else '' }}">{% endif %}
+            <button class="btn btn--weak btn--sm">저장</button>
+          </form>
+        </details>
+      </div>
+      {% endfor %}
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

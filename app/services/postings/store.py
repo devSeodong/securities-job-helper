@@ -298,5 +298,7 @@ def detail(conn: sqlite3.Connection, pid: int, today: date | None = None) -> dic
     from app.db.settings import get_setting
     from app.services.postings.rules import GLOBAL_KEY, _lines
     p["essay_rules"] = r["essay_rules"]
+    from app.services.forms.store import forms_for
+    p["forms"] = forms_for(conn, pid)
     p["global_rules"] = _lines(get_setting(conn, GLOBAL_KEY, "") or "")
     return p

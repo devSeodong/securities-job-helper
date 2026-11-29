@@ -1,0 +1,174 @@
+"""F-14 양식 채우기. 가짜 양식·가짜 개인정보만 쓴다."""
+
+import json
+import zipfile
+
+import docx
+import pytest
+
+from app.services.forms import doc, mapping, store
+from app.services.forms.doc import FormError
+from app.services.llm.providers import Reply
+from app.services.postings import essays
+from tests.fixtures import FAKE_EMAIL, FAKE_NAME, FAKE_PHONE
+from tests.test_panel_review import _setup
+
+ESSAY_Q = "1. 숫자로 성과를 낸 경험을 적어 주세요. (20자 이내)"
+
+
+def make_docx_form(path):
+    d = docx.Document()
+    d.add_paragraph("입사지원서")
+    t = d.add_table(rows=3, cols=4)
+    for (r, c), v in {(0, 0): "성 명*", (0, 2): "생년월일", (1, 0): "휴대폰", (1, 2): "E-mail", (2, 0): "희망 근무지"}.items():
+        t.cell(r, c).text = v
+    t2 = d.add_table(rows=3, cols=3)
+    for c, v in enumerate(["자격증명", "발급기관", "취득일"]):
+        t2.cell(0, c).text = v
+    t3 = d.add_table(rows=2, cols=3)
+    for c, v in enumerate(["외국어 시험명", "점수", "취득일"]):
+        t3.cell(0, c).text = v
+    t4 = d.add_table(rows=2, cols=1)
+    t4.cell(0, 0).text = ESSAY_Q
+    d.save(path)
+    return path
+
+
+HWPX = """<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p><hp:run><hp:tbl><hp:tr>
+    <hp:tc><hp:subList><hp:p><hp:run charPrIDRef="3"><hp:t>성명</hp:t></hp:run></hp:p></hp:subList></hp:tc>
+    <hp:tc><hp:subList><hp:p paraPrIDRef="2"><hp:run charPrIDRef="5"/><hp:linesegarray><hp:lineseg/></hp:linesegarray></hp:p></hp:subList></hp:tc>
+  </hp:tr><hp:tr>
+    <hp:tc><hp:subList><hp:p><hp:run><hp:t>이메일</hp:t></hp:run></hp:p></hp:subList></hp:tc>
+    <hp:tc><hp:subList><hp:p><hp:run><hp:t></hp:t></hp:run></hp:p></hp:subList></hp:tc>
+  </hp:tr></hp:tbl></hp:run></hp:p>
+</hs:sec>
+"""
+
+
+def make_hwpx_form(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/hwp+zip")
+        z.writestr("Contents/section0.xml", HWPX)
+    return path
+
+
+class MapLLM:
+    name, model = "fake", "fake-1"
+
+    def __init__(self):
+        self.prompts = []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        n = next(int(ln.split(":")[0]) for ln in prompt.splitlines() if ln.endswith(": 희망 근무지"))
+        return Reply(text=json.dumps({"map": {str(n): "address", "99": "name"}}))
+
+
+@pytest.fixture
+def seeded(db):
+    pid, qid = _setup(db)
+    db.execute("UPDATE essay_questions SET text = ? WHERE id = ?", (ESSAY_Q[3:], qid))
+    rows = [("name", FAKE_NAME), ("phone", "01012345678"), ("email", FAKE_EMAIL), ("birth", "1999-01-01"),
+            ("address", "서울 어딘가"),
+            ("cert", json.dumps({"name": "투자자산운용사", "issuer": "금융투자협회", "date": "2024.05.01"}, ensure_ascii=False)),
+            ("lang", json.dumps({"test": "TOEIC", "score": "905", "date": "2024.01.20"}))]
+    db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)", rows)
+    db.commit()
+    essays.save(db, pid, qid, "비교기업을 다시 골라 PER 편차를 줄였습니다.", [1])   # 20자 넘음
+    return pid, qid
+
+
+def test_read_and_write_docx(tmp_path):
+    p = make_docx_form(tmp_path / "f.docx")
+    fs = doc.read_fields(p)
+    labels = [f.label for f in fs]
+    assert labels[:5] == ["성 명", "생년월일", "휴대폰", "E-mail", "희망 근무지"] and fs[0].required
+    assert "자격증명 2" in labels and "점수 1" in labels
+    essay = fs[-1]
+    assert essay.kind == "essay" and essay.limit == 20
+    out = tmp_path / "out.docx"
+    doc.write_copy(p, {fs[0].id: "홍길동", essay.id: "첫 줄\n둘째 줄"}, out)
+    d = docx.Document(out)
+    assert d.tables[0].cell(0, 1).text == "홍길동"
+    assert [x.text for x in d.tables[3].cell(1, 0).paragraphs] == ["첫 줄", "둘째 줄"]
+    assert docx.Document(p).tables[0].cell(0, 1).text == ""      # 원본은 그대로
+
+
+def test_hwpx_write_keeps_styles(tmp_path):
+    p = make_hwpx_form(tmp_path / "f.hwpx")
+    fs = doc.read_fields(p)
+    assert [f.label for f in fs] == ["성명", "이메일"]
+    out = tmp_path / "out.hwpx"
+    doc.write_copy(p, {fs[0].id: "홍길동", fs[1].id: FAKE_EMAIL}, out)
+    with zipfile.ZipFile(out) as z:
+        assert z.infolist()[0].filename == "mimetype" and z.infolist()[0].compress_type == zipfile.ZIP_STORED
+        xml = z.read("Contents/section0.xml").decode()
+    assert 'charPrIDRef="5"><hp:t>홍길동</hp:t>' in xml and "linesegarray" not in xml.split("홍길동")[0][-200:]
+    assert doc.cell_texts(out)[fs[1].id] == FAKE_EMAIL
+
+
+def test_hwp_and_junk_rejected(tmp_path):
+    with pytest.raises(FormError, match="HWPX"):
+        doc.detect_format(tmp_path / "a.hwp")
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(FormError):
+        doc.read_fields(bad)
+
+
+def test_map_fill_and_checks(db, seeded, paths, tmp_path):
+    pid, qid = seeded
+    llm = MapLLM()
+    data = make_docx_form(tmp_path / "양식.docx").read_bytes()
+    fid = store.add_form(db, paths.data_dir, pid, "양식.docx", data, llm)
+    assert store.add_form(db, paths.data_dir, pid, "양식.docx", data, llm) == fid      # 같은 파일은 한 번
+    # AI 에는 칸 이름표만 간다(값은 안 감). 규칙으로 맞춘 칸도 안 간다
+    assert len(llm.prompts) == 1
+    sent = llm.prompts[0]
+    assert "희망 근무지" in sent and FAKE_NAME not in sent and "01012345678" not in sent and "1: 휴대폰" not in sent and "\n2: " not in sent
+
+    v = store.view(db, fid)
+    by = {r["label"]: r for r in v["rows"]}
+    assert by["성 명"]["value"] == FAKE_NAME and by["휴대폰"]["value"] == FAKE_PHONE
+    assert by["희망 근무지"]["key"] == "address"
+    assert by["자격증명 1"]["value"] == "투자자산운용사" and by["발급기관 1"]["value"] == "금융투자협회"
+    assert by["외국어 시험명 1"]["value"] == "TOEIC" and by["점수 1"]["value"] == "905"
+    assert by["자격증명 2"]["state"] == "stop"
+    essay = next(r for r in v["rows"] if r["kind"] == "essay")
+    assert essay["key"] == f"essay.{qid}" and essay["state"] == "over"
+    assert {g["name"] for g in v["groups"]} >= {"기본 정보·학력", "자격·어학", "자소서 2번"}
+
+    store.set_field(db, fid, by["자격증명 2"]["id"], key="", manual="SQLD")
+    r = store.fill(db, paths.outputs_dir, fid)
+    assert r["path"].exists() and r["path"].parent.name == "지원서"
+    assert r["check"]["over"] and not r["check"]["cut"] and "자격증명 2" not in r["check"]["empty"]
+    d = docx.Document(r["path"])
+    assert d.tables[1].cell(2, 0).text == "SQLD" and d.tables[0].cell(1, 1).text == FAKE_PHONE
+
+
+def test_form_pages(client, tmp_path):
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    db.execute("INSERT INTO profile_fields(key, value) VALUES ('name', ?)", (FAKE_NAME,))
+    db.commit()
+    client.app.state.llm_provider = MapLLM()
+    res = client.post(f"/postings/{pid}/forms", files={"file": ("양식.hwpx", make_hwpx_form(tmp_path / "f.hwpx").read_bytes())},
+                      follow_redirects=False)
+    assert res.status_code == 303
+    fid = int(res.headers["location"].rsplit("/", 1)[1])
+    page = client.get(f"/forms/{fid}").text
+    assert "지원서를 채우고 있어요" in page and "내 자료에 없는 칸이라 멈췄어요" in page and "직접 입력" in page
+    assert "양식.hwpx" in client.get(f"/postings/{pid}").text
+    fields = store.view(db, fid)["rows"]
+    client.post(f"/forms/{fid}/fields", data={"field_id": fields[1]["id"], "key": "", "value": FAKE_EMAIL})
+    client.post(f"/forms/{fid}/fill")
+    assert "지원서 칸을 다 채웠어요" in client.get(f"/forms/{fid}").text
+    dl = client.get(f"/forms/{fid}/download")
+    assert dl.status_code == 200 and dl.content[:2] == b"PK"
+    res = client.post(f"/postings/{pid}/forms", files={"file": ("a.hwp", b"x")}, follow_redirects=False)
+    assert res.headers["location"].endswith("#forms")
