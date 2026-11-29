@@ -559,3 +559,6 @@ input.input--sm[type=number] { width: 90px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .btn.is-busy { opacity: .55; cursor: progress; }
 [hidden] { display: none !important; }
+.cols--wide { grid-template-columns: minmax(0, 1fr) 420px; }
+@media (max-width: 960px) { .cols--wide { grid-template-columns: 1fr; } }
+.item__body small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
