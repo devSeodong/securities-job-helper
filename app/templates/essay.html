@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}{{ v.q.no }}번 문항 · {{ v.posting.company or "공고" }}{% endblock %}
+{% block content %}
+<a class="back" href="/postings/{{ v.posting.id }}">‹ {{ v.posting.company or "공고" }} · {{ v.posting.title }}</a>
+<div class="pagehead"><div class="pagehead__text">
+  <h1 class="headline">{{ page.headline }}</h1>
+  <p class="sub">{{ v.q.text }}</p>
+</div></div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/save" class="qlayout">
+  <div>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">답</h2>
+      <span class="counter" id="counter" data-limit="{{ v.q.char_limit or '' }}">
+        <span><strong id="c-with">{{ "{:,}".format(v.counts.with_spaces) }}</strong>{% if v.q.char_limit %} / {{ "{:,}".format(v.q.char_limit) }}자{% else %}자{% endif %}</span>
+        <small>공백 빼고 <span id="c-no">{{ "{:,}".format(v.counts.no_spaces) }}</span>자 · <span id="c-bytes">{{ "{:,}".format(v.counts.bytes) }}</span>바이트</small>
+      </span></div>
+    <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
+    <div class="actions"><button class="btn btn--primary" type="submit">저장</button>
+      <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
+  </section>
+  {% if v.others|length > 1 %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">이 공고의 다른 문항</h2>
+      <a class="btn btn--white btn--sm" href="/postings/{{ v.posting.id }}/preview">전체 미리보기</a></div>
+    <ul class="rows">{% for o in v.others %}{% if o.id != v.q.id %}
+      <li><a class="item" href="/postings/{{ v.posting.id }}/essays/{{ o.id }}"><span class="item__avatar">{{ o.no }}</span><span class="item__body"><span>{{ o.text }}</span></span><span class="item__chev">›</span></a></li>
+    {% endif %}{% endfor %}</ul>
+  </section>
+  {% endif %}
+  </div>
+
+  <div>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">쓸 경험</h2></div>
+    {% if v.experiences %}
+    <p class="muted">문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. 고른 경험은 저장할 때 함께 남아요.</p>
+    <ul class="rows exp-pick">
+      {% for e in v.experiences %}
+      <li><label class="item">
+        <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
+        <span class="item__body"><strong>{{ e.title }}</strong>
+          {% if e.card_text %}<small class="exp-pick__card">{{ e.card_text }}</small>{% endif %}</span>
+        {% if e.suggested %}<span class="tag tag--blue">추천</span>{% endif %}
+        <a class="item__chev" href="/experiences/{{ e.id }}" target="_blank" rel="noopener">›</a>
+      </label></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">아직 경험 카드가 없어요. 내 자료에서 경험 장부를 먼저 만들어 주세요.</p>
+    <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
+    {% endif %}
+  </section>
+
+  {% if v.versions %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">버전</h2></div>
+    <ul class="rows">
+      {% for r in v.versions %}
+      <li class="item"><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자</strong>
+        <small>{{ r.created_at }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
+        {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
+        <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
+        {% else %}<span class="tag tag--gray">지금</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  </div>
+</form>
+
+<dialog class="modal" id="diff">
+  <div class="card__head"><h2 class="card__title">버전 비교</h2><button class="btn btn--ghost btn--sm" type="button" data-close>닫기</button></div>
+  <div id="diff-body"></div>
+</dialog>
+
+<script>
+(() => {
+  const dlg = document.getElementById("diff"), body = document.getElementById("diff-body");
+  const base = "/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/diff";
+  const load = async (a, b) => {
+    const r = await fetch(`${base}?a=${a}&b=${b}`);
+    body.innerHTML = await r.text();
+    const f = body.querySelector("[data-diff-form]");
+    if (f) f.addEventListener("change", () => load(f.a.value, f.b.value));
+  };
+  document.querySelectorAll("[data-diff]").forEach(btn => btn.addEventListener("click", async () => {
+    const [a, b] = btn.dataset.diff.split(":");
+    await load(a, b); dlg.showModal();
+  }));
+  dlg.querySelector("[data-close]").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+})();
+(() => {
+  const t = document.getElementById("text"), box = document.getElementById("counter");
+  const limit = parseInt(box.dataset.limit || "0", 10), saved = t.value;
+  const fmt = n => n.toLocaleString("ko-KR");
+  const upd = () => {
+    const s = t.value.replace(/\r\n/g, "\n");
+    document.getElementById("c-with").textContent = fmt(s.length);
+    document.getElementById("c-no").textContent = fmt(s.replace(/\s/g, "").length);
+    document.getElementById("c-bytes").textContent = fmt([...s].reduce((a, c) => a + (c.charCodeAt(0) > 127 ? 2 : 1), 0));
+    box.classList.toggle("is-over", limit > 0 && s.length > limit);
+    document.getElementById("dirty").hidden = t.value === saved;
+  };
+  t.addEventListener("input", upd);
+  window.addEventListener("beforeunload", e => { if (t.value !== saved && !t.form.dataset.submitting) e.preventDefault(); });
+  t.form.addEventListener("submit", () => { t.form.dataset.submitting = "1"; });
+  upd();
+})();
+</script>
+{% endblock %}

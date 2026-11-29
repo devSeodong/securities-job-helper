@@ -219,3 +219,31 @@ summary { cursor: pointer; }
 .qlayout > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .qlayout > .card + .card, .qlayout > div > .card + .card { margin-top: 0; }
 .paste { margin-top: 12px; } .paste summary { cursor: pointer; font-weight: 600; color: var(--t-blue); }
+/* F-10 자소서 편집기 */
+.essay-text { min-height: 420px; line-height: 1.8; font-size: 16px; resize: vertical; }
+.counter { text-align: right; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.counter small { color: var(--t-gray500); font-size: 12px; }
+.counter.is-over strong { color: var(--t-red); }
+.essay-link { color: inherit; text-decoration: none; }
+.exp-pick .item { cursor: pointer; align-items: flex-start; }
+.exp-pick input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--t-blue); }
+.exp-pick__card { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+/* F-10 자소서 미리보기 */
+.preview__text { white-space: pre-wrap; line-height: 1.9; font-size: 16px; margin: 0 0 12px; }
+.preview__meta { font-size: 13px; margin-bottom: 12px; }
+.preview .card__title { font-size: 18px; line-height: 1.5; }
+@media print {
+  .noprint, .nav, header, nav { display: none !important; }
+  body { background: #fff; }
+  .card { padding: 0 0 24px; break-inside: avoid; }
+}
+a.btn { text-decoration: none; }
+/* 버전 비교 창 */
+.modal { border: 0; border-radius: var(--t-radius); padding: 28px; width: min(760px, 92vw); max-height: 86vh; overflow: auto; }
+.modal::backdrop { background: rgba(0, 0, 0, .4); }
+.diff__head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.diff__pick { display: flex; gap: 8px; align-items: center; }
+.diff__pick .input { width: auto; padding: 8px 12px; }
+.diff__body { white-space: pre-wrap; line-height: 1.9; font-size: 16px; }
+.diff__body ins { background: var(--t-green-weak); color: var(--t-green); text-decoration: none; border-radius: 4px; }
+.diff__body del { background: var(--t-red-weak); color: var(--t-red); border-radius: 4px; }

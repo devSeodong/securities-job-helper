@@ -288,8 +288,11 @@ def detail(conn: sqlite3.Connection, pid: int, today: date | None = None) -> dic
     if r is None:
         return None
     p = _row(conn, r, today)
+    from app.services.postings.essays import progress
     p["essays"] = [dict(q) for q in conn.execute(
         "SELECT * FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
+    for q in p["essays"]:
+        q["progress"] = progress(conn, q["id"], q["char_limit"])
     p["sources"] = [dict(s) for s in conn.execute("SELECT * FROM posting_sources WHERE posting_id = ?", (pid,))]
     p["statuses"] = list(STATUS_LABEL.items())
     return p

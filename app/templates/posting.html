@@ -41,13 +41,16 @@
   {% endif %}
 
   <section class="card">
-    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2></div>
+    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2>
+      {% if p.essays %}<a class="btn btn--white btn--sm" href="/postings/{{ p.id }}/preview">전체 미리보기</a>{% endif %}</div>
     {% if p.essays %}
     <ol class="rows">
       {% for q in p.essays %}
       <li class="item"><span class="item__avatar">{{ q.no }}</span>
-        <span class="item__body"><span>{{ q.text }}</span>
-          <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}{% if q.source == "paste" %} · 직접 넣은 문항{% endif %}</small></span>
+        <a class="item__body essay-link" href="/postings/{{ p.id }}/essays/{{ q.id }}"><span>{{ q.text }}</span>
+          <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}{% if q.source == "paste" %} · 직접 넣은 문항{% endif %}</small></a>
+        <span class="tag {{ 'tag--red' if q.progress.state == 'over' else 'tag--blue' if q.progress.state == 'draft' else 'tag--gray' }}">{{ q.progress.label }}</span>
+        <a class="btn btn--weak btn--sm" href="/postings/{{ p.id }}/essays/{{ q.id }}">{{ "이어 쓰기" if q.progress.version else "쓰기" }}</a>
         <form method="post" action="/postings/{{ p.id }}/essays/{{ q.id }}/delete"><button class="btn btn--ghost btn--sm" type="submit">지우기</button></form></li>
       {% endfor %}
     </ol>
