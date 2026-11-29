@@ -281,6 +281,14 @@ def hide(conn, fid: int) -> None:
     conn.commit()
 
 
+def _live_errors(conn, errors: list[str]) -> list[str]:
+    """지난번 못 읽은 곳 중 지금도 모으는 곳 것만. 뺀 채용 페이지·예전 고용24 기록은 다시 돌기 전에도 숨긴다."""
+    names = [p["name"] for p in pages(conn)]
+    if get_setting(conn, API_KEY):
+        names.append("사람인")
+    return [e for e in errors if any(str(e).startswith(n) for n in names)]
+
+
 def view(conn, today: date | None = None) -> dict:
     from app.services.postings.store import d_day
     rows = []
@@ -289,7 +297,8 @@ def view(conn, today: date | None = None) -> dict:
         if n is not None and n < 0:
             continue                       # 마감 지난 공고는 안 띄운다
         rows.append({**dict(r), "dday_n": n, "dday": label})
-    last = get_setting(conn, LAST) or {}
+    last = dict(get_setting(conn, LAST) or {})
+    last["errors"] = _live_errors(conn, last.get("errors") or [])
     return {"items": rows, "last": last, "pages": pages(conn), "has_key": bool(get_setting(conn, API_KEY)),
             "keywords": keywords(conn), "auto": get_setting(conn, AUTO, True) is not False,
             "signup": SARAMIN_SIGNUP,

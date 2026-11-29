@@ -150,3 +150,14 @@ def test_pages(client, monkeypatch):
     r = client.post("/postings/found/pages/remove", data={"url": "https://recruit.example.com/recruit/list"},
                     follow_redirects=True)
     assert "채용 페이지를 뺐어요" in r.text
+
+
+def test_old_errors_of_removed_sources_are_hidden(db):
+    """예전 고용24 실행 기록이나 뺀 채용 페이지의 「못 읽었어요」는 다시 돌기 전에도 안 보인다."""
+    set_setting(db, collect.LAST, {"at": "2026-11-29T22:41:36", "new": 0, "errors": [
+        "고용24: 개인회원은 사용할 수 없는 OPEN-API입니다.", "가나증권: 채용 페이지를 열지 못했어요(500).",
+        "사람인: 인증키가 맞지 않아요."]})
+    assert collect.view(db)["last"]["errors"] == []
+    collect.add_page(db, "가나증권", "https://recruit.example.com/recruit/list")
+    collect.set_api(db, "test-key", "증권")
+    assert collect.view(db)["last"]["errors"] == ["가나증권: 채용 페이지를 열지 못했어요(500).", "사람인: 인증키가 맞지 않아요."]
