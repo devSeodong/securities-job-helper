@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}웹 지원서 · {{ p.company or "공고" }}{% endblock %}
+{% block content %}
+<a class="back" href="/postings/{{ p.id }}">‹ {{ p.company or "공고" }} {{ p.title or "" }}</a>
+<div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
+  <p class="sub">앱 전용 크롬 창에서 지원서를 열고, 화면의 칸을 내 자료로 채워요. 제출은 직접 눌러 주세요.</p>
+</div></div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+<div class="apsteps">
+  <section class="card apstep">
+    <p class="apstep__no">1</p>
+    <h2 class="card__title">지원서 창 열기</h2>
+    <form method="post" action="/postings/{{ p.id }}/apply/open" class="apstep__row">
+      <input class="input" name="url" value="{{ url or p.canonical_url or '' }}" placeholder="증권사 채용 사이트 주소">
+      <button class="btn btn--primary" type="submit">{{ "다시 열기" if open else "창 열기" }}</button>
+    </form>
+    <p class="muted small">로그인·본인 인증·보안 문자는 직접 해 주세요. 비밀번호는 앱이 저장하지 않고, 로그인 상태만 이 창에 남아요.</p>
+  </section>
+  <section class="card apstep">
+    <p class="apstep__no">2</p>
+    <h2 class="card__title">지원서 화면에서 칸 읽기</h2>
+    <div class="apstep__row">
+      <form method="post" action="/postings/{{ p.id }}/apply/scan"><button class="btn btn--primary" type="submit"{% if not open %} disabled{% endif %}>이 화면 칸 읽기</button></form>
+      <form method="post" action="/postings/{{ p.id }}/apply/essays"><button class="btn btn--weak" type="submit"{% if not open %} disabled{% endif %}>자소서 문항 가져오기</button></form>
+    </div>
+    <p class="muted small">칸 이름표만 AI에 보내 짝을 맞추고, 이름·연락처 같은 값은 보내지 않아요. 지원서가 여러 쪽이면 쪽마다 눌러 주세요.</p>
+  </section>
+</div>
+
+{% if scan %}
+<section class="xsum">
+  <div class="xsum__stats">
+    <div class="xstat"><span>바로 채울 칸</span><b>{{ summary.ready }}<small>개</small></b></div>
+    <div class="xstat{% if summary.ask %} is-warn{% endif %}"><span>적어 줄 칸</span><b>{{ summary.ask }}<small>개</small></b></div>
+    <div class="xstat"><span>직접 할 칸</span><b>{{ summary.skip }}<small>개</small></b></div>
+    <div class="xstat"><span>이미 적힌 칸</span><b>{{ summary.filled }}<small>개</small></b></div>
+  </div>
+  <p class="muted small">{{ scan.at }}에 읽은 화면 · {{ scan.url|truncate(70) }}</p>
+</section>
+
+<form method="post" action="/postings/{{ p.id }}/apply/fill">
+  {% set asks = scan.rows|selectattr("status", "equalto", "ask")|list %}
+  {% if asks %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">적어 주세요 {{ asks|length }}</h2><span class="muted small">적은 값은 다음 지원서에서도 써요</span></div>
+    <div class="aprows">
+      {% for r in asks %}
+      <div class="aprow">
+        <div class="aprow__label"><strong>{{ r.f.label|truncate(60) }}</strong>{% if r.f.required %}<span class="tag tag--orange">필수</span>{% endif %}<small>{{ r.why }}</small></div>
+        {% if r.f.kind == "essay" %}
+        <select class="input input--sm" name="k_{{ r.f.sjh }}"><option value="">자소서 문항 고르기</option>{% for k, l in catalog if k.startswith("essay.") %}<option value="{{ k }}"{% if k == r.key %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+        {% elif r.f.options %}
+        <select class="input input--sm" name="v_{{ r.f.sjh }}"><option value="">고르기</option>{% for o in r.f.options %}<option>{{ o }}</option>{% endfor %}</select>
+        {% else %}
+        <input class="input input--sm" name="v_{{ r.f.sjh }}" placeholder="{{ r.f.label|truncate(20) }}"{% if r.f.maxlength %} maxlength="{{ r.f.maxlength }}"{% endif %}>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% set readies = scan.rows|selectattr("status", "equalto", "ready")|list %}
+  {% if readies %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">내 자료로 채울 칸 {{ readies|length }}</h2></div>
+    <div class="aprows">
+      {% for r in readies %}
+      <div class="aprow">
+        <div class="aprow__label"><strong>{% if r.f.row_no %}{{ r.f.section or "" }} {{ r.f.row_no }} · {% endif %}{{ r.f.label|truncate(60) }}</strong>{% if r.why %}<small>{{ r.why }}</small>{% endif %}</div>
+        <div class="aprow__val">
+          <span title="{{ r.value }}">{{ r.value|truncate(40) }}</span>
+          {% if r.result == "ok" %}<span class="tag tag--blue">넣음</span>{% elif r.result %}<span class="tag tag--orange">확인 필요</span>{% endif %}
+          {% if r.key %}<select class="input input--sm aprow__key" name="k_{{ r.f.sjh }}" title="다른 항목으로 바꾸기"><option value="">비우기</option>{% for k, l in catalog %}<option value="{{ k }}"{% if k == r.key %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="apbar">
+    <button class="btn btn--primary" type="submit">창에 채우기</button>
+    <span class="muted small">비어 있는 칸만 채우고, 제출·임시 저장 버튼은 누르지 않아요.</span>
+  </div>
+</form>
+
+{% set skips = scan.rows|selectattr("status", "in", ["skip", "filled"])|list %}
+{% if skips %}
+<details class="card apskip">
+  <summary class="card__title">직접 할 칸·이미 적힌 칸 {{ skips|length }}</summary>
+  <ul class="plain">{% for r in skips %}<li><strong>{{ r.f.label|truncate(50) or "(이름표 없음)" }}</strong> <span class="muted small">{{ r.why }}</span></li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endif %}
+{% endblock %}

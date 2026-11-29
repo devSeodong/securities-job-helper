@@ -49,5 +49,14 @@
     </form>
     <p class="muted">이미지로만 된 공고는 글자 인식으로 읽어요. 같은 공고를 두 번 넣으면 하나로 묶어요.</p>
   </section>
+
+  <section class="card" id="from-browser">
+    <div class="card__head"><h2 class="card__title">보고 있는 공고 저장하기</h2></div>
+    <p class="muted small">링커리어·자소설닷컴처럼 자동 수집을 막는 곳은, 앱 전용 크롬 창에서 공고를 직접 열고 한 건씩 저장해요. 로그인해야 보이는 공고도 돼요.</p>
+    <div class="actions">
+      <form method="post" action="/postings/browser/open"><button class="btn btn--weak" type="submit">공고 찾는 창 열기</button></form>
+      <form method="post" action="/postings/from-browser"><button class="btn btn--primary" type="submit">지금 화면을 공고로 저장</button></form>
+    </div>
+  </section>
 </div>
 {% endblock %}
