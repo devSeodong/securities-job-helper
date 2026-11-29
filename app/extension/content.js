@@ -51,19 +51,30 @@ S.scan = (base) => {
     if (by) { const t = txt(by.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || "").join(" ")); if (t) return t; }
     return "";
   };
+  // 칸이 속한 묶음 이름. 「고등학교 > 재학기간」처럼 큰 제목까지 이어 붙인다(고등학교·대학교 칸을 가르려고)
+  const H = "h1,h2,h3,h4,h5,h6,legend,caption";
+  const level = (h) => (/^H(\d)$/.exec(h.tagName) || [0, 7])[1] * 1;
   const section = (el) => {
-    let node = el;
-    for (let i = 0; i < 10 && node; i++) {
+    const found = [];
+    let want = 9, node = el;
+    for (let i = 0; i < 14 && node && found.length < 3; i++) {
       let p = node.previousElementSibling;
-      while (p) {
-        const h = p.matches("h1,h2,h3,h4,h5,h6,legend,caption") ? p : p.querySelector && p.querySelector("h1,h2,h3,h4,h5,h6,legend,caption");
-        if (h && txt(h.innerText)) return txt(h.innerText).slice(0, 40);
+      while (p && found.length < 3) {
+        const hs = p.matches(H) ? [p] : (p.querySelectorAll ? [...p.querySelectorAll(H)] : []);
+        const h = hs[hs.length - 1];   // 그 덩어리 안 마지막 제목이 가장 가깝다
+        if (h && txt(h.innerText) && level(h) < want) { found.unshift(txt(h.innerText).slice(0, 30)); want = level(h); }
+        if (want <= 1) break;
         p = p.previousElementSibling;
       }
       node = node.parentElement;
-      if (node && node.tagName === "TABLE" && node.caption) return txt(node.caption.innerText).slice(0, 40);
+      if (node && node.tagName === "TABLE" && node.caption && !found.length) found.unshift(txt(node.caption.innerText).slice(0, 30));
     }
-    return "";
+    return found.join(" > ");
+  };
+  // 달력 칸이 받는 날짜 모양(YM = 2019.03, YMD = 2019.03.02). 이 사이트들은 data-* 에 적어 둔다
+  const datefmt = (el) => {
+    const a = [...el.attributes].filter((x) => /date|format/i.test(x.name)).map((x) => x.value).join(" ");
+    return /\bYMD\b|yy.?mm.?dd/i.test(a) ? "YMD" : /\bYM\b|yy.?mm\b/i.test(a) ? "YM" : "";
   };
   const out = [], radios = {};
   let n = 0;
@@ -83,6 +94,7 @@ S.scan = (base) => {
     const f = {
       sjh, tag: el.tagName.toLowerCase(), type, name: el.name || el.id || "",
       label: (type === "radio" ? around(el) : (own(el) || around(el))).slice(0, 300),
+      ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
       section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
       required: !!el.required || el.getAttribute("aria-required") === "true",
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),

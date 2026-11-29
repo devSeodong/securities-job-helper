@@ -34,6 +34,8 @@ RULES = {
     "admission": ("입학", "입학년월", "입학일"),
     "graduation": ("졸업", "졸업년월", "졸업일", "졸업(예정)일"),
     "grad_status": ("졸업구분", "졸업여부", "학적상태"),
+    "hs_admission": ("고등학교입학", "고교입학", "고등학교입학일", "고교입학일", "고등학교입학년월"),
+    "hs_graduation": ("고등학교졸업", "고교졸업", "고등학교졸업일", "고교졸업일", "고등학교졸업년월"),
     "gpa": ("학점", "평점", "평균학점", "평균평점", "학점평균"),
     "military": ("병역", "병역사항", "군필여부", "군별"),
     "hobby": ("취미",),
@@ -102,8 +104,22 @@ def rule_map(conn: sqlite3.Connection, pid: int, fields: list[FormField]) -> dic
                 m[f.id] = f"lang.{f.row_no}.{col}"
             continue
         if key := _lookup(RULES, base):
-            m[f.id] = key
+            if "대학원" in (f.header or "") and key in SCHOOL_KEYS:
+                continue   # 대학원 칸에 대학교 값을 넣지 않는다
+            m[f.id] = HIGH_SCHOOL_KEYS.get(key, key) if _is_high_school(f.header) else key
     return m
+
+
+SCHOOL_KEYS = ("school", "major", "admission", "graduation", "grad_status", "gpa")
+
+
+# 「고등학교」 칸 묶음 아래의 학교명·입학·졸업은 고등학교 값으로
+HIGH_SCHOOL_KEYS = {"school": "high_school", "admission": "hs_admission", "graduation": "hs_graduation"}
+
+
+def _is_high_school(header: str) -> bool:
+    h = _norm(header or "")
+    return ("고등학교" in h or "고교" in h) and "대학" not in h
 
 
 MAP_PROMPT = """지원서 양식의 칸 이름표를, 지원자 자료 항목에 짝지어 줘. 값은 없고 이름표만 있어.

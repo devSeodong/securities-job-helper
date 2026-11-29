@@ -17,14 +17,15 @@ from app.services.refine.mask import ADDRESS_RE, EMAIL_RE, MOBILE_RE
 
 SINGLE_KEYS = (
     "name", "name_hanja", "name_en", "birth", "phone", "email", "address",
-    "high_school", "school", "major", "admission", "graduation", "grad_status", "gpa",
+    "high_school", "hs_admission", "hs_graduation", "school", "major", "admission", "graduation", "grad_status", "gpa",
     "military", "hobby", "specialty",
 )
 MULTI_KEYS = ("cert", "lang")
 
 LABELS = {
     "name": "이름", "name_hanja": "한자 이름", "name_en": "영문 이름", "birth": "생년월일", "phone": "휴대폰", "email": "이메일",
-    "address": "주소", "high_school": "고등학교", "school": "대학교", "major": "전공",
+    "address": "주소", "high_school": "고등학교", "hs_admission": "고등학교 입학", "hs_graduation": "고등학교 졸업",
+    "school": "대학교", "major": "전공",
     "admission": "입학", "graduation": "졸업", "grad_status": "졸업 구분", "gpa": "학점",
     "military": "병역", "hobby": "취미", "specialty": "특기", "cert": "자격증", "lang": "어학",
 }
@@ -37,7 +38,7 @@ class Field:
     para_idx: int
 
 
-VERSION = "profile-v3"   # 규칙을 바꾸면 올린다. 앱이 켜질 때 이미 읽은 파일의 기본 정보를 다시 뽑는다
+VERSION = "profile-v4"   # 규칙을 바꾸면 올린다. 앱이 켜질 때 이미 읽은 파일의 기본 정보를 다시 뽑는다
 
 # 표 칸 이름이 값과 띄어쓰기 없이 붙어 나오는 경우(PDF 표)를 떼어 낸다
 LABEL_WORDS = ("학교명", "학교소재지", "소재지", "학교", "전공", "부전공", "복수전공", "주전공", "학점", "평점", "평균",
@@ -93,6 +94,27 @@ MAJOR_RE = re.compile(r"([가-힣]{2,}(?:학과|학부))(?![가-힣])")
 UNIV_DATES_RE = re.compile(
     r"대학교?\s+(\d{4})\s*년\s*(\d{1,2})\s*월\s+(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\((?:졸업예정|졸업|수료|재학|휴학)\))?"
 )
+# 학교 이름 앞뒤의 「2016.03 ~ 2019.02」「2016년 3월 - 2019년 2월」 같은 기간
+RANGE_RE = re.compile(
+    r"(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*월?(?:\s*[.\-/]\s*\d{1,2}\s*일?)?\s*\.?\s*(?:~|∼|–|-|부터)\s*"
+    r"(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*월?(?:\s*[.\-/]\s*\d{1,2}\s*일?)?"
+)
+
+
+def _range_near(text: str, start: int, end: int) -> tuple[str, str] | None:
+    """학교 이름 가까이(앞 40자·뒤 80자)에 있는 기간. 다른 학교 이름을 넘어가지 않는다."""
+    after = text[end:end + 80]
+    cut = re.search(r"[가-힣]{2,}(?:고등학교|대학교|중학교)", after)
+    after = after[:cut.start()] if cut else after
+    before = text[max(0, start - 40):start]
+    cut = list(re.finditer(r"(?:고등학교|대학교|중학교)", before))
+    before = before[cut[-1].end():] if cut else before
+    for part in (after, before):
+        if (m := RANGE_RE.search(part)) and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(4)) <= 12:
+            return _ym(m.group(1), m.group(2)), _ym(m.group(3), m.group(4))
+    return None
+
+
 GPA_RE = re.compile(r"(?<![\d.])([0-4]\.\d{1,2})\s*/\s*(4\.5|4\.3|4\.0)(?![\d])")
 
 CERT_HEADER_RE = re.compile(r"자격사항|자격증명|발급기관|취득일|취득번호")
@@ -147,6 +169,9 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
         for m in HIGH_RE.finditer(text):
             if v := _strip_labels(m.group(1), "고등학교"):
                 add("high_school", v, idx)
+                if r := _range_near(text, m.start(), m.end()):
+                    add("hs_admission", r[0], idx)
+                    add("hs_graduation", r[1], idx)
                 break
         for m in UNIV_RE.finditer(text):
             if v := _strip_labels(m.group(1), "대학교"):
@@ -162,6 +187,12 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
             add("graduation", _ym(m.group(3), m.group(4)), idx)
             if m.group(5):
                 add("grad_status", m.group(5).strip("()"), idx)
+        else:
+            for m in UNIV_RE.finditer(text):
+                if r := _range_near(text, m.start(), m.end()):
+                    add("admission", r[0], idx)
+                    add("graduation", r[1], idx)
+                    break
         if (m := GPA_RE.search(text)) and float(m.group(1)) < float(m.group(2)):   # 「4.5/4.5」는 만점 칸
             add("gpa", f"{m.group(1)}/{m.group(2)}", idx)
 
