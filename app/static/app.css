@@ -845,3 +845,12 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 /* T-03 지원할 직무 고르기 */
 .rolepick.is-open { box-shadow: inset 3px 0 0 var(--t-blue); }
 .rolepick .chips { margin: 4px 0 8px; align-items: center; }
+
+/* 오늘의 공고 · 공고가 하나도 없을 때 넣는 세 가지 길 */
+.pstart { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.pstart > .card { margin: 0; }
+.pstart__tile { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-decoration: none; color: inherit; transition: transform .12s, box-shadow .12s; }
+.pstart__tile:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0, 0, 0, .06); }
+.pstart__tile strong { font-size: 18px; }
+.pstart__tile small { flex: 1; color: var(--t-gray500); line-height: 1.55; }
+.pstart__no { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 50%; background: var(--t-blue-weak); color: var(--t-blue); font-weight: 800; }
