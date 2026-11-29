@@ -109,7 +109,7 @@ def test_cache_means_no_second_call(db, tmp_path):
     assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1
 
 
-def test_conflict_is_asked_not_overwritten(db, tmp_path):
+def test_new_fact_is_added_and_single_value_conflict_is_asked(db, tmp_path):
     folder = setup_folder(tmp_path)
     read_folder(db, folder)
     update_ledger(db, FakeLLM())
@@ -117,14 +117,32 @@ def test_conflict_is_asked_not_overwritten(db, tmp_path):
     read_folder(db, folder)
     llm = FakeLLM(extra={"투자동아리 기업분석": {"add": {"role": "회장", "period": "2025.03~2025.12"}}})
     s = update_ledger(db, llm)
-    assert s.conflicts == 1
+    assert s.conflicts == 0
     club = ledger_view(db)["experiences"][0]
-    assert club["role"] == "밸류에이션 담당"        # 덮어쓰지 않음
+    assert club["role"] == "밸류에이션 담당\n회장"   # 다른 자료의 새 사실은 덧붙임
     assert club["period"] == "2025.03~2025.12"      # 빈 칸은 채움
+
+    write(folder, "메모3.txt", "동아리 기간 2025.03~2026.02")
+    read_folder(db, folder)
+    llm = FakeLLM(extra={"투자동아리 기업분석": {"add": {"period": "2025.03~2026.02"}}})
+    assert update_ledger(db, llm).conflicts == 1    # 하나뿐인 값은 묻는다
     conflict = ledger_view(db)["conflicts"][0]
-    assert (conflict["old_value"], conflict["new_value"]) == ("밸류에이션 담당", "회장")
+    assert (conflict["old_value"], conflict["new_value"]) == ("2025.03~2025.12", "2025.03~2026.02")
     resolve_conflict(db, conflict["id"], use_new=True)
-    assert ledger_view(db)["experiences"][0]["role"] == "회장"
+    assert ledger_view(db)["experiences"][0]["period"] == "2025.03~2026.02"
+    assert ledger_view(db)["conflicts"] == []
+
+
+def test_old_append_conflicts_are_merged(db, tmp_path):
+    from app.services.ledger.update import merge_append_conflicts
+    folder = setup_folder(tmp_path)
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    exp_id = ledger_view(db)["experiences"][0]["id"]
+    db.execute("INSERT INTO experience_conflicts(experience_id, field, old_value, new_value) VALUES (?, 'role', 'x', '회계 담당')",
+               (exp_id,))
+    assert merge_append_conflicts(db) == 1
+    assert ledger_view(db)["experiences"][0]["role"].endswith("\n회계 담당")
     assert ledger_view(db)["conflicts"] == []
 
 

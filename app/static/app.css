@@ -140,7 +140,7 @@ details.ask > summary { cursor: pointer; }
 .opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 0; cursor: pointer;
   background: var(--t-gray100); border-radius: var(--t-radius-sm); padding: 12px 16px; color: inherit; }
 .opt:hover { background: var(--t-blue-weak); }
-.opt strong { font-size: 15px; }
+.opt strong { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .opt small { color: var(--t-gray500); font-size: 12px; word-break: break-all; }
 .plain { margin: 8px 0 0; padding-left: 18px; color: var(--t-gray700); font-size: 14px; }
 
