@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}새로 찾은 공고 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+<a class="back" href="/">‹ 오늘의 공고</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    {% if page.sub %}<p class="sub">{{ page.sub }}</p>{% endif %}
+  </div>
+  {% if v.has_key or v.pages %}
+  <div class="pagehead__actions">
+    {% if busy("collect") %}<span class="btn btn--weak is-busy" data-job="collect" aria-busy="true"><span class="spinner spinner--dark"></span>찾는 중</span>
+    {% else %}<form method="post" action="/postings/found/run"><button class="btn btn--primary" type="submit">지금 찾기</button></form>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+{% if v.last.at %}
+<p class="fdlast muted small">마지막으로 찾은 때 {{ v.last.at|replace("T", " ")|truncate(16, True, "") }} · 새 공고 {{ v.last.new }}개{% if v.auto %} · 하루 1번 저절로 찾아요{% endif %}</p>
+{% if v.last.errors %}
+<details class="fdlast__err"><summary>{{ v.last.errors|length }}곳은 못 읽었어요</summary>
+  <ul>{% for e in v.last.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>
+{% endif %}
+{% endif %}
+
+{% if v["items"] %}
+<section class="card">
+  <ul class="rows">
+    {% for f in v["items"] %}
+    <li class="fdrow">
+      <span class="dday {{ 'is-urgent' if f.dday_n is not none and 0 <= f.dday_n <= 3 }}">{{ f.dday }}</span>
+      <a class="fdrow__body" href="{{ f.url }}" target="_blank" rel="noopener">
+        <strong>{{ f.company or f.source_name }} · {{ f.title }}</strong>
+        <small>{{ f.source_name }}{% if f.meta %} · {{ f.meta }}{% endif %} · 원문 보기 ↗</small>
+      </a>
+      <form method="post" action="/postings/found/{{ f.id }}/hide" data-nobusy><button class="btn btn--weak btn--sm" type="submit">안 볼래요</button></form>
+      <form method="post" action="/postings/found/{{ f.id }}/save"><button class="btn btn--primary btn--sm" type="submit">공고로 저장</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% elif v.has_key or v.pages %}
+<section class="card"><p class="muted">{% if v.last.at %}지금은 새로 올라온 공고가 없어요. 하루 1번 다시 확인해요.{% else %}「지금 찾기」를 누르면 바로 찾아요.{% endif %}{% if v.saved %} 지금까지 {{ v.saved }}개를 공고로 저장했어요.{% endif %}</p></section>
+{% endif %}
+
+<h2 class="section-title" id="where">모으는 곳</h2>
+<div class="cols cols--even">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">증권사 채용 페이지</h2><span class="muted small">{{ v.pages|length }}곳</span></div>
+    <p class="muted small">회사 채용 홈페이지의 공고 「목록」 화면 주소를 넣어 주세요. 하루 1번 읽고 새 공고만 보여 줘요. 사이트가 프로그램으로 읽는 걸 막아 두었으면(robots.txt) 읽지 않아요.</p>
+    {% if v.pages %}
+    <ul class="fdsrc">
+      {% for p in v.pages %}
+      <li><span><strong>{{ p.name }}</strong><small>{{ p.url }}</small></span>
+        <form method="post" action="/postings/found/pages/remove" data-nobusy><input type="hidden" name="url" value="{{ p.url }}"><button class="link muted" type="submit">빼기</button></form></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/postings/found/pages" class="fdform" data-nobusy>
+      <input class="input" name="name" placeholder="회사 이름 (예: OO증권)">
+      <input class="input" name="url" type="url" placeholder="채용 공고 목록 주소 https://" required>
+      <button class="btn btn--weak" type="submit">추가</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">고용24 채용정보</h2>{% if v.has_key %}<span class="tag tag--green">인증키 있음</span>{% else %}<span class="tag tag--gray">인증키 없음</span>{% endif %}</div>
+    <p class="muted small">고용노동부 고용24가 프로그램용으로 열어 둔 채용정보예요. <a class="link" href="{{ v.signup }}" target="_blank" rel="noopener">고용24 Open API</a>에서 「채용정보」 인증키를 무료로 받아 넣어 주세요. 낱말마다 최근 30일 공고를 받아 와요.</p>
+    <form method="post" action="/postings/found/api" class="fdform fdform--col" data-nobusy>
+      <input class="input" name="key" type="password" autocomplete="off" placeholder="{{ '새 인증키로 바꾸려면 넣어 주세요' if v.has_key else '인증키' }}">
+      <label class="stat__label" for="kw">검색 낱말 (쉼표로 나눠요)</label>
+      <input class="input" id="kw" name="keywords" value="{{ v.keywords|join(', ') }}">
+      <div class="actions"><button class="btn btn--weak" type="submit">저장</button>
+        {% if v.has_key %}<button class="link muted" type="submit" name="clear" value="1">인증키 지우기</button>{% endif %}</div>
+    </form>
+  </section>
+</div>
+<form method="post" action="/postings/found/auto" class="fdauto" data-nobusy>
+  <span class="muted small">하루 1번 저절로 찾기: <b>{{ "켜짐" if v.auto else "꺼짐" }}</b> (앱이 켜져 있을 때만)</span>
+  <button class="link" type="submit">{{ "끄기" if v.auto else "켜기" }}</button>
+</form>
+{% endblock %}

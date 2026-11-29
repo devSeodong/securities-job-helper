@@ -91,6 +91,8 @@
     [/\/apply\/open$/, "지원서 창을 열고 있어요", "처음엔 10초쯤 걸려요"],
     [/\/postings\/from-browser$/, "보고 있는 공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
     [/\/postings\/browser\/open$/, "공고 찾는 창을 열고 있어요", "처음엔 10초쯤 걸려요"],
+    [/\/postings\/found\/run$/, "새 공고를 찾고 있어요", "모을 곳마다 몇 초씩 걸려요"],
+    [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
     [/\/apply\/(scan|fill)$/, "지원서 화면의 칸을 읽고 맞추고 있어요", "보통 5~30초 걸려요"],
   ];
   const toast = document.getElementById("busy");
