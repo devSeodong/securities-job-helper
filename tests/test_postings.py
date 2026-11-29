@@ -256,3 +256,13 @@ def test_single_role_card_has_no_picker():
     from app.services.postings import card as card_mod
     c = card_mod.clean_card({**CARD, "roles": [{"name": "IB"}]})
     assert c["roles"] == []
+
+
+def test_side_text_plus_image_body_still_uses_ocr():
+    """채용 솔루션 화면: 옆에 채용 구분·마감일 글은 있지만 공고 본문은 이미지 → 이미지도 읽어 붙인다."""
+    img = "https://recruit.example.com/img/body.png"
+    side = "<p>채용 구분 수시 · 채용 형태 일반채용 · 신입/경력 신입 · 마감일 2026.12.06 오후 5:00 · 지원하기 지원서 수정 마이페이지</p>" * 3
+    html = f'<html><body>{side}<img src="/img/body.png"><img src="/img/logo.png"></body></html>'.encode()
+    f = fetch(URL, ocr=FakeOcr(), transport=site({URL: (200, html, "text/html"),
+                                                  img: (200, b"\x89PNG" + b"0" * 20000, "image/png")}))
+    assert f.ocr_used and "리서치센터" in f.text and "마감일" in f.text

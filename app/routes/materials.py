@@ -74,12 +74,13 @@ def _page(request: Request, message: str | None = None, error: str | None = None
     profile = profile_store.profile_view(conn)
     for f in profile["fields"]:
         f["private"] = f["key"] in PRIVATE_KEYS
+    live = [f for f in overview["files"] if not f["dup_of_id"] and not f["skip"]]   # 같은 파일·동생이 뺀 파일은 묻지 않는다
     checks = {
         "conflicts": profile["conflicts"],
-        "ocr": [f for f in overview["files"] if f["status"] == "ocr_check" and not f["dup_of_id"]],
-        "errors": [f for f in overview["files"] if f["status"] == "error" and not f["dup_of_id"]],
-        "no_text": [f for f in overview["files"] if f["extract_method"] == "ocr_empty" and not f["dup_of_id"]],
-        "low_conf": [f for f in overview["files"] if f["low_conf"] and not f["dup_of_id"]],
+        "ocr": [f for f in live if f["status"] == "ocr_check"],
+        "errors": [f for f in live if f["status"] == "error"],
+        "no_text": [f for f in live if f["extract_method"] == "ocr_empty"],
+        "low_conf": [f for f in live if f["low_conf"]],
         "warnings": warning_files(conn),
         "unsupported": overview["unsupported"],
     }

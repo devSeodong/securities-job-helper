@@ -49,3 +49,20 @@ def test_skip_button_and_labels(client, tmp_path, monkeypatch):
     assert "뺀 파일이에요" in client.get("/materials").text
     r = client.post(f"/materials/files/{fid}/skip", data={"on": 0}, follow_redirects=True)
     assert "다시 넣었어요" in r.text
+
+
+def test_skipped_file_leaves_check_list(client, tmp_path):
+    """뺀 파일은 「확인이 필요해요」(글자 인식·글자 없는 사진 등)에 다시 띄우지 않는다."""
+    db = client.app.state.db
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "스캔안내.txt").write_text("투자동아리에서 2차전지 기업분석을 맡았어요.", encoding="utf-8")
+    client.post("/materials/folder", data={"folder": str(folder)})
+    fid = db.execute("SELECT id FROM source_files").fetchone()[0]
+    db.execute("UPDATE source_files SET status = 'ocr_check' WHERE id = ?", (fid,))
+    db.commit()
+    assert "글자 인식이 필요해요" in client.get("/materials").text
+    client.post(f"/materials/files/{fid}/skip", data={"on": 1})
+    page = client.get("/materials").text
+    check = page.split('id="check"')[1].split("확인된 정보")[0]
+    assert "글자 인식이 필요해요" not in check and "스캔안내.txt" not in check

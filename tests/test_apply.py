@@ -260,3 +260,25 @@ def test_settings_shows_extension_install(client):
     r = client.get("/settings")
     assert "chrome://extensions" in r.text and "압축해제된 확장 프로그램 로드" in r.text and "extension" in r.text
     assert "크롬 확장 깔기" in client.get("/").text or "크롬 확장" in client.get("/postings").text
+
+
+def test_save_posting_reads_page_images(client, monkeypatch):
+    """공고 본문이 이미지인 화면: 확장이 보낸 큰 이미지를 글자 인식해 붙이고, 이미 넣은 공고면 본문을 바꾼다."""
+    import httpx
+    from app.routes import postings as postings_route
+    from tests.test_postings import FakeOcr
+    img = "https://img.recruiter.example/body.png"
+    monkeypatch.setattr(ext, "TRANSPORT", httpx.MockTransport(
+        lambda req: httpx.Response(200, content=b"\x89PNG" + b"0" * 20000) if str(req.url) == img else httpx.Response(404)))
+    monkeypatch.setattr(postings_route, "_ocr", lambda conn: FakeOcr())
+    url = "https://ktng.recruiter.example/career/jobs/1"
+    side = "채용 구분 수시 · 채용 형태 일반채용 · 신입 · 마감일 2026.12.06 오후 5:00 · 지원하기 · 지원서 수정 · 마이페이지"
+    r = client.post("/ext/posting", json={"url": url, "title": "2026년 하반기 계약사원 채용", "text": side}, headers=H).json()
+    db = client.app.state.db
+    assert "리서치센터" not in db.execute("SELECT body_text FROM postings").fetchone()[0]
+    r = client.post("/ext/posting", json={"url": url, "title": "2026년 하반기 계약사원 채용", "text": side,
+                                          "images": [img, "javascript:alert(1)"]}, headers=H).json()
+    assert "이미지 글자" in r["msg"]
+    row = db.execute("SELECT body_text, ocr_used FROM postings WHERE id = ?", (r["pid"],)).fetchone()
+    assert "리서치센터" in row["body_text"] and "마감일" in row["body_text"] and row["ocr_used"] == 1
+    assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1

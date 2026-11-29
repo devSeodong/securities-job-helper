@@ -92,10 +92,39 @@
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
   ];
   const toast = document.getElementById("busy");
-  // 지우기처럼 되돌릴 수 없는 버튼은 한 번 더 묻는다
+  // 지우기처럼 되돌릴 수 없는 버튼은 한 번 더 묻는다. 브라우저 기본 창 대신 앱 안 모달(sjhConfirm)
+  window.sjhConfirm = (msg, ok = "확인") => new Promise(resolve => {
+    let dlg = document.getElementById("sjh-confirm");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "sjh-confirm";
+      dlg.className = "modal modal--confirm";
+      dlg.innerHTML = '<p class="modal__msg"></p><div class="modal__btns">' +
+        '<button type="button" class="btn btn--weak" value="no">취소</button>' +
+        '<button type="button" class="btn btn--primary" value="yes"></button></div>';
+      document.body.appendChild(dlg);
+    }
+    dlg.querySelector(".modal__msg").textContent = msg;
+    dlg.querySelector('[value="yes"]').textContent = ok;
+    const done = v => { dlg.onclose = null; if (dlg.open) dlg.close(); resolve(v); };
+    dlg.querySelectorAll("button").forEach(b => { b.onclick = () => done(b.value === "yes"); });
+    dlg.onclose = () => done(false);   // Esc
+    dlg.showModal();
+    dlg.querySelector('[value="no"]').focus();
+  });
   document.addEventListener("submit", e => {
-    const msg = e.target.dataset && e.target.dataset.confirm;
-    if (msg && !window.confirm(msg)) e.preventDefault();
+    const form = e.target;
+    const msg = form.dataset && form.dataset.confirm;
+    if (!msg) return;
+    if (form.dataset.confirmed) { delete form.dataset.confirmed; return; }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const submitter = e.submitter;
+    sjhConfirm(msg, form.dataset.confirmOk || "확인").then(yes => {
+      if (!yes) return;
+      form.dataset.confirmed = "1";
+      form.requestSubmit(submitter || undefined);
+    });
   }, true);
   document.addEventListener("submit", e => {
     const form = e.target;

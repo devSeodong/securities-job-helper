@@ -63,7 +63,7 @@
         </span>
         <span class="item__chev">›</span>
       </a>
-        <form method="post" action="/postings/{{ p.id }}/delete" class="prow__del" data-nobusy
+        <form method="post" action="/postings/{{ p.id }}/delete" class="prow__del" data-nobusy data-confirm-ok="지우기"
               data-confirm="「{{ p.company or '회사 미정' }} · {{ p.title }}」 공고를 지울까요?{% if p.status in ('writing', 'reviewing', 'submitted', 'result') %} 이 공고에 쓴 자소서·검토도 같이 지워져요.{% endif %}">
           <button class="prow__x" type="submit" title="공고 지우기" aria-label="공고 지우기">×</button></form></li>
       {% endfor %}

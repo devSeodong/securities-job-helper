@@ -131,7 +131,7 @@
       <div class="kv__row"><dt>마지막 확인</dt><dd>{{ (p.fetched_at or "")[:16].replace("T", " ") }}</dd></div>
       {% if p.exp_links %}<div class="kv__row"><dt>맞는 경험</dt><dd>{{ p.exp_links }}개</dd></div>{% endif %}
     </dl>
-    <form method="post" action="/postings/{{ p.id }}/delete" data-nobusy data-confirm="이 공고를 지울까요? 이 공고에 쓴 자소서·검토·양식 작성 기록도 같이 지워져요."><button class="btn btn--ghost" type="submit">공고 지우기</button></form>
+    <form method="post" action="/postings/{{ p.id }}/delete" data-nobusy data-confirm-ok="지우기" data-confirm="이 공고를 지울까요? 이 공고에 쓴 자소서·검토·양식 작성 기록도 같이 지워져요."><button class="btn btn--ghost" type="submit">공고 지우기</button></form>
   </section>
   </div>
 </div>

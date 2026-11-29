@@ -166,20 +166,55 @@ async def essays(request: Request):
     return {"ok": True, "n": n, "msg": f"자소서 문항 {n}개를 앱에 가져왔어요.", "open": f"/postings/{pid}"}
 
 
+TRANSPORT = None   # 테스트에서 가짜 이미지 서버를 꽂는다
+
+
+def _ocr_page_images(conn, url: str, images: list) -> list[str]:
+    """보고 있는 화면의 큰 이미지(공고 본문이 이미지인 채용 사이트가 많다)를 글자 인식."""
+    import httpx
+    from app.routes.postings import _ocr
+    from app.services.postings import fetch as fetch_mod
+    urls = [str(u) for u in images or [] if str(u).startswith(("http://", "https://"))]
+    ocr = _ocr(conn) if urls else None
+    if not ocr:
+        return []
+    with httpx.Client(timeout=20, follow_redirects=True, transport=TRANSPORT,
+                      headers={"User-Agent": fetch_mod.UA, "Referer": url}) as c:
+        return fetch_mod.ocr_images(c, list(dict.fromkeys(urls)), ocr)
+
+
 @router.post("/posting")
 async def posting(request: Request):
-    """F-07 보고 있는 공고 저장. 공고 모음 사이트는 약관상 자동 수집을 안 하고, 동생이 연 한 건만 동생이 누를 때."""
-    from app.services.postings.fetch import FetchError
+    """F-07 보고 있는 공고 저장. 공고 모음 사이트는 약관상 자동 수집을 안 하고, 동생이 연 한 건만 동생이 누를 때.
+    화면 글 + 큰 이미지 글자 인식을 합친다. 이미 넣은 공고면 새로 읽은 글로 본문을 바꾸고 요건 카드를 다시 만든다."""
+    from app.services.postings.fetch import FetchError, canonical
     from app.services.postings.store import MIN_PASTE
     conn = request.app.state.db
     body = await request.json()
     url, title, text = (str(body.get(k) or "") for k in ("url", "title", "text"))
     if not url.startswith(("http://", "https://")):
         return JSONResponse({"ok": False, "msg": "공고 화면이 아니에요. 공고를 연 다음 다시 눌러 주세요."}, status_code=400)
+    parts = _ocr_page_images(conn, url, body.get("images") or [])
+    full = "\n".join(x for x in (title, text.strip()) if x)
+    if parts:
+        full = (full + "\n\n" + "\n\n".join(parts)).strip()
     try:
-        if len(text.strip()) >= MIN_PASTE:
-            pid, msg = store.add_posting(conn, url=url, text=f"{title}\n{text}" if title else text)
-        else:   # 글이 거의 없으면(이미지 공고) 주소로 읽어 글자 인식
+        row = conn.execute("SELECT id, body_text FROM postings WHERE canonical_url = ?", (canonical(url),)).fetchone()
+        if row and len(full) >= MIN_PASTE:
+            pid = row["id"]
+            # 이미지 글자가 새로 생겼거나 글이 확실히 늘었을 때만 본문을 바꾼다(제목 유무 같은 작은 차이로 AI 를 다시 부르지 않게)
+            richer = bool(parts) or len(full) > len(row["body_text"] or "") + 100
+            if richer and store.replace_body(conn, pid, full, bool(parts)):
+                made = store.make_card(conn, pid)
+                msg = ("이미 넣은 공고라 지금 화면 글" + ("과 이미지 글자" if parts else "") + "로 본문을 바꾸고 "
+                       + ("요건 카드를 다시 만들었어요." if made else "요건 카드는 AI 연결 뒤 다시 만들 수 있어요."))
+            else:
+                msg = "이미 넣은 공고예요. 내용도 그대로예요."
+        elif len(full) >= MIN_PASTE:
+            pid, msg = store.add_posting(conn, url=url, text=full, ocr_used=bool(parts))
+            if parts:
+                msg += " 이미지 속 글자도 읽었어요."
+        else:   # 글이 거의 없으면 주소로 읽어 글자 인식
             from app.routes.postings import _ocr
             pid, msg = store.add_posting(conn, url=url, ocr=_ocr(conn))
     except FetchError as e:
