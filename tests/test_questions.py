@@ -162,3 +162,11 @@ def test_materials_page_links_to_questions(client, tmp_path):
 def test_reason_particle():
     assert "내 역할이 비어" in eq.reason_for("동아리", "role", "did")
     assert "그렇게 한 이유가 비어" in eq.reason_for("동아리", "extra", "why")
+
+
+def test_no_question_when_other_material_already_filled_the_field(db):
+    """처음 자료엔 없던 「한 일」을 다른 자료가 채웠으면 「어떤 활동을 했는지」는 다시 묻지 않는다."""
+    exp_id = add_exp(db, "공연학회", ("어떤 활동을 했는지 알려 주세요",), action="학과 최초 크라우드펀딩 도입, 공연장과 MOU 체결")
+    eq.sync(db)
+    assert eq.board(db)["open"] == 0
+    assert json.loads(db.execute("SELECT missing_json FROM experiences WHERE id = ?", (exp_id,)).fetchone()[0]) == []
