@@ -1,7 +1,7 @@
 // 옆 패널. 지금 보는 탭 하나만 다루고, 이 PC 안의 앱(127.0.0.1:47615)에만 말을 건다.
 const APP = "http://127.0.0.1:47615";
 const $ = (id) => document.getElementById(id);
-const st = { tabId: null, url: "", rows: [], steps: [], frames: {}, now: -1, pid: null, guiding: false, fields: [] };
+const st = { tabId: null, url: "", rows: [], steps: [], frames: {}, now: -1, pid: null, guiding: false, fields: [], watch: false, open: null };
 
 // ---------------------------------------------------------------- 앱과 말하기
 async function api(path, body) {
@@ -42,6 +42,7 @@ async function follow(tab) {
   if (!tab) return;
   const moved = tab.id !== st.tabId || tab.url !== st.url;
   if (moved && st.tabId != null) await call_all("clear").catch(() => {});
+  if (tab.id !== st.tabId) st.watch = false;   // 다른 탭이면 저절로 다시 읽기를 멈춘다
   st.tabId = tab.id;
   st.url = tab.url || "";
   $("tab-title").textContent = tab.title || "(제목 없음)";
@@ -64,12 +65,14 @@ async function current() {
 chrome.tabs.onActivated.addListener(async () => follow(await current()));
 chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
   if (id !== st.tabId) return;
+  // 이 탭을 한 번 읽었으면, 다음 화면(주소가 같아도)으로 넘어갈 때마다 다 뜨면 다시 읽는다. 자소서 문항 화면도 저절로 가져온다
   if (info.url && info.url !== st.url) {
-    const again = st.guiding;
+    const again = st.guiding || st.watch;
     await follow(tab);
     if (again) { st.guiding = false; say("새 화면이에요. 다 뜨면 다시 읽어 올게요."); st.autoread = true; }
     return;
   }
+  if (info.status === "loading" && st.watch) st.autoread = true;
   if (info.title || info.favIconUrl) { $("tab-title").textContent = tab.title || ""; if (tab.favIconUrl) $("tab-icon").src = tab.favIconUrl; }
   if (info.status === "complete" && st.autoread) { st.autoread = false; read(); }
 });
@@ -110,7 +113,9 @@ async function read() {
     st.rows = j.rows || [];
     build();
     say(j.msg);
-    $("essays").hidden = !j.essays;
+    st.watch = true;
+    st.open = j.open || null;
+    $("essays").hidden = !j.essays_added;
   } catch (e) {
     say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
   } finally { $("read").disabled = false; }
@@ -254,11 +259,8 @@ async function fill_all() {
   say(`${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요. 창에서 직접 확인해 주세요.` : "") + " 주황색 칸은 직접 해 주세요.");
 }
 
-async function essays() {
-  try {
-    const j = await api("/ext/essays", { pid: st.pid, fields: st.fields });
-    say(j.msg);
-  } catch (e) { say(e.message); }
+function essays() {   // 가져온 자소서 문항을 앱 공고 화면에서 본다
+  if (st.open) chrome.tabs.create({ url: APP + st.open });
 }
 
 // ---------------------------------------------------------------- 공고 저장

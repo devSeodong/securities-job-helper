@@ -282,3 +282,16 @@ def test_save_posting_reads_page_images(client, monkeypatch):
     row = db.execute("SELECT body_text, ocr_used FROM postings WHERE id = ?", (r["pid"],)).fetchone()
     assert "리서치센터" in row["body_text"] and "마감일" in row["body_text"] and row["ocr_used"] == 1
     assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+
+
+def test_reading_essay_screen_imports_questions(client, tmp_path, page):
+    """지원서 안쪽 자소서 화면을 읽으면 따로 누르지 않아도 문항을 앱에 넣는다. 다시 읽어도 두 번 넣지 않는다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (3, '마바증권', '리테일')")
+    db.commit()
+    fields = _open(page, tmp_path, FORM)
+    j = client.post("/ext/plan", json={"pid": 3, "url": "https://apply.maba.example/step3", "fields": fields}, headers=H).json()
+    assert j["essays_added"] == 2 and "자소서 문항 2개를 앱에 가져왔어요" in j["msg"] and j["open"] == "/postings/3"
+    assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = 3 AND source = 'paste'").fetchone()[0] == 2
+    j = client.post("/ext/plan", json={"pid": 3, "url": "https://apply.maba.example/step3", "fields": fields}, headers=H).json()
+    assert j["essays_added"] == 0 and "자소서 문항" not in j["msg"]

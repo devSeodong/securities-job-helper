@@ -122,8 +122,13 @@ async def plan(request: Request):
         msg = "지원서를 시작하는 화면이에요. 동의·비밀번호는 직접, 이름·연락처는 앱이 넣어요."
     else:
         msg = f"칸 {len(rows)}개 중 {c['ready']}개를 내 자료로 채울 수 있어요."
+    # 자소서 문항은 대개 지원서 안쪽 화면에만 있다. 그 화면을 읽으면 따로 누르지 않아도 문항을 앱에 넣는다(이미 있는 문항은 그대로)
+    added = web.import_essays(conn, pid, fields) if any(f.kind == "essay" for f in fields) else 0
+    if added:
+        msg += f" 자소서 문항 {added}개를 앱에 가져왔어요."
     return {"ok": True, "msg": msg, "rows": [_public(r) for r in rows], "summary": c, "entry": entry,
-            "essays": sum(f.kind == "essay" for f in fields)}
+            "essays": sum(f.kind == "essay" for f in fields), "essays_added": added,
+            "open": f"/postings/{pid}" if added else None}
 
 
 @router.post("/typed")
