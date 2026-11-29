@@ -142,15 +142,21 @@ def test_in(text: str) -> str | None:
 
 
 def known_answer(conn, missing: str, title: str = "") -> str | None:
-    """빈 칸 질문이 이미 아는 어학 성적을 묻으면 그 값(예: "OPIc IH")."""
-    test = test_in(missing)
+    """빈 칸 질문이 이미 아는 어학 성적·자격증 날짜를 물으면 카드에 넣을 한 줄(예: "어학: OPIc IH")."""
     items = all_items(conn)
-    if not test or not items:
+    if not items:
+        return None
+    if "자격" in missing and re.search(r"시기|날짜|언제|취득일|연도", missing):
+        dated = [c for c in items["certs"] if c.get("date")]
+        if dated and len(dated) == len(items["certs"]):
+            return "자격증: " + ", ".join(f"{c['name']}({c['date']})" for c in dated)
+    test = test_in(missing)
+    if not test:
         return None
     hits = [x for x in items["langs"] if _norm(x["test"]) == _norm(test)]
     if not hits:
         return None
-    return ", ".join(f"{x['test']} {x['score']}" + (f"({x['date']})" if x.get("date") else "") for x in hits)
+    return "어학: " + ", ".join(f"{x['test']} {x['score']}" + (f"({x['date']})" if x.get("date") else "") for x in hits)
 
 
 def score_from_answer(test: str, answer: str) -> str | None:
