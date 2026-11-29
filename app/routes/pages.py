@@ -40,11 +40,6 @@ def postings(request: Request):
 
 
 
-@router.get("/questions", response_class=HTMLResponse)
-def questions(request: Request):
-    return _render(request, "/questions")
-
-
 @router.get("/applications", response_class=HTMLResponse)
 def applications(request: Request):
     return _render(request, "/applications")

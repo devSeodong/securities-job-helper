@@ -120,6 +120,8 @@ def build_nodes(conn: sqlite3.Connection, now: datetime | None = None) -> list[N
         for k in CARD_ORDER:
             if e[k]:
                 nodes.append(Node("li", f"{field_label(k)}: {e[k]}"))
+        if "extra" in e.keys() and e["extra"]:
+            nodes.append(Node("li", f"보충: {e['extra']}"))
         tags = json.loads(e["tags_json"] or "[]")
         if tags:
             nodes.append(Node("li", "태그: " + ", ".join(tags)))

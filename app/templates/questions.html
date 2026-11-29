@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}답변할 질문 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
+  {% if v.total %}<p class="sub">질문 {{ v.position }} / {{ v.total }}{% if v.later %} · 나중에로 미룬 질문 {{ v.later }}개{% endif %}</p>{% endif %}
+</div></div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+{% set c = v.current %}
+{% if c %}
+<div class="qlayout">
+  <section class="card qcard">
+    <div class="qcard__tags">
+      <a class="chip" href="/experiences/{{ c.origin_id }}">{{ c.exp_title }}</a>
+      <span class="chip is-gray">{{ c.field_label }}</span>
+      {% if c.status == "later" %}<span class="chip is-warn">미뤄 둔 질문</span>{% endif %}
+    </div>
+    <h2 class="qcard__q">{{ c.text }}</h2>
+    <p class="muted">{{ c.reason }}</p>
+    <ol class="qsteps">
+      {% for key, label in v.steps %}<li class="{{ 'is-on' if key == c.step }}">{{ label }}</li>{% endfor %}
+    </ol>
+    {% if c.existing %}<p class="muted">지금 카드에 적힌 내용: {{ c.existing }}</p>{% endif %}
+    <form method="post" action="/questions/{{ c.id }}/answer" class="memo">
+      <textarea class="input textarea" name="text" rows="5" placeholder="생각나는 대로 적어 주세요. 연락처 같은 개인정보는 가려서 저장해요." autofocus></textarea>
+      <div class="actions">
+        <button class="btn btn--primary" type="submit">다음</button>
+      </div>
+    </form>
+    <div class="actions">
+      <form method="post" action="/questions/{{ c.id }}/skip"><input type="hidden" name="how" value="unknown"><button class="btn btn--ghost" type="submit">잘 모르겠어요</button></form>
+      {% if c.status != "later" %}<form method="post" action="/questions/{{ c.id }}/skip"><input type="hidden" name="how" value="later"><button class="btn btn--ghost" type="submit">나중에</button></form>{% endif %}
+      <a class="btn btn--ghost" href="/materials">근거 파일 붙이기</a>
+    </div>
+  </section>
+
+  {% if v.next %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">다음 질문</h2></div>
+    <ul class="rows">
+      {% for q in v.next %}
+      <li><a class="item" href="/questions?q={{ q.id }}">
+        <span class="item__body"><strong>{{ q.text }}</strong><span class="item__note is-gray">{{ q.exp_title }}{% if q.status == "later" %} · 미뤄 둠{% endif %}</span></span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% else %}
+<section class="card">
+  {% if v.done %}
+  <p class="muted">경험 카드의 빈 칸을 모두 채웠거나 비워 두기로 했어요. 자료가 늘어나면 새 질문이 생겨요.</p>
+  {% else %}
+  <p class="muted">내 자료에서 경험 장부를 만들면, 카드에 빈 칸이 있을 때 여기서 하나씩 물어봐요.</p>
+  {% endif %}
+  <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
+</section>
+{% endif %}
+{% endblock %}
