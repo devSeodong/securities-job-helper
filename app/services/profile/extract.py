@@ -37,6 +37,31 @@ class Field:
     para_idx: int
 
 
+VERSION = "profile-v2"   # 규칙을 바꾸면 올린다. 앱이 켜질 때 이미 읽은 파일의 기본 정보를 다시 뽑는다
+
+# 표 칸 이름이 값과 띄어쓰기 없이 붙어 나오는 경우(PDF 표)를 떼어 낸다
+LABEL_WORDS = ("학교명", "학교소재지", "소재지", "학교", "전공", "부전공", "복수전공", "주전공", "학점", "평점", "평균",
+               "학력사항", "학력", "졸업예정", "졸업", "입학", "편입", "재학기간", "재학", "기간", "구분", "기타", "최종",
+               "출신", "년월", "여부", "학사", "석사", "박사", "학위", "본교", "분교", "주간", "야간", "대학", "계열",
+               "실습", "정도", "이수", "명")
+REGIONS = ("서울특별시", "서울시", "서울", "부산광역시", "부산", "대구광역시", "대구", "인천광역시", "인천", "광주광역시", "광주",
+           "대전광역시", "대전", "울산광역시", "울산", "세종특별자치시", "세종", "경기도", "경기", "강원도", "강원",
+           "충청북도", "충북", "충청남도", "충남", "전라북도", "전북", "전라남도", "전남", "경상북도", "경북",
+           "경상남도", "경남", "제주특별자치도", "제주")
+_PREFIX_RE = re.compile("^(?:" + "|".join(sorted(map(re.escape, LABEL_WORDS + REGIONS), key=len, reverse=True)) + ")")
+
+
+def _strip_labels(name: str, tail: str) -> str | None:
+    """「학교명학교소재지성신여자대학교」 → 「성신여자대학교」. 남은 이름이 너무 짧거나 길면 None."""
+    while True:
+        m = _PREFIX_RE.match(name)
+        if not m or len(name) - m.end() < len(tail) + 2:
+            break
+        name = name[m.end():]
+    core = len(name) - len(tail)
+    return name if 2 <= core <= 10 else None
+
+
 def _sp(word: str) -> str:
     """'성명' → '성\\s*명' (지원서 표에서 글자 사이를 띄워 쓰는 경우)."""
     return r"\s*".join(map(re.escape, word))
@@ -107,17 +132,25 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
             add("birth", _ymd(m.group(1)), idx)
         if m := MOBILE_RE.search(text):
             add("phone", re.sub(r"\D", "", m.group(0)), idx)
-        if m := EMAIL_RE.search(text):
+        no_phone = re.sub(r"(?i)e-?mail\s*[:：]?", " ", MOBILE_RE.sub(" ", text))
+        if m := EMAIL_RE.search(no_phone):
             add("email", m.group(0), idx)
         if m := ADDRESS_RE.search(text):
             add("address", m.group(0), idx)
 
-        if m := HIGH_RE.search(text):
-            add("high_school", m.group(1), idx)
-        if m := UNIV_RE.search(text):
-            add("school", m.group(1), idx)
-            if mm := MAJOR_RE.search(text, m.end()):
-                add("major", mm.group(1), idx)
+        for m in HIGH_RE.finditer(text):
+            if v := _strip_labels(m.group(1), "고등학교"):
+                add("high_school", v, idx)
+                break
+        for m in UNIV_RE.finditer(text):
+            if v := _strip_labels(m.group(1), "대학교"):
+                add("school", v, idx)
+                for mm in MAJOR_RE.finditer(text, m.end()):
+                    tail = "학과" if mm.group(1).endswith("학과") else "학부"
+                    if mv := _strip_labels(mm.group(1), tail):
+                        add("major", mv, idx)
+                        break
+                break
         if m := UNIV_DATES_RE.search(text):
             add("admission", _ym(m.group(1), m.group(2)), idx)
             add("graduation", _ym(m.group(3), m.group(4)), idx)

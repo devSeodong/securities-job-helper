@@ -23,7 +23,7 @@ from typing import Callable
 
 from app.db import connect
 from app.db.settings import get_setting
-from app.services.ingest.pipeline import has_changes, read_folder
+from app.services.ingest.pipeline import PROGRESS, has_changes, read_folder
 from app.services.ingest.scan import IGNORED_PREFIXES
 from app.services.ledger.update import pending_paragraphs, update_ledger
 
@@ -104,7 +104,8 @@ class FolderWatcher:
     def state(self) -> dict:
         return {"status": self.status, "version": self.version,
                 "last_checked": self.last_checked, "error": self.last_error,
-                "ledger": self.ledger_status, "ledger_error": self.ledger_error, "ledger_last": self.ledger_last}
+                "ledger": self.ledger_status, "ledger_error": self.ledger_error, "ledger_last": self.ledger_last,
+                "progress": dict(PROGRESS) if self.status == "reading" else None}
 
     # 안쪽 ---------------------------------------------------------------
     def _run(self) -> None:

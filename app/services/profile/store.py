@@ -118,3 +118,23 @@ def profile_view(conn: sqlite3.Connection) -> dict:
         "fields": fields,
         "conflicts": [{"key": k, "label": LABELS.get(k, k), "options": v} for k, v in conflicts.items()],
     }
+
+
+def rebuild_if_stale(conn: sqlite3.Connection) -> bool:
+    """기본 정보 규칙(extract.VERSION)이 바뀌었으면, 이미 읽은 파일의 원문 사본에서 다시 뽑는다.
+    파일을 다시 읽지 않는다. 동생이 고른 값(confirmed)은 그대로 둔다."""
+    from app.db.settings import get_setting, set_setting
+    from app.services.profile.extract import VERSION, extract_fields
+    if get_setting(conn, "profile.version") == VERSION:
+        return False
+    conn.execute("DELETE FROM profile_fields WHERE confirmed_value IS NULL")
+    for f in conn.execute("SELECT file_id, text FROM source_texts").fetchall():
+        paras = (f["text"] or "").split("\n\n")
+        chunks = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE file_id = ? ORDER BY para_idx", (f["file_id"],))]
+        if not chunks:
+            continue
+        idx_to_chunk = {i: chunks[i] if len(chunks) == len(paras) else chunks[0] for i in range(len(paras))}
+        save_fields(conn, extract_fields(list(enumerate(paras))), idx_to_chunk)
+    set_setting(conn, "profile.version", VERSION)
+    refresh_statuses(conn)
+    return True

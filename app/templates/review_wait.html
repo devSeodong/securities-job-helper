@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}15인 모의 심사 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block bodyclass %} class="rv"{% endblock %}
 {% block content %}
 {% if v.status != "failed" %}<meta http-equiv="refresh" content="3">{% endif %}
 <div class="pagehead"><div class="pagehead__text">
