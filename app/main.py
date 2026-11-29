@@ -35,6 +35,8 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.db = open_db(paths)
+        from app.services.profile.store import rebuild_if_stale
+        rebuild_if_stale(app.state.db)      # 기본 정보 규칙이 바뀌었으면 이미 읽은 파일에서 다시 뽑기
         app.state.paths = paths
         app.state.flash = None
         # 켤 때 따라잡기 + 켜진 동안 감시. 별도 DB 연결로 백그라운드에서 읽는다.

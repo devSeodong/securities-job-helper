@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 
 RRN_RE = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)")
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-MOBILE_RE = re.compile(r"(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)")
+# 메일은 영문·숫자로만. 표 칸이 띄어쓰기 없이 붙어도(「이메일abc@x.com010-…」) 앞 칸 이름·뒤 번호를 먹지 않게
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z])")
+# 구분 기호가 있으면 뒤에 숫자가 붙어도(우편번호 등) 번호로 본다. 기호가 없으면 앞뒤가 숫자가 아니어야 한다
+MOBILE_RE = re.compile(r"(?<!\d)01[016789](?:([-.\s])\d{3,4}\1\d{4}|\d{7,8}(?!\d))")
 PHONE_RE = re.compile(r"(?<!\d)0(?:2|[3-6][1-5]|70)[-.\s)]\s?\d{3,4}[-.\s]\d{4}(?!\d)")
 
 ADDRESS_RE = re.compile(
@@ -22,8 +24,8 @@ ADDRESS_RE = re.compile(
 
 PATTERNS: list[tuple[str, re.Pattern]] = [
     ("[주민번호]", RRN_RE),
+    ("[휴대폰]", MOBILE_RE),     # 번호를 먼저 가려야 번호 뒤에 붙은 메일 주소만 메일로 잡힌다
     ("[이메일]", EMAIL_RE),
-    ("[휴대폰]", MOBILE_RE),
     ("[전화번호]", PHONE_RE),
     ("[주소]", ADDRESS_RE),
 ]
