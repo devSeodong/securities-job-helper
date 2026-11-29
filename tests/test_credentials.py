@@ -37,6 +37,9 @@ def _setup(client, tmp_path):
 def test_refresh_once_and_view(client, tmp_path, monkeypatch):
     db = _setup(client, tmp_path)
     llm = FakeCredLLM()
+    from app.services.profile.store import profile_view
+    v = profile_view(db)
+    assert v["cred_pending"] and not [f for f in v["fields"] if f["key"] in ("cert", "lang")]   # 규칙 값은 안 보여 줌
     assert credentials.is_stale(db)
     r = credentials.refresh(db, llm)
     assert r["certs"] == [{"name": "정보처리기사", "issuer": "한국산업인력공단", "date": "2024-09"}]

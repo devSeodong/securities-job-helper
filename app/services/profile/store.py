@@ -160,8 +160,9 @@ def profile_view(conn: sqlite3.Connection) -> dict:
                        "editable": key in EDITABLE_KEYS})
 
     from app.services.profile import credentials
-    if (cr := credentials.all_items(conn)) is not None:   # AI 로 정리한 자격·어학이 있으면 규칙 값 대신
-        fields = [f for f in fields if f["key"] not in ("cert", "lang")]
+    cr = credentials.all_items(conn)
+    fields = [f for f in fields if f["key"] not in ("cert", "lang")]   # 규칙 값은 표 머리글이 섞여 보여 주지 않는다
+    if cr is not None:
         for c in cr["certs"]:
             fields.append({"key": "cert", "label": LABELS["cert"], "display": " · ".join(x for x in (c["name"], c["issuer"], c["date"]) if x),
                            "value": c["name"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
@@ -170,6 +171,7 @@ def profile_view(conn: sqlite3.Connection) -> dict:
                            "value": c["test"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
     fields.sort(key=lambda f: order.get(f["key"], 99))
     return {
+        "cred_pending": cr is None,
         "fields": fields,
         "conflicts": [{"key": k, "label": LABELS.get(k, k), "options": v} for k, v in conflicts.items()],
     }
