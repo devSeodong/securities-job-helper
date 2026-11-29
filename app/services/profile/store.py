@@ -28,6 +28,7 @@ def save_fields(conn: sqlite3.Connection, fields: list[Field], chunk_id_by_para:
 def refresh_statuses(conn: sqlite3.Connection) -> None:
     """출처가 사라진 값은 지우고, 한 사람에게 하나뿐인 값이 파일마다 다르면 충돌로 표시한다."""
     conn.execute("DELETE FROM profile_fields WHERE source_chunk_id IS NULL AND confirmed_value IS NULL")
+    _merge_glued(conn)
     for key in SINGLE_KEYS:
         rows = conn.execute("SELECT id, value, confirmed_value FROM profile_fields WHERE key = ?", (key,)).fetchall()
         if not rows:
@@ -42,6 +43,22 @@ def refresh_statuses(conn: sqlite3.Connection) -> None:
         else:
             conn.execute("UPDATE profile_fields SET status = 'ok' WHERE key = ?", (key,))
     conn.commit()
+
+
+GLUE_KEYS = {"school": "대학교", "high_school": "고등학교", "major": "학과"}
+
+
+def _merge_glued(conn: sqlite3.Connection) -> None:
+    """「교성신여자대학교」처럼 앞에 글자가 붙은 값이 다른 파일의 「성신여자대학교」로 끝나면 짧은 쪽으로 합친다."""
+    for key, tail in GLUE_KEYS.items():
+        values = {r[0] for r in conn.execute(
+            "SELECT DISTINCT value FROM profile_fields WHERE key = ? AND confirmed_value IS NULL", (key,))}
+        for v in values:
+            best = min((o for o in values if o != v and v.endswith(o) and len(o) >= len(tail) + 2),
+                       key=len, default=None)
+            if best:
+                conn.execute("UPDATE profile_fields SET value = ? WHERE key = ? AND value = ? AND confirmed_value IS NULL",
+                             (best, key, v))
 
 
 def confirm(conn: sqlite3.Connection, field_id: int) -> None:
