@@ -207,10 +207,11 @@ def file_page(request: Request, file_id: int):
         return RedirectResponse("/materials", status_code=303)
     page = dict(nav_page("/materials"))
     page["headline"] = f"{detail['file']['name']}"
+    flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(
         request,
         "material_file.html",
-        {"nav": NAV, "page": page, "d": detail, "labels": EXCLUDE_LABELS},
+        {"nav": NAV, "page": page, "d": detail, "labels": EXCLUDE_LABELS, "message": flash},
     )
 
 
@@ -233,6 +234,22 @@ def exclude_chunk(request: Request, chunk_id: int):
 def include_chunk(request: Request, chunk_id: int):
     file_id = set_chunk_excluded(request.app.state.db, chunk_id, False)
     return RedirectResponse(f"/materials/files/{file_id}#c{chunk_id}", status_code=303)
+
+
+@router.post("/materials/files/{file_id}/skip")
+def toggle_skip(request: Request, file_id: int, on: int = Form(...)):
+    """파일을 통째로 빼거나 다시 넣는다. 원본은 그대로."""
+    from app.services.ingest.pipeline import set_file_skip
+    conn = request.app.state.db
+    if not conn.execute("SELECT 1 FROM source_files WHERE id = ?", (file_id,)).fetchone():
+        return RedirectResponse("/materials", status_code=303)
+    n = set_file_skip(conn, file_id, bool(on))
+    if on:
+        request.app.state.flash = "이 파일을 뺐어요. AI에 보내지 않아요." + (f" 이 파일에서만 나온 경험 {n}개도 숨겼어요." if n else "")
+    else:
+        request.app.state.flash = "이 파일을 다시 넣었어요." + (f" 숨겼던 경험 {n}개가 돌아왔어요." if n else " 다음 경험 장부 갱신 때 반영돼요.")
+        request.app.state.watcher.mark_changed()
+    return RedirectResponse(f"/materials/files/{file_id}", status_code=303)
 
 
 @router.post("/materials/files/{file_id}/send-raw")

@@ -234,9 +234,10 @@
 
     <section class="card">
       <div class="card__head">
-        <h2 class="card__title">내 자료 {{ o.total }}개</h2>
+        <h2 class="card__title">내 자료 {{ o.total }}개{% if o.skipped %} <span class="muted small">뺀 파일 {{ o.skipped }}개</span>{% endif %}</h2>
         {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" data-toggle="files">전체 보기</button>{% endif %}
       </div>
+      <p class="muted small">필요 없는 파일은 눌러서 「이 파일 통째로 빼기」를 누르면 AI에 안 보내요. 원본은 그대로예요.</p>
       <ul class="rows{% if o.files|length > 6 %} is-collapsed{% endif %}" data-collapse id="files">
         {% for f in o.files %}
         <li>
@@ -245,7 +246,8 @@
             <span class="item__body">
               <strong>{{ f.title }}</strong>
               <small>{{ f.kind_label }}{% if f.chunk_count %} · 문단 {{ f.chunk_count }}개{% endif %}{% if f.excluded_count %} · 안 보냄 {{ f.excluded_count }}개{% endif %}</small>
-              {% if f.dup_of_id %}<span class="item__note is-gray">같은 내용이 있어 건너뛰었어요{% if f.dup_name %} · {{ f.dup_name }}{% endif %}</span>
+              {% if f.skip %}<span class="item__note is-gray">뺀 파일이에요 · AI에 안 보내요</span>
+              {% elif f.dup_of_id %}<span class="item__note is-gray">같은 내용이 있어 건너뛰었어요{% if f.dup_name %} · {{ f.dup_name }}{% endif %}</span>
               {% elif f.status == "ocr_check" %}<span class="item__note is-warn">글자 인식이 필요해요</span>
               {% elif f.status == "error" %}<span class="item__note is-error">열지 못했어요</span>
               {% elif f.extract_method == "ocr_empty" %}<span class="item__note is-warn">글자가 없는 사진이에요</span>

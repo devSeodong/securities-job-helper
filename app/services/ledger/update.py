@@ -56,7 +56,7 @@ def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
         """SELECT c.text_hash, c.text_clean, c.page, c.excluded, f.path, c.tokens
              FROM chunks c JOIN source_files f ON f.id = c.file_id
              LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
-            WHERE f.dup_of_id IS NULL
+            WHERE f.dup_of_id IS NULL AND f.skip = 0
               AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))  -- copy: 다른 파일을 찍은 사진
               AND (v.text_hash IS NULL OR (v.verdict = 'unclassified' AND v.tries < ?))
             ORDER BY f.path, c.para_idx""",
@@ -332,13 +332,22 @@ def _filled(row, missing: str) -> bool:
 
 
 def _refresh_status(conn) -> None:
-    """근거 문단이 지금 폴더에 하나도 없으면 orphan. 지우지는 않는다."""
+    """근거 문단이 지금 폴더에 하나도 없으면 orphan, 동생이 뺀 파일에만 있으면 removed(숨김). 지우지는 않는다."""
     conn.execute(
-        """UPDATE experiences SET status = CASE WHEN EXISTS (
-               SELECT 1 FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
-               JOIN source_files f ON f.id = c.file_id
-               WHERE s.experience_id = experiences.id) THEN 'ok' ELSE 'orphan' END"""
+        """UPDATE experiences SET status = CASE
+             WHEN EXISTS (SELECT 1 FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
+                          JOIN source_files f ON f.id = c.file_id
+                          WHERE s.experience_id = experiences.id AND f.skip = 0) THEN 'ok'
+             WHEN EXISTS (SELECT 1 FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
+                          JOIN source_files f ON f.id = c.file_id
+                          WHERE s.experience_id = experiences.id) THEN 'removed'
+             ELSE 'orphan' END"""
     )
+
+
+def refresh_status(conn) -> None:
+    _refresh_status(conn)
+    conn.commit()
 
 
 SAME_MIN = 0.75   # 새 글의 두 글자 조각이 이만큼 기존 글에 있으면 같은 내용을 다르게 쓴 것으로 본다
@@ -405,7 +414,7 @@ def ledger_view(conn: sqlite3.Connection) -> dict:
         """SELECT e.*, (SELECT COUNT(*) FROM experience_sources s WHERE s.experience_id = e.id) AS sources,
                   (SELECT COUNT(*) FROM experience_conflicts c WHERE c.experience_id = e.id AND c.status = 'open')
                     AS open_conflicts
-             FROM experiences e ORDER BY e.id"""
+             FROM experiences e WHERE e.status != 'removed' ORDER BY e.id"""
     ):
         e = dict(r)
         e["tags"] = json.loads(e["tags_json"] or "[]")

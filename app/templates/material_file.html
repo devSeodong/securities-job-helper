@@ -4,10 +4,21 @@
 <a class="back" href="/materials">‹ 내 자료</a>
 <div class="pagehead">
   <div class="pagehead__text">
+    {% if d.file.skip %}
+    <h1 class="headline">이 파일은 뺐어요</h1>
+    <p class="sub">{{ d.file.name }} · AI에 보내지 않고, 이 파일에서만 나온 경험은 숨겨요. 원본 파일은 그대로예요</p>
+    {% else %}
     <h1 class="headline">문단 {{ d.chunks|length }}개 중 <em>{{ d.sent_count }}개</em>를 AI에 보내요</h1>
     <p class="sub">{{ d.file.name }} · 안 보내는 문단도 지우지 않고 남겨 둬요</p>
+    {% endif %}
   </div>
+  <form class="pagehead__actions" method="post" action="/materials/files/{{ d.file.id }}/skip">
+    <input type="hidden" name="on" value="{{ 0 if d.file.skip else 1 }}">
+    {% if d.file.skip %}<button class="btn btn--primary" type="submit">다시 넣기</button>
+    {% else %}<button class="btn btn--white" type="submit" title="원본 파일은 지우지 않아요">이 파일 통째로 빼기</button>{% endif %}
+  </form>
 </div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% if d.file.status == "ocr_check" %}
 <p class="notice notice--warn">글자를 읽지 못한 쪽이 있어요. {{ d.ocr_reason or "" }}</p>
@@ -61,7 +72,7 @@
         {% if c.masked %}<span class="tag tag--gray">가림</span>{% endif %}
         {% if c.ocr_low_conf %}<span class="tag tag--orange">글자 확인</span>{% elif c.ocr %}<span class="tag tag--blue">글자 인식</span>{% endif %}
         {% if c.verdict == "evidence" and c.experience_id %}<a class="tag tag--blue" href="/experiences/{{ c.experience_id }}">AI: {{ c.experience_title|truncate(16, True, "…") }}의 근거</a>
-        {% elif c.verdict == "none" and c.excluded in ("boilerplate", "duplicate") %}<span class="tag tag--gray">AI도 경험 아님</span>{% endif %}
+        {% elif c.verdict == "none" %}<span class="tag tag--gray" title="{{ c.reason or '' }}">AI 판단: 경험 내용 없음{% if c.reason and c.reason != "경험 아님" %} · {{ c.reason|truncate(20, True, "…") }}{% endif %}</span>{% endif %}
         {% if c.excluded %}
           <span class="tag tag--orange">{{ labels.get(c.excluded, c.excluded) }}</span>
           <form method="post" action="/chunks/{{ c.id }}/include"><button class="btn btn--weak btn--sm" type="submit">보내기</button></form>

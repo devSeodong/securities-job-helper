@@ -217,6 +217,18 @@ def set_send_raw(conn: sqlite3.Connection, file_id: int, on: bool) -> None:
     conn.commit()
 
 
+def set_file_skip(conn: sqlite3.Connection, file_id: int, skip: bool) -> int:
+    """파일을 통째로 빼거나 다시 넣는다. 원본 파일은 그대로 두고, 빼면 AI 에 안 보내고
+    이 파일에서만 나온 경험 카드는 숨긴다. 숨긴 경험 수를 돌려준다."""
+    from app.services.ledger.update import refresh_status
+    before = conn.execute("SELECT COUNT(*) FROM experiences WHERE status = 'removed'").fetchone()[0]
+    conn.execute("UPDATE source_files SET skip = ? WHERE id = ?", (int(skip), file_id))
+    conn.commit()
+    refresh_status(conn)
+    after = conn.execute("SELECT COUNT(*) FROM experiences WHERE status = 'removed'").fetchone()[0]
+    return abs(after - before)
+
+
 def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
     f = conn.execute("SELECT * FROM source_files WHERE id = ?", (file_id,)).fetchone()
     if f is None:
@@ -224,7 +236,7 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
     text = conn.execute("SELECT text FROM source_texts WHERE file_id = ?", (file_id,)).fetchone()
     chunks = [dict(r) for r in conn.execute(
         "SELECT c.id, c.page, c.para_idx, c.text_clean, c.excluded, c.masked, c.tokens, c.ocr, c.ocr_low_conf,"
-        " v.verdict, v.experience_id, e.title AS experience_title"
+        " v.verdict, v.reason, v.experience_id, e.title AS experience_title"
         " FROM chunks c LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash"
         " LEFT JOIN experiences e ON e.id = v.experience_id"
         " WHERE c.file_id = ? ORDER BY c.para_idx",
@@ -256,7 +268,7 @@ def exclusion_warnings(chunks: list[dict]) -> list[dict]:
 
 def materials_overview(conn: sqlite3.Connection) -> dict:
     files = [dict(r) for r in conn.execute(
-        """SELECT f.id, f.path, f.kind, f.status, f.dup_of_id,
+        """SELECT f.id, f.path, f.kind, f.status, f.dup_of_id, f.skip,
                   f.raw_chars, f.sent_chars,
                   COUNT(c.id) AS chunk_count,
                   COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.tokens END), 0) AS tokens,
@@ -266,7 +278,7 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
                   COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.ocr_low_conf END), 0) AS low_conf,
                   f.extract_method
            FROM source_files f LEFT JOIN chunks c ON c.file_id = f.id
-           GROUP BY f.id ORDER BY f.path"""
+           GROUP BY f.id ORDER BY f.skip, f.path"""
     )]
     for f in files:
         f["name"] = Path(f["path"]).name
@@ -274,6 +286,7 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
         "files": files,
         "total": len(files),
         "read": sum(f["status"] == "read" and f["dup_of_id"] is None for f in files),
+        "skipped": sum(f["skip"] for f in files),
         "duplicates": sum(f["dup_of_id"] is not None for f in files),
         "ocr_check": sum(f["status"] == "ocr_check" for f in files),
         "no_text": sum(f["extract_method"] == "ocr_empty" for f in files),
@@ -299,7 +312,7 @@ def warning_files(conn: sqlite3.Connection) -> list[dict]:
     for r in conn.execute(
         "SELECT c.file_id, c.text_clean, f.path FROM chunks c JOIN source_files f ON f.id = c.file_id "
         "LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash "
-        "WHERE c.excluded IN ('boilerplate', 'duplicate') AND f.dup_of_id IS NULL "
+        "WHERE c.excluded IN ('boilerplate', 'duplicate') AND f.dup_of_id IS NULL AND f.skip = 0 "
         "AND (v.text_hash IS NULL OR v.verdict = 'unclassified')"
     ):
         if EXPERIENCE_HINT_RE.search(r["text_clean"]):
