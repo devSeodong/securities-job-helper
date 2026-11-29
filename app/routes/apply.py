@@ -45,14 +45,17 @@ def apply_page(request: Request, pid: int):
     scan = web.SCANS.get(pid)
     url = get_setting(conn, f"apply.url.{pid}") or ""
     page = dict(nav_page("/"))
-    if scan:
+    entry = web.entry_steps(scan["rows"]) if scan else None
+    if entry:
+        page["headline"] = "지원서를 시작하는 화면이에요"
+    elif scan:
         c = web.summary(scan["rows"])
         page["headline"] = f"칸 {len(scan['rows'])}개 중 {c['ready']}개를 내 자료로 채울 수 있어요"
     else:
         page["headline"] = "지원서 화면을 열고 칸을 읽어 올게요"
     return templates.TemplateResponse(request, "apply.html", {
         "nav": NAV, "page": page, "p": p, "scan": scan, "url": url, "message": _flash(request),
-        "summary": web.summary(scan["rows"]) if scan else None, "open": _session(request).is_open(),
+        "summary": web.summary(scan["rows"]) if scan else None, "open": _session(request).is_open(), "entry": entry,
         "catalog": mapping.catalog(conn, pid)})
 
 
@@ -100,6 +103,8 @@ def scan(request: Request, pid: int):
     rows = web.plan(conn, pid, fields)
     web.store_scan(pid, url, fields, rows)
     c = web.summary(rows)
+    if web.entry_steps(rows):
+        return _say(request, pid, "지원서 시작 화면이에요. 이름·연락처는 「창에 채우기」로 넣고, 동의 체크와 비밀번호는 창에서 직접 해 주세요.")
     return _say(request, pid, f"칸 {len(rows)}개를 읽었어요. {c['ready']}개는 바로 채울 수 있고, {c['ask']}개는 적어 주셔야 해요.")
 
 

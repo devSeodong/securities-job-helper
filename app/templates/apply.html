@@ -15,10 +15,20 @@
       <input class="input" name="url" value="{{ url or p.canonical_url or '' }}" placeholder="증권사 채용 사이트 주소">
       <button class="btn btn--primary" type="submit">{{ "다시 열기" if open else "창 열기" }}</button>
     </form>
-    <p class="muted small">로그인·본인 인증·보안 문자는 직접 해 주세요. 비밀번호는 앱이 저장하지 않고, 로그인 상태만 이 창에 남아요.</p>
+    <p class="muted small">공고의 「지원하기」 화면 주소를 넣어 주세요. 비밀번호는 앱이 저장하지 않고, 로그인 상태만 이 창에 남아요.</p>
   </section>
   <section class="card apstep">
     <p class="apstep__no">2</p>
+    <h2 class="card__title">지원 시작하기 (동의·본인 정보)</h2>
+    <ul class="apcheck">
+      <li><b>직접</b>개인정보 수집·이용 동의 체크</li>
+      <li><b class="is-app">앱</b>이름·휴대폰·이메일 채우기</li>
+      <li><b>직접</b>비밀번호 정하기·본인 인증, 「다음」 누르기</li>
+    </ul>
+    <p class="muted small">그 화면에서 아래 「이 화면 칸 읽기」 → 「창에 채우기」를 누르면 이름·연락처를 넣어 드려요. 비밀번호는 동생만 알게 직접 적어 주세요.</p>
+  </section>
+  <section class="card apstep">
+    <p class="apstep__no">3</p>
     <h2 class="card__title">지원서 화면에서 칸 읽기</h2>
     <div class="apstep__row">
       <form method="post" action="/postings/{{ p.id }}/apply/scan"><button class="btn btn--primary" type="submit"{% if not open %} disabled{% endif %}>이 화면 칸 읽기</button></form>
@@ -27,6 +37,19 @@
     <p class="muted small">칸 이름표만 AI에 보내 짝을 맞추고, 이름·연락처 같은 값은 보내지 않아요. 지원서가 여러 쪽이면 쪽마다 눌러 주세요.</p>
   </section>
 </div>
+
+{% if entry %}
+<section class="card apentry">
+  <div class="card__head"><h2 class="card__title">지원서 시작 화면이에요</h2><span class="muted small">이 순서로 하면 돼요</span></div>
+  <ol class="apentry__steps">
+    {% if entry.consent %}<li class="{{ 'is-done' if entry.consent_done >= entry.consent }}"><b>직접</b>창에서 동의 체크 {{ entry.consent }}개{% if entry.consent_done %} · {{ entry.consent_done }}개 체크됨{% endif %}</li>{% endif %}
+    {% if entry.mine %}<li><b class="is-app">앱</b>{{ entry.mine|join(" · ") }} — 아래 「창에 채우기」를 누르면 넣어요{% if entry.mine_ready < entry.mine|length %} (비어 있는 건 아래에 적어 주세요){% endif %}</li>{% endif %}
+    {% if entry.password %}<li><b>직접</b>비밀번호 {{ entry.password }}칸 — 앱은 읽지도 저장하지도 않아요. 잊지 않게 따로 적어 두세요</li>{% endif %}
+    {% if entry.verify %}<li><b>직접</b>인증 번호·보안 문자 입력</li>{% endif %}
+    <li><b>직접</b>창에서 「다음」·「지원서 작성」 누르기 → 지원서 화면이 나오면 「이 화면 칸 읽기」를 다시 눌러 주세요</li>
+  </ol>
+</section>
+{% endif %}
 
 {% if scan %}
 <section class="xsum">

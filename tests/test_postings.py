@@ -225,3 +225,34 @@ def test_script_page_is_rendered_before_ocr():
 
     f = fetch(URL, transport=site({URL: (200, shell, "text/html")}), render=render)
     assert seen == [URL] and "보안 컨설팅" in f.text and not f.ocr_used
+
+
+ROLES_CARD = {**CARD, "duties": ["공통 교육"], "keywords": ["성실"], "roles": [
+    {"name": "IB본부 IPO", "duties": ["상장 실사"], "qualifications": ["재무 지식"], "keywords": ["밸류에이션"]},
+    {"name": "리서치센터 RA", "duties": ["산업 자료 정리"], "keywords": ["엑셀"]},
+    {"name": "IB본부 IPO", "duties": ["중복"]}]}
+
+
+def test_pick_role_focuses_card(client, monkeypatch):
+    from app.services.postings import card as card_mod
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM(ROLES_CARD))
+    r = client.post("/postings", data={"url": "", "text": "가나증권 2026 신입 공채 IB·리서치 " * 10})
+    assert "직무가 2개 있어요" in r.text and "어디에 지원하나요" in r.text
+    pid = int(r.url.path.rsplit("/", 1)[1])
+    db = client.app.state.db
+    assert card_mod.load(db, pid)["duties"] == ["공통 교육"]
+    r = client.post(f"/postings/{pid}/role", data={"role": "IB본부 IPO"})
+    assert "「IB본부 IPO」로 지원해요" in r.text and "상장 실사" in r.text and "산업 자료 정리" not in r.text
+    c = card_mod.load(db, pid)
+    assert c["duties"] == ["상장 실사", "공통 교육"] and c["keywords"][0] == "밸류에이션" and c["job_family"] == "IB본부 IPO"
+    assert db.execute("SELECT job_family FROM postings WHERE id=?", (pid,)).fetchone()[0] == "IB본부 IPO"
+    r = client.post(f"/postings/{pid}/role", data={"role": "없는 직무"})
+    assert "찾지 못했어요" in r.text
+    client.post(f"/postings/{pid}/role", data={"role": ""})
+    assert card_mod.load(db, pid)["duties"] == ["공통 교육"]
+
+
+def test_single_role_card_has_no_picker():
+    from app.services.postings import card as card_mod
+    c = card_mod.clean_card({**CARD, "roles": [{"name": "IB"}]})
+    assert c["roles"] == []

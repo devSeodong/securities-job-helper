@@ -19,6 +19,16 @@
 <div class="qlayout">
   <div>
   {% set c = p.card %}
+  {% if p.roles %}
+  <section class="card rolepick{% if not p.role %} is-open{% endif %}" id="role">
+    <div class="card__head"><h2 class="card__title">{% if p.role %}「{{ p.role }}」로 지원해요{% else %}이 공고엔 직무가 {{ p.roles|length }}개 있어요. 어디에 지원하나요?{% endif %}</h2></div>
+    <form method="post" action="/postings/{{ p.id }}/role" class="chips" data-nobusy>
+      {% for r in p.roles %}<button class="pill{% if r == p.role %} is-on{% endif %}" name="role" value="{{ r }}">{{ r }}</button>{% endfor %}
+      {% if p.role %}<button class="link muted" name="role" value="">선택 풀기</button>{% endif %}
+    </form>
+    <p class="muted small">고르면 요건 카드·AI 초안·검토가 그 직무 요건으로 바뀌어요.</p>
+  </section>
+  {% endif %}
   {% if c %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">요건 카드</h2>

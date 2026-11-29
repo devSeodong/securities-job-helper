@@ -62,7 +62,8 @@ SCAN = r"""
   let n = 0;
   for (const el of document.querySelectorAll("input, textarea, select")) {
     const type = (el.tagName === "INPUT" ? (el.type || "text") : el.tagName).toLowerCase();
-    if (["hidden", "submit", "button", "reset", "image", "password"].includes(type)) continue;   // 비밀번호 칸은 건드리지 않는다
+    if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
+    // 비밀번호 칸은 「직접 입력」으로 보여 주려고 자리만 센다. 값은 읽지 않는다.
     if (el.disabled || el.readOnly) continue;
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
     if (type === "radio" && el.name && radios[el.name]) {
@@ -77,7 +78,8 @@ SCAN = r"""
       label: (type === "radio" ? around(el) : (own(el) || around(el))).slice(0, 300),
       section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
       required: !!el.required || el.getAttribute("aria-required") === "true",
-      value: type === "checkbox" || type === "radio" ? "" : (el.value || ""), options: [],
+      value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
+      options: [],
     };
     if (el.tagName === "SELECT") {
       f.options = [...el.options].map((o) => txt(o.text)).filter(Boolean);
@@ -99,6 +101,7 @@ FILL = r"""
     const els = document.querySelectorAll(`[data-sjh="${it.sjh}"]`);
     if (!els.length) continue;
     const el = els[0], type = (el.type || "").toLowerCase(), v = norm(it.value);
+    if (type === "password" || type === "checkbox" || type === "file") continue;   // 앱은 절대 넣지 않는다
     try {
       if (el.tagName === "SELECT") {
         const opts = [...el.options];

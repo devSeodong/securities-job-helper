@@ -107,7 +107,7 @@ def test_scan_plan_fill(client, tmp_path, sess, monkeypatch):
     assert "칸" in r.text and "개를 읽었어요" in r.text
 
     rows = {x["f"]["label"]: x for x in web.SCANS[1]["rows"]}
-    assert "비밀번호" not in rows                                         # 비밀번호 칸은 읽지도 않는다
+    assert rows["비밀번호"]["status"] == "skip" and rows["비밀번호"]["f"]["value"] == ""   # 자리만 알고 값은 안 읽음
     assert rows["성명 *"]["value"] == FAKE_NAME and rows["휴대폰"]["status"] == "ready"
     assert rows["이메일 주소"]["key"] == "email"                          # 규칙에 없는 이름표는 AI 가 짝지음
     assert FAKE_NAME not in llm.prompts[0] and FAKE_EMAIL not in llm.prompts[0]   # 값은 AI 에 안 보냄
@@ -232,3 +232,36 @@ def test_missing_playwright_message(client):
         assert "pip install -e ." in r.text and "크롬이 깔려 있는지" not in r.text
     finally:
         browser.set_session(None)
+
+
+ENTRY = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<h2>지원서 작성 시작</h2>
+<label><input type="checkbox" name="a1"> 개인정보 수집·이용에 동의합니다 (필수)</label>
+<label><input type="checkbox" name="a2"> 민감정보 처리에 동의합니다</label>
+<table>
+ <tr><th>성명</th><td><input name="nm"></td></tr>
+ <tr><th>휴대폰 번호</th><td><input name="hp"></td></tr>
+ <tr><th>이메일</th><td><input name="em"></td></tr>
+ <tr><th>비밀번호</th><td><input type="password" name="pw" value="secret-typed"></td></tr>
+ <tr><th>비밀번호 확인</th><td><input type="password" name="pw2"></td></tr>
+</table><button>다음</button></body></html>"""
+
+
+def test_entry_screen_fills_contact_not_password_or_consent(client, sess, tmp_path):
+    db = client.app.state.db
+    _seed(db)
+    pid = 1
+    page = tmp_path / "entry.html"
+    page.write_text(ENTRY, encoding="utf-8")
+    sess.call(lambda ctx: ctx.pages[0].goto(page.as_uri()))
+    r = client.post(f"/postings/{pid}/apply/scan", follow_redirects=True)
+    assert "지원서 시작 화면이에요" in r.text and "동의 체크 2개" in r.text and "비밀번호 2칸" in r.text
+    assert "secret-typed" not in r.text                      # 비밀번호 값은 읽지 않는다
+    rows = web.SCANS[pid]["rows"]
+    form = {f"k_{x['f']['sjh']}": x["key"] for x in rows if x["status"] == "ready"}
+    client.post(f"/postings/{pid}/apply/fill", data=form)
+    got = sess.call(lambda ctx: ctx.pages[0].evaluate(
+        "() => [...document.querySelectorAll('input')].map(e => e.type === 'checkbox' ? e.checked : e.value)"))
+    assert got[0] is False and got[1] is False                # 동의는 직접
+    assert got[2] == FAKE_NAME and got[3] and got[4] == FAKE_EMAIL
+    assert got[5] == "secret-typed" and got[6] == ""          # 비밀번호 칸은 건드리지 않음

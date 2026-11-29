@@ -82,6 +82,15 @@ def refresh(request: Request, pid: int):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/role")
+def choose_role(request: Request, pid: int, role: str = Form("")):
+    try:
+        request.app.state.flash = store.set_role(request.app.state.db, pid, role.strip())
+    except ValueError:
+        request.app.state.flash = "그 직무를 공고에서 찾지 못했어요. 공고를 다시 확인해 주세요."
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
 @router.post("/postings/{pid}/status")
 def status(request: Request, pid: int, status: str = Form(...)):
     try:

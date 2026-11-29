@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = "posting-v1"   # 프롬프트를 바꾸면 올린다
+VERSION = "posting-v2"   # 프롬프트를 바꾸면 올린다
 MAX_BODY_CHARS = 12_000  # 공고 본문은 이 길이까지만 보낸다
 
 INSTRUCTIONS = """너는 증권사 채용 공고를 읽고 「요건 카드」로 정리하는 담당이야. 지원자는 이 카드로 지원서를 준비해.
@@ -19,8 +19,13 @@ JSON 하나만 답해. 형식:
  "process": ["전형 절차 순서대로"], "documents": ["제출 서류"],
  "essay_questions": [{"no": 1, "text": "자기소개서 문항 전문", "char_limit": 1000}],
  "keywords": ["이 공고가 중요하게 보는 역량 낱말 3~8개"],
+ "roles": [{"name": "모집 부문·직무 이름(공고 표현 그대로)", "employment_type": "", "location": "", "headcount": "",
+            "duties": ["이 직무가 하는 일"], "qualifications": ["이 직무만의 자격"], "preferred": ["이 직무만의 우대"],
+            "keywords": ["이 직무가 보는 역량 낱말"]}],
  "summary": "한두 문장 요약"}
 자기소개서 문항이 없으면 essay_questions 는 []. 글자 수 제한이 없으면 char_limit 은 null.
+한 공고에 모집 부문·직무가 여러 개면 roles 에 하나씩 모두 적어(빠뜨리지 마). 직무가 하나뿐이면 roles 는 [].
+duties·qualifications·preferred 는 모든 직무에 공통인 것만 적고, 직무마다 다른 건 roles 안에 적어.
 """
 
 
@@ -79,5 +84,46 @@ def clean_card(data: dict) -> dict:
         "documents": _list(data.get("documents")),
         "essay_questions": qs,
         "keywords": _list(data.get("keywords")),
+        "roles": _roles(data.get("roles")),
         "summary": str(data.get("summary") or "").strip(),
     }
+
+
+def _roles(v) -> list[dict]:
+    out, seen = [], set()
+    for r in v if isinstance(v, list) else []:
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("name") or "").strip()[:60]
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append({"name": name, "employment_type": str(r.get("employment_type") or "").strip(),
+                    "location": str(r.get("location") or "").strip(), "headcount": str(r.get("headcount") or "").strip(),
+                    "duties": _list(r.get("duties")), "qualifications": _list(r.get("qualifications")),
+                    "preferred": _list(r.get("preferred")), "keywords": _list(r.get("keywords"))})
+    return out if len(out) >= 2 else []
+
+
+def focus(card: dict, role: str | None) -> dict:
+    """동생이 고른 직무에 맞춘 카드: 공통 요건 + 그 직무 요건. 직무를 안 골랐거나 하나뿐이면 그대로."""
+    if not card or not role:
+        return card
+    r = next((x for x in card.get("roles") or [] if x["name"] == role), None)
+    if r is None:
+        return card
+    out = dict(card)
+    for k in ("duties", "qualifications", "preferred", "keywords"):
+        out[k] = list(dict.fromkeys(r.get(k, []) + card.get(k, [])))
+    out["job_family"] = r["name"]
+    out["employment_type"] = r.get("employment_type") or card.get("employment_type", "")
+    out["role"] = r["name"]
+    return out
+
+
+def load(conn, pid: int) -> dict:
+    """요건 카드(고른 직무에 맞춘 것). 없으면 {}."""
+    import json
+    c = conn.execute("SELECT r.card_json, p.role FROM requirement_cards r JOIN postings p ON p.id = r.posting_id "
+                     "WHERE r.posting_id = ?", (pid,)).fetchone()
+    return focus(json.loads(c[0]), c[1]) if c else {}

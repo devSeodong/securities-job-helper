@@ -45,8 +45,8 @@ def _now() -> str:
 def build_prompt(conn, pid: int, qid: int, answer) -> str:
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
     q = conn.execute("SELECT * FROM essay_questions WHERE id = ?", (qid,)).fetchone()
-    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
-    card = json.loads(c[0]) if c else {}
+    from app.services.postings import card as card_mod
+    card = card_mod.load(conn, pid)
     post = [f"회사: {p['company'] or '미정'} / 직무: {p['job_family'] or '미정'}"]
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):

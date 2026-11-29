@@ -99,8 +99,8 @@ def suggest(conn: sqlite3.Connection, question: str, keywords: list[str], limit:
 def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     q = dict(_question(conn, pid, qid))
     p = conn.execute("SELECT id, company, title, status FROM postings WHERE id = ?", (pid,)).fetchone()
-    card = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
-    keywords = json.loads(card[0]).get("keywords", []) if card else []
+    from app.services.postings import card as card_mod
+    keywords = card_mod.load(conn, pid).get("keywords", [])
     vs = versions(conn, qid)
     current = vs[0] if vs else None
     linked = set(current["experience_ids"]) if current else set()

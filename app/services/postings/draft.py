@@ -38,8 +38,8 @@ def _posting(conn, pid: int):
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
     if p is None:
         raise KeyError(pid)
-    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
-    return p, (json.loads(c[0]) if c else {})
+    from app.services.postings import card as card_mod
+    return p, card_mod.load(conn, pid)
 
 
 def _posting_block(p, card: dict) -> str:
