@@ -258,7 +258,7 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
                   COALESCE(SUM(c.tokens), 0) AS all_tokens,
                   COALESCE(SUM(c.excluded IS NOT NULL), 0) AS excluded_count,
                   COALESCE(SUM(c.masked), 0) AS masked,
-                  COALESCE(SUM(c.ocr_low_conf), 0) AS low_conf,
+                  COALESCE(SUM(CASE WHEN c.excluded IS NULL THEN c.ocr_low_conf END), 0) AS low_conf,
                   f.extract_method
            FROM source_files f LEFT JOIN chunks c ON c.file_id = f.id
            GROUP BY f.id ORDER BY f.path"""

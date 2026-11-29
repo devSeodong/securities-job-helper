@@ -137,7 +137,7 @@ def test_page_shows_ocr_checks(client, tmp_path, fake_engine):
     folder.mkdir()
     (folder / "자격증.png").write_bytes(png_bytes())
     r = client.post("/materials/folder", data={"folder": str(folder)})
-    assert "확실하지 않아요" in r.text
+    assert "확실하지 않은 파일이 1개" in r.text
     fid = client.app.state.db.execute("SELECT id FROM source_files").fetchone()[0]
     r = client.get(f"/materials/files/{fid}")
     assert "글자 확인" in r.text and "원본 사진" in r.text
