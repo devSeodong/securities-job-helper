@@ -25,6 +25,18 @@ def ai_usage(request) -> str:
 
 templates.env.globals["ai_usage"] = ai_usage
 
+
+def _static_version() -> str:
+    """app.css 가 바뀌면 주소도 바뀌게(?v=…) 해서 브라우저에 남은 옛 스타일을 안 쓰게 한다."""
+    import hashlib
+    try:
+        return hashlib.sha256((resource_dir() / "static" / "app.css").read_bytes()).hexdigest()[:10]
+    except OSError:
+        return "0"
+
+
+templates.env.globals["static_v"] = _static_version()
+
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},
