@@ -726,3 +726,5 @@ input.input--sm[type=number] { width: 90px; }
 .fulltext { display: grid; grid-template-columns: 90px 1fr; gap: 10px 16px; margin: 16px 0 0; }
 .fulltext dt { color: var(--t-gray600); font-size: 14px; }
 .fulltext dd { margin: 0; white-space: pre-line; font-size: 14px; line-height: 1.6; }
+.subhead--row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 24px 0 4px; }
+.subhead--row .subhead { margin: 0; }

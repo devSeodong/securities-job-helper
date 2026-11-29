@@ -188,7 +188,10 @@
     {% if not checks.count %}<p class="muted">지금은 확인할 게 없어요.</p>{% endif %}
 
     {% if profile.fields %}
-    <h3 class="subhead">확인된 정보</h3>
+    <div class="subhead subhead--row"><h3 class="subhead">확인된 정보</h3>
+      {% if busy("credentials") %}<span class="btn btn--weak btn--sm is-busy" data-job="credentials" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
+      {% elif cred_stale %}<form method="post" action="/profile/credentials"><button class="btn btn--weak btn--sm" type="submit" title="자격·어학이 나오는 문단만 AI에 보내요">AI로 자격·어학 정리</button></form>{% endif %}
+    </div>
     <dl id="profile" class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
       {% for f in profile.fields %}
       <div class="kv__row kv__row--edit">
@@ -197,6 +200,7 @@
           {%- if f.private %}<button class="reveal" type="button" data-value="{{ f.display }}">{{ PRIVATE_NOTE }}</button>
           {%- else %}<span>{{ f.display }}</span>{% endif -%}
           {%- if f.confirmed %}<span class="tag tag--blue">직접 고름</span>{% endif -%}
+          {%- if f.mine %}<span class="tag tag--blue">내 답</span>{% endif -%}
           {%- if f.editable or f.confirmed %}<button class="kvedit__open" type="button" data-edit>고치기</button>{% endif -%}
         </dd>
         {% if f.editable or f.confirmed %}

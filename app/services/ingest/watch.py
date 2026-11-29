@@ -168,6 +168,17 @@ class FolderWatcher:
         except Exception:
             log.exception("경험 분류 실패")
 
+    def _credentials(self, conn) -> None:
+        """자격·어학이 나오는 문단이 바뀌었으면 AI 로 다시 정리한다. 실패해도 장부는 그대로."""
+        from app.services.profile import credentials
+        try:
+            if credentials.is_stale(conn):
+                credentials.refresh(conn, self.ledger_provider)
+                from app.services.questions.experience import sync
+                sync(conn)
+        except Exception:
+            log.exception("자격·어학 정리 실패")
+
     def _ledger(self, conn) -> None:
         self._ledger_due = None
         self.ledger_status = "running"
@@ -180,6 +191,8 @@ class FolderWatcher:
             self.ledger_error = s.error
             if s.new_experiences and not s.error:
                 self._categorize(conn)
+            if not s.error:
+                self._credentials(conn)
             if s.classified or s.new_experiences or s.conflicts:
                 self.mark_changed()
         self.ledger_last = datetime.now().isoformat(timespec="seconds")

@@ -159,6 +159,15 @@ def profile_view(conn: sqlite3.Connection) -> dict:
                        "value": value, "confirmed": r["status"] == "confirmed",
                        "editable": key in EDITABLE_KEYS})
 
+    from app.services.profile import credentials
+    if (cr := credentials.all_items(conn)) is not None:   # AI 로 정리한 자격·어학이 있으면 규칙 값 대신
+        fields = [f for f in fields if f["key"] not in ("cert", "lang")]
+        for c in cr["certs"]:
+            fields.append({"key": "cert", "label": LABELS["cert"], "display": " · ".join(x for x in (c["name"], c["issuer"], c["date"]) if x),
+                           "value": c["name"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
+        for c in cr["langs"]:
+            fields.append({"key": "lang", "label": LABELS["lang"], "display": " · ".join(x for x in (c["test"], c["score"], c["date"]) if x),
+                           "value": c["test"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
     fields.sort(key=lambda f: order.get(f["key"], 99))
     return {
         "fields": fields,
