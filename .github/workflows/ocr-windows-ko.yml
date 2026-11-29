@@ -2,20 +2,8 @@ name: ocr-windows-ko
 
 # 동생 PC(한국어 Windows)와 같은 조건에서 한글 글자 인식을 실제로 확인한다.
 # GitHub 윈도우 PC 는 영어판이라 한국어 OCR 팩을 Windows Update 에서 받아야 해서 오래 걸린다.
-# 그래서 글자 인식 코드가 바뀔 때만 돌린다. Actions 탭에서 손으로 돌릴 수도 있다.
+# Actions 무료 시간을 아끼려고 자동으로는 안 돌린다. 글자 인식 코드를 바꿨을 때 Actions 탭에서 손으로 돌린다.
 on:
-  pull_request:
-    paths:
-      - "app/services/ingest/ocr.py"
-      - "app/services/ingest/extract.py"
-      - "tests/test_ocr.py"
-      - "tests/assets/**"
-      - ".github/workflows/ocr-windows-ko.yml"
-  push:
-    branches: [main]
-    paths:
-      - "app/services/ingest/ocr.py"
-      - "app/services/ingest/extract.py"
   workflow_dispatch:
 
 jobs:
