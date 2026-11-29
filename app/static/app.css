@@ -249,3 +249,11 @@ a.btn { text-decoration: none; }
 .diff__body del { background: var(--t-red-weak); color: var(--t-red); border-radius: 4px; }
 .chip.is-blue { background: var(--t-blue-weak); color: var(--t-blue); text-decoration: none; }
 .wrap { white-space: normal !important; overflow: visible !important; }
+/* F-11 빠른 검토 */
+.scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 20px; margin: 12px 0 4px; }
+.score { display: flex; flex-direction: column; gap: 4px; }
+.score__bar { height: 6px; background: var(--t-gray100); border-radius: 3px; overflow: hidden; }
+.score__bar i { display: block; height: 100%; background: var(--t-blue); }
+.score__bar i.is-low { background: var(--t-orange); }
+.issue { align-items: flex-start; }
+.issue__fix { color: var(--t-blue); }
