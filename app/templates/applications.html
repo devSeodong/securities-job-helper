@@ -70,5 +70,14 @@
   </ul>
 </section>
 {% endif %}
+{% else %}
+<section class="card empty">
+  <ol class="emptysteps">
+    <li><b>1</b><span>오늘의 공고에서 공고를 넣어요</span></li>
+    <li><b>2</b><span>자소서를 쓰거나 양식을 채워요</span></li>
+    <li><b>3</b><span>「제출했어요」를 누르면 여기서 마감·발표를 챙겨요</span></li>
+  </ol>
+  <a class="btn btn--primary" href="/">공고 보러 가기</a>
+</section>
 {% endif %}
 {% endblock %}

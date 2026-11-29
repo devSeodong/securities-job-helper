@@ -16,10 +16,10 @@
 </section>
 {% endif %}
 
-<div class="qlayout">
+<div class="qlayout{% if not v.postings %} qlayout--empty{% endif %}">
+  {% if v.postings %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">공고</h2></div>
-    {% if v.postings %}
     <ul class="rows">
       {% for p in v.postings %}
       <li><a class="item" href="/postings/{{ p.id }}">
@@ -35,10 +35,8 @@
       </a></li>
       {% endfor %}
     </ul>
-    {% else %}
-    <p class="muted">아직 넣은 공고가 없어요. 옆에서 공고 주소나 본문을 넣어 주세요.</p>
-    {% endif %}
   </section>
+  {% endif %}
 
   <section class="card">
     <div class="card__head"><h2 class="card__title">공고 넣기</h2></div>

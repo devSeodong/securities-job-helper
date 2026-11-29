@@ -110,7 +110,7 @@ def test_materials_page_links_to_questions(client, tmp_path):
     read_folder(db, folder)
     set_setting(db, "materials.folder", str(folder))
     add_exp(db)
-    assert "빈 칸 질문 2개" in client.get("/materials").text
+    assert "채울 칸</span><b>2" in client.get("/materials").text
     assert "질문 2개에 답하러 가기" in client.get("/experiences").text
 
 

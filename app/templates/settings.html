@@ -72,14 +72,13 @@
 
 <div class="setgrid__col">
 <section class="card" id="collect">
-  <div class="card__head"><h2 class="card__title">공고 모으기</h2></div>
-  <p class="muted small">공고 자동 수집은 다음 작업에서 붙여요. 그때 이 설정대로 모아요.</p>
-  {{ toggle("collect.sites", collect["collect.sites"], "채용 사이트 · RSS", "약관을 확인한 곳만") }}
-  {{ toggle("collect.company_pages", collect["collect.company_pages"], "증권사 채용 페이지", "약관을 확인한 곳만") }}
-  {{ toggle("collect.cafe", collect["collect.cafe"], "네이버 카페 공개 후기", "공개 검색 결과의 링크만 모아요") }}
-  <h3 class="card__sub">언제 모을까요?</h3>
-  <div class="chips">{% for k, label in collect_times %}<form method="post" action="/settings/chip"><input type="hidden" name="group" value="times"><button class="pill{% if k in collect['collect.times'] %} is-on{% endif %}" name="value" value="{{ k }}">{{ label }}</button></form>{% endfor %}</div>
-  <h3 class="card__sub">관심 직무</h3>
+  <div class="card__head"><h2 class="card__title">공고·관심 직무</h2></div>
+  <p class="muted small">공고 모음 사이트는 약관이 프로그램 수집을 막아서, 앱이 저절로 모으지 않아요. 「오늘의 공고」에서 공고 찾는 창을 열고 보고 있는 공고를 한 건씩 저장해요.</p>
+  <form method="post" action="/settings/collect-start" class="apstep__row">
+    <input class="input" name="url" value="{{ start_url }}" placeholder="https://linkareer.com/list/recruit" aria-label="공고 찾는 창 시작 주소">
+    <button class="btn btn--weak" type="submit">시작 주소 저장</button>
+  </form>
+  <h3 class="card__sub">관심 직무 <span class="muted small">「내 경험」에서 직무별로 더 필요한 경험을 알려 줘요</span></h3>
   <div class="chips">{% for j in collect_jobs %}<form method="post" action="/settings/chip"><input type="hidden" name="group" value="jobs"><button class="pill{% if j in collect['collect.jobs'] %} is-on{% endif %}" name="value" value="{{ j }}">{{ j }}</button></form>{% endfor %}</div>
 </section>
 
