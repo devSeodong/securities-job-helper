@@ -97,7 +97,43 @@ def decode_html(r: httpx.Response) -> str:
     return r.content.decode("utf-8", "replace")
 
 
-def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None) -> Fetched:
+def render_html(url: str) -> str:
+    """스크립트로 그리는 화면(채용 솔루션 페이지 등)을 화면 없는 크롬으로 한 번 그려 HTML 을 돌려준다.
+    동생 PC 에 깔린 크롬 → 엣지 → Playwright 번들 순. 로그인·캡차는 건드리지 않는다."""
+    import os
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = None
+        if exe := os.environ.get("SJH_CHROME"):
+            b = p.chromium.launch(executable_path=exe, headless=True)
+        else:
+            for ch in ("chrome", "msedge", None):
+                try:
+                    b = p.chromium.launch(channel=ch, headless=True) if ch else p.chromium.launch(headless=True)
+                    break
+                except Exception:
+                    continue
+        if b is None:
+            raise FetchError("화면을 그릴 크롬을 찾지 못했어요.")
+        try:
+            page = b.new_page(user_agent=UA)
+            page.goto(url, wait_until="networkidle", timeout=30000)
+            return page.content()
+        finally:
+            b.close()
+
+
+RENDER = render_html   # 테스트는 끈다(conftest)
+
+
+def _parse(html: str):
+    return lhtml.fromstring(re.sub(r"^\s*<\?xml[^>]*>", "", html) or "<html></html>")
+
+
+def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None, render="default") -> Fetched:
+    """글이 거의 없으면 ① 화면 없는 크롬으로 그려 다시 읽고 ② 그래도 짧으면 본문 이미지를 글자 인식."""
+    if render == "default":
+        render = RENDER if transport is None else None
     try:
         with httpx.Client(timeout=20, follow_redirects=True, transport=transport, headers={"User-Agent": UA}) as c:
             r = c.get(url)
@@ -105,10 +141,19 @@ def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None) -> F
                 raise FetchError("이 공고 페이지는 로그인이 필요하거나 앱이 읽는 걸 막고 있어요. 공고 본문을 복사해 붙여 넣어 주세요.")
             if r.status_code >= 400:
                 raise FetchError(f"공고 페이지를 열지 못했어요({r.status_code}). 주소를 확인하거나 본문을 붙여 넣어 주세요.")
-            doc = lhtml.fromstring(re.sub(r"^\s*<\?xml[^>]*>", "", decode_html(r)) or "<html></html>")
+            doc = _parse(decode_html(r))
             title = (doc.findtext(".//title") or "").strip()
             images = _image_urls(doc, str(r.url))
             text = html_to_text(doc)
+            if len(text) < MIN_TEXT and render is not None:
+                try:
+                    doc2 = _parse(render(str(r.url)))
+                    title = (doc2.findtext(".//title") or "").strip() or title
+                    images = _image_urls(doc2, str(r.url)) or images
+                    text2 = html_to_text(doc2)
+                    text = text2 if len(text2) > len(text) else text
+                except Exception:   # 크롬이 없거나 막힌 경우: 이미지 글자 인식으로 넘어간다
+                    pass
             ocr_used = False
             if len(text) < MIN_TEXT and ocr is not None and images:
                 parts = []

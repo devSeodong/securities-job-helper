@@ -192,6 +192,32 @@ def test_save_posting_from_browser(client, tmp_path, sess):
         srv.shutdown()
 
 
+def test_new_tab_links_open_in_same_tab(sess, tmp_path):
+    target = tmp_path / "post.html"
+    target.write_text("<html><body>공고 본문</body></html>", encoding="utf-8")
+    lst = tmp_path / "list.html"
+    lst.write_text(f'<html><body><input name=q><a id=go href="{target.as_uri()}" target="_blank">공고</a></body></html>',
+                   encoding="utf-8")
+    form = tmp_path / "form.html"
+    form.write_text(f'<html><body><textarea></textarea><a id=go href="{target.as_uri()}" target="_blank">약관</a></body></html>',
+                    encoding="utf-8")
+
+    def click(url):
+        def go(ctx):
+            browser.same_tab(ctx)   # 테스트 창은 Session 이 아니라 직접 띄워서 여기서 붙인다
+            for extra in ctx.pages[1:]:
+                extra.close()
+            pg = ctx.pages[0]
+            pg.goto(url)
+            pg.click("#go")
+            pg.wait_for_timeout(500)
+            return len(ctx.pages), pg.url
+        return sess.call(go)
+
+    n, url = click(lst.as_uri())
+    assert n == 1 and url.endswith("post.html")           # 공고 목록: 같은 탭에서 열림
+    n, url = click(form.as_uri())
+    assert n == 2 and url.endswith("form.html")           # 쓰던 칸이 있는 화면: 그대로 새 탭
 def test_missing_playwright_message(client):
     class NoTool:
         def call(self, fn, timeout=60):

@@ -25,3 +25,10 @@ def client(paths, monkeypatch):
     with TestClient(create_app(paths, watch=False)) as c:
         yield c
     jobs.JOBS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_render(monkeypatch):
+    """공고 읽기의 「화면 없는 크롬으로 그려 보기」는 테스트에서 끈다(필요한 테스트만 켠다)."""
+    from app.services.postings import fetch
+    monkeypatch.setattr(fetch, "RENDER", None)
