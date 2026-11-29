@@ -71,6 +71,7 @@ def progress(request: Request) -> dict:
     from app.services.ledger.update import PROGRESS as LEDGER
     watch = request.app.state.watcher.state()
     jobs = []
+    finished = []
 
     def eta(p: dict) -> int | None:
         if p["done"] < 1 or not p.get("started"):
@@ -87,4 +88,13 @@ def progress(request: Request) -> dict:
     elif watch.get("ledger") == "waiting":
         jobs.append({"kind": "ledger", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
                      "detail": "", "eta": None, "unit": ""})
-    return {"jobs": jobs}
+    from app.services import jobs as bg
+    for j in bg.visible():
+        elapsed = round((j["finished"] or time.time()) - j["started"])
+        if not j["done"]:
+            jobs.append({"kind": "job", "key": j["key"], "label": j["label"], "done": 0, "total": 0,
+                         "detail": f"{elapsed}초 지났어요" + (f" · {j['hint']}" if j["hint"] else ""),
+                         "eta": None, "unit": ""})
+        else:
+            finished.append({"id": f"{j['key']}@{j['started']}", "key": j["key"], "ok": not j["error"], "text": j["error"] or j["message"] or "끝났어요."})
+    return {"jobs": jobs, "finished": finished}

@@ -24,21 +24,26 @@ def experiences_page(request: Request):
     flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(request, "experiences.html", {
         "nav": NAV, "page": nav_page("/experiences"), "ledger": ledger_view(conn), "gaps": gaps.view(conn),
-        "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
+        "watch": request.app.state.watcher.state(), "busy_jobs": _busy(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
     })
 
 
 @router.post("/experiences/gaps/{job}")
-async def job_gaps(request: Request, job: str):
-    """관심 직무 하나에 AI 1번."""
+def job_gaps(request: Request, job: str):
+    """관심 직무 하나에 AI 1번. 뒤에서 돌려서 다른 화면으로 가도 계속된다."""
+    from app.services import jobs as bg
     if job not in gaps.jobs(request.app.state.db):
         return RedirectResponse("/experiences", status_code=303)
-    try:
-        await run_in_threadpool(gaps.analyze, request.app.state.db, job)
-        request.app.state.flash = f"{job} 직무에 맞춰 살펴봤어요."
-    except (LLMError, ValueError) as e:
-        request.app.state.flash = str(e)
+
+    def work(conn):
+        gaps.analyze(conn, job)
+        return f"{job} 직무에 더 필요한 경험을 살펴봤어요."
+
+    started = bg.start(f"gaps:{job}", f"AI가 {job} 직무에 더 필요한 경험을 살펴보고 있어요",
+                       request.app.state.paths.db_path, work, hint="보통 30초~1분 걸려요")
+    request.app.state.flash = (f"{job} 직무를 살펴보기 시작했어요. 다른 화면으로 가도 계속돼요." if started
+                               else f"{job} 직무는 이미 살펴보고 있어요.")
     return RedirectResponse(f"/experiences#gap-{job}", status_code=303)
 
 
@@ -94,3 +99,8 @@ async def export_notion(request: Request):
 def _eq_open(conn) -> int:
     from app.routes.materials import eq_open
     return eq_open(conn)
+
+
+def _busy() -> set[str]:
+    from app.services import jobs as bg
+    return {j["key"] for j in bg.visible() if not j["done"]}

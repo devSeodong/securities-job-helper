@@ -31,7 +31,7 @@
 - AI 사용량(`app/services/llm/usage.py`, F-19, T-08): 구독이라 원 대신 이번 달 호출 수로 한도. 캐시로 다시 쓴 답은 안 셈. `complete_json` 과 15인 심사 시작 전에 `usage.check`. 80% 넘으면 15인 심사는 막음(설정). 15인 심사는 보내기 전 미리 보기(설정)
 - 설정·백업(F-21, T-08): 백업은 데이터 폴더의 DB(SQLite backup API)·outputs·forms·profile 을 `backups/백업_*.zip` 으로, 최근 10개. 폴더 고르기는 그 PC 의 기본 창(`app/services/pick.py`: 윈도우 PowerShell, 맥 osascript)
 - `app/static/app.css` 토스풍 토큰. 피그마 변수 이름과 맞춘다
-- 진행 표시(`app/static/app.js`, 모든 화면): 위쪽 막대는 `/progress`(폴더 읽기 `pipeline.PROGRESS`·경험 장부 `ledger.update.PROGRESS`, 몇 번째/전체·남은 시간 어림)를 2초마다 묻는다. POST 버튼은 누르면 막히고, 주소 모양(`HINTS`)으로 「AI가 … 하고 있어요 · n초 지났어요 · 보통 걸리는 시간」을 띄운다. 새 오래 걸리는 버튼을 만들면 `HINTS` 에 한 줄 더한다. 경험 장부는 AI 를 부른 갱신마다 설정 `ledger.last_run`(시각·새 경험·보강·파일)에 남겨 「마지막 갱신 오늘 오후 7:12」와 카드의 「최근 갱신」으로 보여 준다
+- 진행 표시(`app/static/app.js`, 모든 화면): 위쪽 막대는 `/progress`(폴더 읽기 `pipeline.PROGRESS`·경험 장부 `ledger.update.PROGRESS`, 몇 번째/전체·남은 시간 어림)를 2초마다 묻는다. POST 버튼은 누르면 막히고, 주소 모양(`HINTS`)으로 「AI가 … 하고 있어요 · n초 지났어요 · 보통 걸리는 시간」을 띄운다. 새 오래 걸리는 버튼을 만들면 `HINTS` 에 한 줄 더한다. 경험 장부는 AI 를 부른 갱신마다 설정 `ledger.last_run`(시각·새 경험·보강·파일)에 남겨 「마지막 갱신 오늘 오후 7:12」와 카드의 「최근 갱신」으로 보여 준다. 화면을 떠나도 계속 돌아야 하는 AI 작업은 `app/services/jobs.py` `start(key, …)`로 뒤에서 돌리고(같은 key 는 한 번만, SQLite 연결 따로), `/progress` 가 도는 일과 끝난 알림을 준다. 지금은 직무별 빈 곳(`gaps:직무`)
 
 ## 지켜야 할 규칙
 

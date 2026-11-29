@@ -64,9 +64,13 @@
         <div class="gap__head">
           <p class="ask__q">{{ g.job }}</p>
           {% if exps %}
-          <form method="post" action="/experiences/gaps/{{ g.job }}">
+          {% if ("gaps:" ~ g.job) in busy_jobs %}
+          <span class="btn btn--weak btn--sm is-busy" aria-busy="true"><span class="spinner spinner--dark"></span>살펴보는 중</span>
+          {% else %}
+          <form method="post" action="/experiences/gaps/{{ g.job }}" data-nobusy>
             <button class="btn btn--weak btn--sm" type="submit">{{ "다시 살펴보기" if g.result else "살펴보기" }}</button>
           </form>
+          {% endif %}
           {% endif %}
         </div>
         {% if g.result %}

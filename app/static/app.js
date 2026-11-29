@@ -8,7 +8,8 @@
   async function poll() {
     let busy = false;
     try {
-      const { jobs } = await (await fetch("/progress", { cache: "no-store" })).json();
+      const { jobs, finished = [] } = await (await fetch("/progress", { cache: "no-store" })).json();
+      announce(finished);
       busy = jobs.length > 0;
       bar.hidden = !busy;
       bar.innerHTML = jobs.map(j => {
@@ -23,6 +24,25 @@
     } catch (_) { /* 앱이 꺼졌으면 조용히 */ }
     wasBusy = busy;
     setTimeout(poll, busy ? 2000 : 10000);
+  }
+  // 뒤에서 돌던 AI 작업이 끝나면 어느 화면에 있든 한 번 알려 준다
+  const seen = (() => { try { return JSON.parse(sessionStorage.getItem("jobs:seen") || "[]"); } catch (_) { return []; } })();
+  let first = true;
+  function announce(list) {
+    for (const f of list) {
+      if (seen.includes(f.id)) continue;
+      seen.push(f.id);
+      if (first) continue;   // 화면을 연 순간 이미 끝나 있던 일은 화면에 결과가 있으니 넘어간다
+      const el = document.createElement("div");
+      el.className = "done-toast" + (f.ok ? "" : " is-error");
+      el.textContent = f.text.replace(/[<>]/g, "");
+      el.addEventListener("click", () => el.remove());
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 8000);
+      document.dispatchEvent(new CustomEvent("job:finished", { detail: f }));
+    }
+    first = false;
+    try { sessionStorage.setItem("jobs:seen", JSON.stringify(seen.slice(-50))); } catch (_) { /* 저장이 안 돼도 괜찮다 */ }
   }
   if (bar) poll();
 

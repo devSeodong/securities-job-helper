@@ -9,7 +9,7 @@ from tests.test_ledger import setup_folder
 
 
 def test_progress_idle_is_empty(client):
-    assert client.get("/progress").json() == {"jobs": []}
+    assert client.get("/progress").json()["jobs"] == []
 
 
 def test_progress_shows_ledger_count_and_eta(client, monkeypatch):
