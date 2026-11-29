@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ g.job }} · 더 필요한 경험{% endblock %}
+{% block content %}
+<a class="back" href="/experiences">‹ 내 경험</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    {% if g.result %}
+    <h1 class="headline">{{ g.job }} 직무에 강점 <em class="num">{{ g.result.strengths|length }}개</em>, 더 채울 곳 <em class="num">{{ g.result.gaps|length }}개</em>가 보여요</h1>
+    <p class="sub">{{ g.at }} 기준{% if g.stale %} · 그 뒤로 경험 카드가 바뀌었어요{% endif %}</p>
+    {% else %}
+    <h1 class="headline">{{ g.job }} 직무는 아직 살펴보지 않았어요</h1>
+    <p class="sub">{{ g.hint }}</p>
+    {% endif %}
+  </div>
+  <div class="pagehead__actions">
+    {% if busy("gaps:" ~ g.job) %}
+    <span class="btn btn--white is-busy" data-job="gaps:{{ g.job }}" aria-busy="true"><span class="spinner spinner--dark"></span>살펴보는 중</span>
+    {% else %}
+    <form method="post" action="/experiences/gaps/{{ g.job }}"><button class="btn btn--white" type="submit">{{ "다시 살펴보기" if g.result else "살펴보기" }}</button></form>
+    {% endif %}
+  </div>
+</div>
+
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+{% if g.result %}
+{% if g.result.summary %}<section class="card"><div class="md">{{ g.result.summary|md }}</div></section>{% endif %}
+
+<div class="gapgrid">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">이미 있는 강점</h2></div>
+    {% if not g.result.strengths %}<p class="muted">아직 이 직무에 맞는 강점을 찾지 못했어요.</p>{% endif %}
+    <ol class="gapitems">
+      {% for s in g.result.strengths %}
+      <li id="s{{ loop.index }}">
+        <span class="chip is-blue">{{ s.key }}</span>
+        <p>{{ s.point }}</p>
+        {% if s.exps %}<p class="gapitems__exps">{% for x in s.exps %}<a class="chip" href="/experiences/{{ x.id }}">{{ x.title }}</a> {% endfor %}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">더 있으면 좋은 경험</h2></div>
+    {% if not g.result.gaps %}<p class="muted">크게 빠진 곳은 없어 보여요.</p>{% endif %}
+    <ol class="gapitems">
+      {% for x in g.result.gaps %}
+      <li id="g{{ loop.index }}">
+        <span class="chip is-warn">{{ x.key }}</span>
+        <p><strong>{{ x.need }}</strong></p>
+        {% if x.why %}<p class="muted">{{ x.why }}</p>{% endif %}
+        {% if x.how %}<p class="gapitems__how">지금 할 수 있는 것 · {{ x.how }}</p>{% endif %}
+        {% if x.exps %}<p class="gapitems__exps">{% for e in x.exps %}<a class="chip" href="/experiences/{{ e.id }}">{{ e.title }}</a> {% endfor %}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

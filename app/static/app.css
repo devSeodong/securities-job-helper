@@ -18,6 +18,7 @@
   --t-white: #ffffff;
   --t-radius: 20px;
   --t-radius-sm: 12px;
+  --t-page-max: 1680px;   /* 넓은 화면에서도 양옆이 너무 비지 않게 */
   --t-font: "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
 }
 
@@ -34,7 +35,7 @@ button { font: inherit; letter-spacing: inherit; }
 
 /* 상단 바 */
 .nav { background: var(--t-white); }
-.nav__inner { max-width: 1200px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 36px; height: 63px; }
+.nav__inner { max-width: var(--t-page-max); margin: 0 auto; padding: 0 32px; display: flex; align-items: center; gap: 36px; height: 63px; }
 .nav__brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 18px; color: inherit; text-decoration: none; }
 .nav__logo { width: 26px; height: 26px; border-radius: 8px; background: var(--t-blue); color: #fff; font-size: 13px; display: grid; place-items: center; }
 .nav__tabs { display: flex; gap: 4px; flex: 1; }
@@ -44,7 +45,7 @@ button { font: inherit; letter-spacing: inherit; }
 .nav__usage { color: var(--t-gray600); font-size: 14px; }
 
 /* 머리말 */
-.page { max-width: 1200px; margin: 0 auto; padding: 40px 24px 64px; }
+.page { max-width: var(--t-page-max); margin: 0 auto; padding: 40px 32px 64px; }
 .pagehead { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 20px; }
 .pagehead__text { flex: 1; min-width: 0; }
 .pagehead__actions { display: flex; gap: 8px; align-items: center; }
@@ -538,7 +539,7 @@ input.input--sm[type=number] { width: 90px; }
 
 /* 뒤에서 도는 일 진행 막대 (모든 화면 위) */
 .jobbar { background: var(--t-white); border-top: 1px solid var(--t-gray100); }
-.jobbar__row { max-width: 1200px; margin: 0 auto; padding: 10px 24px 12px; }
+.jobbar__row { max-width: var(--t-page-max); margin: 0 auto; padding: 10px 32px 12px; }
 .jobbar__row + .jobbar__row { padding-top: 0; }
 .jobbar__row p { font-size: 14px; color: var(--t-gray700); margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .jobbar__row b { color: var(--t-blue); font-weight: 700; }
@@ -559,7 +560,7 @@ input.input--sm[type=number] { width: 90px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .btn.is-busy { opacity: .55; cursor: progress; }
 [hidden] { display: none !important; }
-.cols--wide { grid-template-columns: minmax(0, 1fr) 420px; }
+.cols--wide { grid-template-columns: minmax(0, 1fr) minmax(380px, 34%); }
 @media (max-width: 960px) { .cols--wide { grid-template-columns: 1fr; } }
 .item__body small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -579,3 +580,23 @@ input.input--sm[type=number] { width: 90px; }
   box-shadow: 0 8px 24px rgba(0,0,0,.18); cursor: pointer; }
 .done-toast.is-error { background: var(--t-red); }
 .spinner--dark { width: 14px; height: 14px; border-width: 2px; border-color: rgba(49,130,246,.25); border-top-color: var(--t-blue); margin-right: 6px; }
+
+/* 직무별 더 필요한 경험: 목록은 키워드 칩, 자세한 건 상세 화면 */
+.gap__summary { font-size: 14px; color: var(--t-gray700); margin: 6px 0 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gap__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.gap__label { font-size: 12px; font-weight: 700; color: var(--t-gray500); width: 44px; flex: none; }
+.gap__chips .chip { text-decoration: none; }
+.chip.is-warn { background: var(--t-orange-weak); color: #c76a00; text-decoration: none; }
+.gap__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.gap__more { font-size: 13px; font-weight: 600; color: var(--t-blue); text-decoration: none; }
+.gapgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.gapgrid > .card { margin-top: 0; }
+@media (max-width: 960px) { .gapgrid { grid-template-columns: 1fr; } }
+.gapitems { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.gapitems li { padding: 14px 0; border-top: 1px solid var(--t-gray100); display: flex; flex-direction: column; gap: 6px; scroll-margin-top: 80px; }
+.gapitems li:first-child { border-top: 0; padding-top: 4px; }
+.gapitems li:target { background: var(--t-blue-weak); border-radius: 12px; padding-left: 12px; padding-right: 12px; }
+.gapitems .chip { align-self: flex-start; }
+.gapitems__how { font-size: 14px; color: var(--t-gray700); background: var(--t-gray50); padding: 8px 12px; border-radius: 10px; }
+.gapitems__exps { display: flex; flex-wrap: wrap; gap: 6px; }
+.gapitems__exps .chip { text-decoration: none; }

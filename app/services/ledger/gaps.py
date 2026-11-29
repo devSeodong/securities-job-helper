@@ -14,7 +14,7 @@ import sqlite3
 from app.db.settings import get_setting
 from app.services.llm.client import complete_json, pick_provider
 
-VERSION = "gaps-v1"
+VERSION = "gaps-v2"   # v2: 화면 키워드(key)·한 문장 총평
 DEFAULT_JOBS = ["리서치", "IB", "리스크"]
 
 JOB_HINT = {
@@ -52,11 +52,13 @@ def build_prompt(job: str, cards: list[tuple[int, str]]) -> str:
 2. 이 직무에서 보통 기대하지만 장부에 없거나 약한 경험을 골라. 왜 필요한지, 지금부터 할 수 있는 방법(자격증·공모전·스터디·활동 등)을 구체적으로 적어.
    장부에 있는데 표현만 약한 것이면 「이미 있는 경험을 이렇게 다시 정리해 보세요」로 적고 그 경험 번호를 붙여.
 3. 장부에 없는 사실을 지어내지 마. 해요체로 짧게 써.
+4. 항목마다 화면에 칩으로 보일 key 를 붙여. 명사형 키워드, 띄어쓰기 포함 12자 이내(예: 「밸류에이션 실습」 「CFA 레벨1」).
+5. summary 는 한 문장, 60자 이내.
 
 답은 아래 모양의 JSON 하나만 보내. 설명은 쓰지 마.
 {{"summary": "한두 문장 총평",
-  "strengths": [{{"point": "", "exp": ["E3"]}}],
-  "gaps": [{{"need": "", "why": "", "how": "", "exp": []}}]}}
+  "strengths": [{{"key": "", "point": "", "exp": ["E3"]}}],
+  "gaps": [{{"key": "", "need": "", "why": "", "how": "", "exp": []}}]}}
 
 경험 장부
 {body}"""
@@ -83,6 +85,18 @@ def analyze(conn: sqlite3.Connection, job: str, provider=None) -> dict:
     return result
 
 
+def short_key(text: str, limit: int = 14) -> str:
+    """칩에 들어갈 짧은 이름. v1 결과처럼 key 가 없으면 문장 앞부분을 끊어 쓴다."""
+    import re
+    t = re.split(r"[.,·:(]|(?:을|를|이|가|은|는|에서|으로|로) ", text.strip(), maxsplit=1)[0].strip()
+    t = t or text.strip()
+    return t if len(t) <= limit else t[:limit - 1] + "…"
+
+
+def detail(conn: sqlite3.Connection, job: str) -> dict | None:
+    return next((g for g in view(conn) if g["job"] == job), None)
+
+
 def view(conn: sqlite3.Connection) -> list[dict]:
     now = ledger_hash(conn)
     titles = {f"E{i}": t for i, t in conn.execute("SELECT id, title FROM experiences")}
@@ -95,6 +109,7 @@ def view(conn: sqlite3.Connection) -> list[dict]:
             res = json.loads(r[2])
             for x in res["strengths"] + res["gaps"]:
                 x["exps"] = [{"ref": e, "id": e[1:], "title": titles[e]} for e in x.get("exp") or [] if e in titles]
+                x["key"] = short_key(x.get("key") or x.get("point") or x.get("need") or "")
             item.update(result=res, stale=r[1] != now, at=r[3][:16])
         out.append(item)
     return out

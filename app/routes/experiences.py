@@ -59,6 +59,17 @@ async def refresh(request: Request):
     return RedirectResponse("/experiences", status_code=303)
 
 
+@router.get("/experiences/gaps/{job}", response_class=HTMLResponse)
+def gap_detail(request: Request, job: str):
+    """직무 하나의 강점·더 필요한 경험 자세히. 목록 화면에는 키워드만 둔다."""
+    g = gaps.detail(request.app.state.db, job)
+    if g is None:
+        return RedirectResponse("/experiences", status_code=303)
+    flash, request.app.state.flash = request.app.state.flash, None
+    return templates.TemplateResponse(request, "gap_detail.html",
+                                      {"nav": NAV, "page": nav_page("/experiences"), "g": g, "message": flash})
+
+
 @router.get("/experiences/{exp_id}", response_class=HTMLResponse)
 def detail(request: Request, exp_id: int):
     e = experience_detail(request.app.state.db, exp_id)

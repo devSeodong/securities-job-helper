@@ -79,3 +79,20 @@ def test_gaps_button_runs_in_background(client, monkeypatch):
     assert {g["job"]: g for g in gaps.view(db)}["리서치"]["result"]
     assert len(llm.prompts) == 1
     bg.JOBS.clear()
+
+
+def test_list_shows_keywords_and_detail_page(client, monkeypatch):
+    db = client.app.state.db
+    _exp(db)
+    gaps.analyze(db, "리서치", provider=FakeGapLLM())
+    r = client.get("/experiences")
+    assert 'href="/experiences/gaps/리서치#g1"' in r.text and "자세히 보기" in r.text
+    assert "RA 업무" not in r.text                      # 이유·방법 같은 긴 글은 상세에만
+    d = client.get("/experiences/gaps/리서치")
+    assert "RA 업무" in d.text and "공모전 참가" in d.text and "투자동아리 기업분석" in d.text
+    assert client.get("/experiences/gaps/없는직무", follow_redirects=False).status_code == 303
+
+
+def test_short_key():
+    assert gaps.short_key("기업 분석 보고서를 써 본 경험") == "기업 분석 보고서"
+    assert len(gaps.short_key("아주아주아주아주아주아주긴키워드입니다")) == 14
