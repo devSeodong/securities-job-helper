@@ -1,0 +1,204 @@
+"""F-12·F-13 15인 모의 심사. 가짜 AI 만 쓴다."""
+
+import json
+import re
+import threading
+
+import pytest
+
+from app.services.llm.providers import LLMError, Reply
+from app.services.postings import essays, store
+from app.services.review import panel
+from tests.test_postings import CardLLM
+
+ANSWER = "보고서를 맡았습니다. 열심히 했습니다."
+
+
+class PanelLLM:
+    """심사위원 번호에 따라 다른 지적을 내는 가짜. 프롬프트 종류는 지시문으로 가른다."""
+
+    def __init__(self, name, fail_seats=()):
+        self.name, self.model = name, f"{name}-fake"
+        self.prompts, self.fail_seats = [], set(fail_seats)
+        self.lock = threading.Lock()
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        with self.lock:
+            self.prompts.append(prompt)
+        seat = int(re.search(r"심사위원 (\d+)번이고", prompt).group(1)) if "심사위원 " in prompt and "번이고" in prompt else 0
+        if "혼자 읽고" in prompt:
+            if seat in self.fail_seats:
+                raise LLMError("사용 한도에 닿았어요.")
+            if seat % 5 == 0:
+                out = {"issues": []}
+            elif seat % 2:
+                out = {"issues": [{"title": "구체성 부족", "quote": "열심히 했습니다", "severity": "high",
+                                   "reason": "무엇을 했는지 없어요", "need_info": "보고서를 몇 명이 봤나요?" if seat == 1 else None},
+                                  {"title": "바꿔 옮김", "quote": "AI가 지어낸 구절", "severity": "low", "reason": "인용이 틀림"}]}
+            else:
+                out = {"issues": [{"title": "역할 불분명", "quote": "보고서를 맡았습니다.", "severity": "mid",
+                                   "reason": "무슨 역할인지 몰라요", "need_info": None}]}
+        elif "다시 봐" in prompt:
+            ids = [int(x) for x in re.findall(r"^#(\d+) ", prompt, re.M)]
+            out = {"answers": []}
+            for i in ids:
+                line = next(ln for ln in prompt.splitlines() if ln.startswith(f"#{i} "))
+                if "보고서를 맡았습니다" in line:
+                    out["answers"].append({"issue": i, "stance": "rebut", "quote": "역할: 밸류에이션 담당", "text": "카드에 역할이 있어요."})
+                elif "열심히" in line:
+                    out["answers"].append({"issue": i, "stance": "agree", "quote": "", "text": "맞아요."})
+                else:
+                    out["answers"].append({"issue": i, "stance": "rebut", "quote": "카드에 없는 근거", "text": "아니에요."})
+        elif "고친 문장을 제안" in prompt:
+            ids = [int(x) for x in re.findall(r"^#(\d+) ", prompt, re.M)]
+            out = {"fixes": [{"issue": i, "fix": "비교기업 12곳의 PER 을 정리했습니다.", "need_info": None} for i in ids],
+                   "interview": ["왜 PER 을 골랐나요?", "12곳은 어떻게 골랐나요?"]}
+        else:
+            raise AssertionError(prompt[:200])
+        return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=100, output_tokens=40)
+
+
+def _setup(db):
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 채용 " * 10, provider=CardLLM())
+    db.execute("INSERT INTO experiences(id, title, card_text) VALUES (1, '투자동아리 기업분석', '역할: 밸류에이션 담당 / 결과: 보고서')")
+    db.commit()
+    qid = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+    essays.save(db, pid, qid, ANSWER, [1])
+    return pid, qid
+
+
+@pytest.fixture
+def two():
+    return {"claude": PanelLLM("claude"), "gemini": PanelLLM("gemini")}
+
+
+def test_panel_four_rounds(db, two):
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    assert r["new"]
+    panel.run(db, r["id"], two, workers=4)
+    v = panel.view(db, r["id"])
+    assert v["status"] == "done"
+    assert [s["model"] for s in v["seats"]].count("claude") == 8 and len(v["seats"]) == 15
+
+    # 15석이 같은 앞부분을 받고, 역할 지시만 다르다
+    solos = [p for llm in two.values() for p in llm.prompts if "혼자 읽고" in p]
+    assert len(solos) == 15 and len({p.split("\n---\n")[0] for p in solos}) == 1
+
+    # 같은 구절끼리 묶고, 답에 없는 인용(바꿔 옮김)은 구절 없이 지적만 남는다
+    by_title = {i["title"]: i for i in v["issues"]}
+    assert set(by_title) == {"구체성 부족", "역할 불분명", "바꿔 옮김"}
+    assert by_title["구체성 부족"]["quote"] == "열심히 했습니다" and len(by_title["구체성 부족"]["raised_by"]) == 6
+    assert by_title["바꿔 옮김"]["quote"] is None
+
+    # 근거 구절을 단 반박 → 풀림, 동의만 → 남김, 카드에 없는 근거로 반박 → 일부
+    assert by_title["역할 불분명"]["status"] == "resolved"
+    assert by_title["구체성 부족"]["status"] == "kept"
+    assert by_title["바꿔 옮김"]["status"] == "partly"
+    # 반박은 지적한 사람과 다른 모델이 맡는다(두 모델이 연결돼 있으면)
+    # (짝수 자리는 모두 Gemini 라서 「역할 불분명」은 Claude 둘이 반박한다)
+    assert [rb["model"] for rb in by_title["역할 불분명"]["rebuts"]] == ["claude", "claude"]
+
+    # 남은 지적만 고친 문장, 사실이 더 필요하면 질문
+    kept = by_title["구체성 부족"]
+    assert kept["suggestion_after"].startswith("비교기업") and kept["question_id"]
+    assert db.execute("SELECT text FROM questions WHERE id = ?", (kept["question_id"],)).fetchone()[0] == "보고서를 몇 명이 봤나요?"
+    assert by_title["역할 불분명"]["suggestion_after"] is None
+    assert v["result"]["interview"][0] == "왜 PER 을 골랐나요?" and v["result"]["clean"] == 3
+
+    # 이벤트는 네 단계 순서로 빠짐없이 쌓인다(실시간 화면은 이걸 다시 튼다)
+    evs = panel.events(db, r["id"])
+    assert [e["seq"] for e in evs] == list(range(1, len(evs) + 1))
+    assert [e["round"] for e in evs] == sorted(e["round"] for e in evs)
+    assert {e["kind"] for e in evs} >= {"system", "raise", "rebut", "counter", "verdict"}
+    assert panel.events(db, r["id"], after=len(evs) - 1)[0]["text"].startswith("심사를 마쳤어요")
+
+
+def test_panel_reuses_and_survives_failures(db):
+    pid, qid = _setup(db)
+    llms = {"claude": PanelLLM("claude", fail_seats={2, 4})}
+    r = panel.start(db, pid, qid, llms)
+    panel.run(db, r["id"], llms)
+    v = panel.view(db, r["id"])
+    assert v["status"] == "done" and v["result"]["answered"] == 13
+    assert sum("답을 받지 못했어요" in e["text"] for e in panel.events(db, r["id"])) == 2
+    n = len(llms["claude"].prompts)
+    # 같은 답·같은 자리면 지난 심사를 돌려준다
+    assert panel.start(db, pid, qid, llms) == {"id": r["id"], "new": False}
+    # 글이 바뀌면 새 심사
+    essays.save(db, pid, qid, ANSWER + " 끝까지 했습니다.", [1])
+    r2 = panel.start(db, pid, qid, llms)
+    assert r2["new"] and r2["id"] != r["id"]
+    # 멈춘 심사는 다시 누르면 새로 돌린다
+    db.execute("UPDATE reviews SET status = 'failed' WHERE id = ?", (r2["id"],))
+    llms["claude"].fail_seats = set()
+    r3 = panel.start(db, pid, qid, llms)
+    panel.run(db, r3["id"], llms)
+    assert panel.status(db, r3["id"]) == "done"
+    # 같은 입력을 다시 돌려도 AI 답은 캐시에서 쓴다
+    db.execute("UPDATE reviews SET status = 'failed' WHERE id = ?", (r3["id"],))
+    before = len(llms["claude"].prompts)
+    r4 = panel.start(db, pid, qid, llms)
+    panel.run(db, r4["id"], llms)
+    assert len(llms["claude"].prompts) == before and panel.view(db, r4["id"])["result"]["calls"] == 0
+
+
+def test_panel_all_fail_and_no_ai(db):
+    pid, qid = _setup(db)
+    with pytest.raises(ValueError):
+        panel.start(db, pid, qid, {})
+    llms = {"gemini": PanelLLM("gemini", fail_seats=set(range(1, 16)))}
+    r = panel.start(db, pid, qid, llms)
+    with pytest.raises(LLMError):
+        panel.run(db, r["id"], llms)
+    assert panel.status(db, r["id"]) == "failed"
+    # 실패한 심사는 다시 누르면 새로 시작한다
+    assert panel.start(db, pid, qid, llms)["new"]
+
+
+def test_pause_resume(db, two):
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    panel.set_paused(db, r["id"], True)
+    assert panel.status(db, r["id"]) == "paused"
+    panel.set_paused(db, r["id"], False)
+    assert panel.status(db, r["id"]) == "running"
+
+
+def test_panel_pages(client, two):
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    client.app.state.llm_providers = two
+    res = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"].endswith("/live")
+    rid = int(res.headers["location"].split("/")[2])
+    t = panel._ACTIVE.get(rid)
+    if t:
+        t.join(timeout=20)
+    assert panel.status(db, rid) == "done"
+
+    live = client.get(f"/reviews/{rid}/live")
+    assert live.status_code == 200 and "심사위원" in live.text
+    body = client.get(f"/reviews/{rid}/events").text
+    assert body.count("event: review") == len(panel.events(db, rid)) and body.rstrip().endswith('{"status": "done"}')
+    assert client.get(f"/reviews/{rid}/events?after=3").text.count("event: review") == len(panel.events(db, rid)) - 3
+
+    page = client.get(f"/reviews/{rid}")
+    assert page.status_code == 200 and "고칠 곳 2곳이 남았어요" in page.text and "반박으로 풀림" in page.text
+    editor = client.get(f"/postings/{pid}/essays/{qid}")
+    assert "15인 심사" in editor.text and f"/reviews/{rid}" in editor.text
+
+    iid = next(i["id"] for i in panel.view(db, rid)["left"] if i["quote"])
+    res = client.post(f"/reviews/{rid}/issues/{iid}/apply", follow_redirects=False)
+    assert res.status_code == 303
+    cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
+    assert "비교기업 12곳" in cur
+    assert "고칠 곳 1곳이 남았어요" in client.get(f"/reviews/{rid}").text
+
+    # 로그인된 AI 가 없으면 편집기로 돌아가 안내한다
+    client.app.state.llm_providers = {}
+    res = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)
+    assert res.headers["location"] == f"/postings/{pid}/essays/{qid}"

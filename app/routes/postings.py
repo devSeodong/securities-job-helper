@@ -10,7 +10,7 @@ from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
 from app.services.llm.providers import LLMError
 from app.services.postings import draft, essays, store
-from app.services.review import quick
+from app.services.review import panel, quick
 from app.services.postings.fetch import FetchError
 
 router = APIRouter()
@@ -123,6 +123,7 @@ def essay_page(request: Request, pid: int, qid: int):
     try:
         v = essays.editor(request.app.state.db, pid, qid)
         v["review"] = quick.latest(request.app.state.db, qid)
+        v["panel"] = panel.latest_for(request.app.state.db, qid)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))

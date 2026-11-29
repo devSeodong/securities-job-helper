@@ -18,7 +18,8 @@
       </span></div>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions"><button class="btn btn--primary" type="submit">저장</button>
-      {% if v.current %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>{% endif %}
+      {% if v.current %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>
+      <button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사</button>{% endif %}
       <button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
     <p class="muted">AI 초안은 경험 카드와 동생 답에 있는 사실로만 써요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.</p>
@@ -51,6 +52,16 @@
     <h3 class="card__sub">면접에서 나올 꼬리 질문</h3>
     <ul class="bullets">{% for x in rv.result.interview %}<li>{{ x }}</li>{% endfor %}</ul>
     {% endif %}
+  </section>
+  {% endif %}
+
+  {% set pv = v.panel %}
+  {% if pv %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">15인 심사 · {{ pv.version }}번째 버전</h2>
+      {% if pv.status == "done" %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}">결과 보기</a>
+      {% elif pv.status in ("running", "queued", "paused") %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}/live">진행 보기</a>{% endif %}</div>
+    <p class="muted">{% if pv.status == "done" %}고칠 곳 {{ pv.left }}곳이 남았어요.{% elif pv.status == "failed" %}지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.{% else %}심사하고 있어요.{% endif %}</p>
   </section>
   {% endif %}
 

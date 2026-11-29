@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}15인 심사 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block content %}
+<a class="back" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">‹ {{ v.company or "공고" }} · {{ v.no }}번 문항</a>
+<div class="pagehead"><div class="pagehead__text">
+  <h1 class="headline" id="headline">{{ page.headline }}</h1>
+  <p class="sub">{{ v.version }}번째 버전을 심사위원 {{ v.seats|length }}명이 읽어요. 같은 곳을 짚은 지적은 묶고, 다른 모델이 반박해 봐요.</p>
+</div>
+<div class="pagehead__actions" id="controls">
+  {% if v.status in ("running", "queued") %}<form method="post" action="/reviews/{{ v.id }}/pause"><button class="btn btn--white">잠시 멈추기</button></form>
+  {% elif v.status == "paused" %}<form method="post" action="/reviews/{{ v.id }}/resume"><button class="btn btn--primary">이어서 하기</button></form>{% endif %}
+  <a class="btn btn--primary" id="to-result" href="/reviews/{{ v.id }}" {% if v.status != "done" %}hidden{% endif %}>결과 보기</a>
+</div></div>
+{% if v.status == "failed" and v.error %}<p class="toast toast--error">{{ v.error }}</p>{% endif %}
+
+<ol class="rounds" id="rounds">
+  {% for n, label in [(1, "혼자 읽기"), (2, "지적 묶기"), (3, "반박"), (4, "판정")] %}
+  <li data-round="{{ n }}"><span>{{ n }}</span>{{ label }}</li>
+  {% endfor %}
+</ol>
+
+<div class="live">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">심사위원</h2></div>
+    <ul class="seats" id="seats">
+      {% for s in v.seats %}
+      <li class="seat seat--{{ s.model }}" data-seat="{{ s.no }}"><strong>{{ s.no }}</strong><span>{{ s.role }}</span><small>{{ s.model_label }}</small></li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">진행</h2><span class="muted" id="count"></span></div>
+    <ol class="feed" id="feed"></ol>
+  </section>
+</div>
+
+<script>
+(() => {
+  const feed = document.getElementById("feed"), rounds = document.getElementById("rounds");
+  const kindLabel = {raise: "지적", rebut: "반박", counter: "동의", verdict: "판정", system: ""};
+  let n = 0;
+  const es = new EventSource("/reviews/{{ v.id }}/events");
+  es.addEventListener("review", (m) => {
+    const e = JSON.parse(m.data);
+    rounds.querySelectorAll("li").forEach((li) => {
+      const r = +li.dataset.round;
+      li.classList.toggle("is-done", r < e.round);
+      li.classList.toggle("is-on", r === e.round);
+    });
+    if (e.seat) {
+      document.querySelectorAll(".seat.is-speaking").forEach((x) => x.classList.remove("is-speaking"));
+      const s = document.querySelector(`.seat[data-seat="${e.seat}"]`);
+      if (s) s.classList.add("is-speaking", "is-spoke");
+    }
+    const li = document.createElement("li");
+    li.className = "feed__item feed__item--" + e.kind + (e.stance ? " feed__item--" + e.stance : "");
+    const who = document.createElement("strong");
+    who.textContent = e.who + (e.model_label ? " · " + e.model_label : "");
+    const tag = kindLabel[e.kind] ? `<span class="chip">${kindLabel[e.kind]}</span> ` : "";
+    li.innerHTML = tag;
+    li.appendChild(who);
+    const t = document.createElement("span"); t.className = "wrap"; t.textContent = e.text || ""; li.appendChild(t);
+    if (e.quote) { const q = document.createElement("small"); q.className = "wrap"; q.textContent = "「" + e.quote + "」"; li.appendChild(q); }
+    feed.appendChild(li);
+    n += 1; document.getElementById("count").textContent = n + "개";
+    li.scrollIntoView({block: "nearest"});
+  });
+  es.addEventListener("end", (m) => {
+    es.close();
+    const st = JSON.parse(m.data).status;
+    if (st === "done") {
+      document.getElementById("headline").textContent = "심사를 마쳤어요";
+      document.getElementById("to-result").hidden = false;
+      rounds.querySelectorAll("li").forEach((li) => { li.classList.remove("is-on"); li.classList.add("is-done"); });
+      document.querySelectorAll("#controls form").forEach((f) => f.remove());
+    } else if (st === "failed") {
+      document.getElementById("headline").textContent = "심사가 멈췄어요";
+    }
+  });
+})();
+</script>
+{% endblock %}
