@@ -269,15 +269,20 @@ async function save() {
   try {
     const res = await chrome.scripting.executeScript({
       target: { tabId: st.tabId, allFrames: true },
-      func: () => [document.title || "", document.body ? document.body.innerText : ""] });
-    let title = "", text = "";
+      // 공고 본문이 이미지인 채용 사이트가 많아서, 화면에 보이는 큰 이미지 주소도 같이 보낸다(앱이 글자 인식)
+      func: () => [document.title || "", document.body ? document.body.innerText : "",
+        [...document.images].filter((i) => i.naturalWidth >= 400 && i.naturalHeight >= 150 && i.getBoundingClientRect().width >= 300
+          && !/(logo|icon|btn|sprite|banner_s)/i.test(i.currentSrc || i.src)).map((i) => i.currentSrc || i.src)] });
+    let title = "", text = "", images = [];
     for (const fr of res) {
-      const [t, body] = fr.result || ["", ""];
+      const [t, body, imgs] = fr.result || ["", "", []];
       if (fr.frameId === 0) title = t;
       const b = (body || "").trim();
       if (b && !text.includes(b)) text += (text ? "\n\n" : "") + b;
+      for (const u of imgs || []) if (!images.includes(u)) images.push(u);
     }
-    const j = await api("/ext/posting", { url: st.url, title, text });
+    if (images.length) out.textContent = `공고 글과 이미지 ${Math.min(images.length, 6)}장을 읽고 요건을 정리하고 있어요. 1분쯤 걸릴 수 있어요.`;
+    const j = await api("/ext/posting", { url: st.url, title, text, images });
     out.textContent = j.msg + " ";
     const a = document.createElement("button");
     a.className = "link"; a.textContent = "앱에서 보기";

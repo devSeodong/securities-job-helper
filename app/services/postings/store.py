@@ -27,10 +27,10 @@ def body_hash(text: str) -> str:
 
 
 def add_posting(conn: sqlite3.Connection, url: str = "", text: str = "", ocr=None,
-                transport=None, provider=None) -> tuple[int, str]:
+                transport=None, provider=None, ocr_used: bool = False) -> tuple[int, str]:
     """(공고 id, 화면에 보일 문장). 실패하면 FetchError."""
     url, text = (url or "").strip(), (text or "").strip()
-    curl, title, ocr_used = None, "", False
+    curl, title = None, ""
     if url:
         curl = canonical(url)
         row = conn.execute("SELECT id FROM postings WHERE canonical_url = ?", (curl,)).fetchone()
@@ -214,6 +214,19 @@ def remove_essay(conn: sqlite3.Connection, pid: int, qid: int) -> bool:
     return True
 
 
+def replace_body(conn: sqlite3.Connection, pid: int, text: str, ocr_used: bool) -> bool:
+    """공고 본문을 새로 읽은 글로 바꾼다. 바뀌었으면 True(요건 카드는 부르는 쪽이 다시 만든다)."""
+    p = conn.execute("SELECT body_hash FROM postings WHERE id = ?", (pid,)).fetchone()
+    h = body_hash(text)
+    conn.execute("UPDATE postings SET fetched_at = ? WHERE id = ?", (_now(), pid))
+    changed = h != p["body_hash"]
+    if changed:
+        conn.execute("UPDATE postings SET body_text = ?, body_hash = ?, changed_at = ?, ocr_used = ? WHERE id = ?",
+                     (text, h, _now(), int(ocr_used), pid))
+    conn.commit()
+    return changed
+
+
 def refresh(conn: sqlite3.Connection, pid: int, ocr=None, transport=None, provider=None) -> str:
     """주소로 넣은 공고를 다시 읽는다. 본문이 바뀌었으면 표시하고 요건 카드를 다시 만든다."""
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
@@ -223,13 +236,7 @@ def refresh(conn: sqlite3.Connection, pid: int, ocr=None, transport=None, provid
         made = make_card(conn, pid, provider)
         return "요건 카드를 만들었어요." if made else (p["card_error"] or "요건 카드를 만들지 못했어요.")
     f = fetch(p["canonical_url"], ocr=ocr, transport=transport)
-    h = body_hash(f.text)
-    conn.execute("UPDATE postings SET fetched_at = ? WHERE id = ?", (_now(), pid))
-    changed = h != p["body_hash"]
-    if changed:
-        conn.execute("UPDATE postings SET body_text = ?, body_hash = ?, changed_at = ?, ocr_used = ? WHERE id = ?",
-                     (f.text, h, _now(), int(f.ocr_used), pid))
-    conn.commit()
+    changed = replace_body(conn, pid, f.text, f.ocr_used)
     made = make_card(conn, pid, provider)
     if changed:
         return "공고 내용이 바뀌어서 요건 카드를 다시 만들었어요." if made else "공고 내용이 바뀌었어요. 요건 카드는 AI 연결 뒤 다시 만들 수 있어요."

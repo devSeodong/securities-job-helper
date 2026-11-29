@@ -18,6 +18,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 MIN_TEXT = 200          # 이보다 짧으면 공고 본문을 못 읽은 것으로 본다(메뉴만 있는 화면, 이미지 공고)
 MAX_IMAGES = 6
 MIN_IMAGE_BYTES = 15_000
+OCR_TEXT_MAX = 3000     # 글이 이보다 적고 본문 이미지가 있으면 이미지도 읽는다(옆 메뉴 글만 있고 공고 본문은 이미지인 화면)
 BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "table", "dt", "dd"}
 DROP_TAGS = ("script", "style", "noscript", "svg", "iframe", "form", "button", "select")
 
@@ -130,6 +131,26 @@ def _parse(html: str):
     return lhtml.fromstring(re.sub(r"^\s*<\?xml[^>]*>", "", html) or "<html></html>")
 
 
+def ocr_images(client: httpx.Client, urls: list[str], ocr) -> list[str]:
+    """본문 이미지(작은 아이콘·로고는 뺌)를 내려받아 글자 인식. 문단 목록."""
+    from app.services.ingest.ocr import lines_to_paragraphs
+    parts: list[str] = []
+    for u in urls[:MAX_IMAGES]:
+        try:
+            ir = client.get(u)
+        except httpx.HTTPError:
+            continue
+        if ir.status_code != 200 or len(ir.content) < MIN_IMAGE_BYTES:
+            continue
+        try:
+            lines = ocr.recognize(ir.content)
+        except Exception:   # 읽을 수 없는 그림 형식 등
+            continue
+        if lines:
+            parts += [p for p, _ in lines_to_paragraphs(lines)]
+    return parts
+
+
 def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None, render="default") -> Fetched:
     """글이 거의 없으면 ① 화면 없는 크롬으로 그려 다시 읽고 ② 그래도 짧으면 본문 이미지를 글자 인식."""
     if render == "default":
@@ -155,19 +176,8 @@ def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None, rend
                 except Exception:   # 크롬이 없거나 막힌 경우: 이미지 글자 인식으로 넘어간다
                     pass
             ocr_used = False
-            if len(text) < MIN_TEXT and ocr is not None and images:
-                parts = []
-                for u in images[:MAX_IMAGES]:
-                    try:
-                        ir = c.get(u)
-                    except httpx.HTTPError:
-                        continue
-                    if ir.status_code != 200 or len(ir.content) < MIN_IMAGE_BYTES:
-                        continue
-                    lines = ocr.recognize(ir.content)
-                    if lines:
-                        from app.services.ingest.ocr import lines_to_paragraphs
-                        parts += [p for p, _ in lines_to_paragraphs(lines)]
+            if ocr is not None and images and len(text) < OCR_TEXT_MAX:
+                parts = ocr_images(c, images, ocr)
                 if parts:
                     text = (text + "\n\n" + "\n\n".join(parts)).strip()
                     ocr_used = True
