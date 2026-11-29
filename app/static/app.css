@@ -672,3 +672,11 @@ input.input--sm[type=number] { width: 90px; }
 #cards { margin-bottom: 36px; }
 .xcard__cat { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--t-gray700); }
 .xcard__foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* 카드 단순하게: 기간 + 상태 한 줄, 제목, 숫자 한 줄, 키워드 2개 */
+.xcard { min-height: 0; gap: 8px; padding: 14px 16px 14px 18px; }
+.xcard__top { flex-wrap: nowrap; }
+.xcard__period { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.xbadge { flex: none; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--t-gray100); }
+.xbadge.is-warn { background: var(--t-orange-weak); color: #c76a00; }
+.xbadge.is-blue { background: var(--t-blue-weak); }
+.xcard__tags:empty { display: none; }
