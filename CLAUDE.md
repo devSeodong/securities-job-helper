@@ -55,6 +55,10 @@
 - 하지 않는 것: 캡차 우회, 동생 확인 없는 제출, 회원 전용 카페 자동 대량 수집.
 - UI 문구는 한국어, 해요체, 첫 줄은 현재 상황을 말하는 문장.
 
+## 실행 파일
+
+- `packaging/sjh.spec`(PyInstaller): 윈도우에서 `pyinstaller packaging/sjh.spec` → `dist/증권사취업도우미/증권사취업도우미.exe`. 아이콘은 `packaging/icon.ico`(맥 `icon.icns`, 원본 `icon.png`), 브라우저 탭은 `static/favicon.png`. templates·static·migrations·extension·`notion_oauth.json`(있으면)을 묶는다
+
 ## 명령
 
 ```bash
