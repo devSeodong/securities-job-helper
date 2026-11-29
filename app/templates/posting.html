@@ -47,12 +47,21 @@
       {% for q in p.essays %}
       <li class="item"><span class="item__avatar">{{ q.no }}</span>
         <span class="item__body"><span>{{ q.text }}</span>
-          <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}</small></span></li>
+          <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}{% if q.source == "paste" %} · 직접 넣은 문항{% endif %}</small></span>
+        <form method="post" action="/postings/{{ p.id }}/essays/{{ q.id }}/delete"><button class="btn btn--ghost btn--sm" type="submit">지우기</button></form></li>
       {% endfor %}
     </ol>
     {% else %}
-    <p class="muted">공고에서 자기소개서 문항을 찾지 못했어요. 지원 사이트에서 문항을 확인해 주세요.</p>
+    <p class="muted">공고에 자기소개서 문항이 없어요. 문항은 지원 사이트에 로그인해야 보이는 경우가 많아요.</p>
     {% endif %}
+    <details class="paste"{% if not p.essays %} open{% endif %}>
+      <summary>지원서 화면의 문항 붙여 넣기</summary>
+      <form method="post" action="/postings/{{ p.id }}/essays" class="memo">
+        <textarea class="input textarea" name="text" rows="5" placeholder="1. 지원 동기를 적어 주세요. (1,000자 이내)&#10;2. 숫자로 성과를 낸 경험을 적어 주세요. (800자)"></textarea>
+        <div class="actions"><button class="btn btn--weak" type="submit">문항 넣기</button></div>
+      </form>
+      <p class="muted">번호나 빈 줄로 문항을 나누고, 글자 수는 문항 끝의 「1,000자」 같은 표시에서 읽어요.</p>
+    </details>
   </section>
   </div>
 

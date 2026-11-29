@@ -180,3 +180,34 @@ def test_euc_kr_page_without_header_charset():
             + "사아증권 리스크관리 신입 채용, 지원 자격과 자기소개서 문항 안내입니다. " * 6 + "</p></body></html>").encode("cp949")
     f = fetch(URL, transport=site({URL: (200, page, "text/html")}))
     assert f.title == "사아증권 채용" and "리스크관리" in f.text
+
+
+def test_parse_pasted_essays():
+    qs = store.parse_essays("1. 지원 동기를 적어 주세요. (1,000자 이내)\n2. 숫자로 성과를 낸 경험을\n구체적으로 적어 주세요 (최대 800자)\n3. 입사 후 포부 0/500")
+    assert qs == [{"text": "지원 동기를 적어 주세요.", "char_limit": 1000},
+                  {"text": "숫자로 성과를 낸 경험을 구체적으로 적어 주세요", "char_limit": 800},
+                  {"text": "입사 후 포부", "char_limit": None}]
+    assert store.parse_essays("[문항 1] 본인의 강점은? (500자)\n[문항 2] 실패 경험 (700자 이내)")[1] == {"text": "실패 경험", "char_limit": 700}
+    assert [q["text"] for q in store.parse_essays("지원 동기 (1000자)\n\n가장 어려웠던 경험")] == ["지원 동기", "가장 어려웠던 경험"]
+    assert store.parse_essays("Q1. 관심을 가진 계기는? 최소 300자 ~ 1,500자") == [{"text": "관심을 가진 계기는?", "char_limit": 1500}]
+
+
+def test_pasted_essays_survive_card_rebuild(db):
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 " * 10, provider=CardLLM(dict(CARD, essay_questions=[])))
+    assert store.add_essays(db, pid, "1. 지원 동기를 적어 주세요 (1,000자)\n2. 협업 경험 (700자)") == 2
+    assert store.add_essays(db, pid, "1. 지원 동기를 적어 주세요 (1,200자)") == 0
+    db.execute("DELETE FROM requirement_cards")
+    store.make_card(db, pid, CardLLM(dict(CARD, essay_questions=[{"no": 1, "text": "협업 경험", "char_limit": 700}])))
+    es = store.detail(db, pid)["essays"]
+    assert [(q["text"], q["char_limit"], q["source"]) for q in es] == [("지원 동기를 적어 주세요", 1200, "paste"), ("협업 경험", 700, "paste")]
+    with pytest.raises(ValueError):
+        store.add_essays(db, pid, "   ")
+
+
+def test_paste_essays_page(client, monkeypatch):
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM(dict(CARD, essay_questions=[])))
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    assert "로그인해야 보이는" in r.text
+    pid = r.url.path.rsplit("/", 1)[1]
+    r = client.post(f"/postings/{pid}/essays", data={"text": "1. 지원 동기 (1,000자)\n2. 성과 경험 (800자)"})
+    assert "문항 2개를 더했어요" in r.text and "800자 이내" in r.text and "직접 넣은 문항" in r.text

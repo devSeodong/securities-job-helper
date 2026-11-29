@@ -95,3 +95,22 @@ def delete(request: Request, pid: int):
     store.remove(request.app.state.db, pid)
     request.app.state.flash = "공고를 목록에서 지웠어요."
     return RedirectResponse("/", status_code=303)
+
+
+@router.post("/postings/{pid}/essays")
+def add_essays(request: Request, pid: int, text: str = Form("")):
+    try:
+        n = store.add_essays(request.app.state.db, pid, text)
+        request.app.state.flash = f"자소서 문항 {n}개를 더했어요." if n else "이미 있는 문항이에요. 글자 수만 맞췄어요."
+    except KeyError:
+        return RedirectResponse("/", status_code=303)
+    except ValueError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/delete")
+def delete_essay(request: Request, pid: int, qid: int):
+    ok = store.remove_essay(request.app.state.db, pid, qid)
+    request.app.state.flash = "문항을 지웠어요." if ok else "답을 쓰기 시작한 문항이라 지우지 않았어요."
+    return RedirectResponse(f"/postings/{pid}", status_code=303)

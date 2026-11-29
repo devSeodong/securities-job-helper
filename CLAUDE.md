@@ -15,7 +15,7 @@
 - `app/routes/` 화면별 라우트. 화면은 Jinja2 + htmx, 실시간 화면은 SSE
 - 자료 읽기(`app/services/ingest/extract.py`): 형식별로 읽은 뒤 원본 XML 의 모든 글과 대조해 빠진 글을 덧붙인다(`fill_missing`). HWP·HWPX 는 syhwp 로 한 번 더 읽어 합친다. kordoc 은 앱에 넣지 않고 테스트의 기준 판독기로만 쓴다
 - 답변할 질문(`app/services/questions/`, T-04): 경험 카드 빈 칸(missing_json)마다 질문 하나, AI 호출 없음. 답은 가려서 그 칸에 넣고(차 있으면 덧붙임), 어느 칸에도 안 맞으면 `experiences.extra`. 「잘 모르겠어요」는 다시 묻지 않는다
-- 공고(`app/services/postings/`, F-07·F-09, T-02·T-03): 주소로 읽거나(헤더·meta·CP949 순서로 디코딩, 글이 거의 없으면 본문 이미지를 OCR) 본문을 붙여 넣는다. 같은 주소·같은 본문은 하나로 묶는다. 요건 카드는 본문 해시가 바뀔 때만 AI 를 부른다(`card.VERSION`). 답을 쓰기 시작한 자소서 문항은 공고가 바뀌어도 지우지 않는다. 로그인 필요한 페이지는 붙여 넣기로 안내한다
+- 공고(`app/services/postings/`, F-07·F-09, T-02·T-03): 주소로 읽거나(헤더·meta·CP949 순서로 디코딩, 글이 거의 없으면 본문 이미지를 OCR) 본문을 붙여 넣는다. 같은 주소·같은 본문은 하나로 묶는다. 요건 카드는 본문 해시가 바뀔 때만 AI 를 부른다(`card.VERSION`). 답을 쓰기 시작한 자소서 문항은 공고가 바뀌어도 지우지 않는다. 로그인 필요한 페이지는 붙여 넣기로 안내한다. 자소서 문항은 대개 지원 사이트 로그인 뒤에 있어서 동생이 문항을 붙여 넣는다(`parse_essays`, `source=paste` 는 카드를 다시 만들어도 남는다). 로그인 창에서 읽기는 F-23 때
 - `app/services/` 기능 로직 (ingest, refine, profile, ledger, questions, postings, review, forms, browser, llm)
 - 경험 장부(`app/services/ledger/`): 모든 문단을 「경험 N의 근거」나 「경험 아님(이유)」로 판정(`para_verdicts`, 문단 내용 해시 기준). 답에서 빠진 문단은 다시 보내고, 경험 카드는 지우지 않는다. 프롬프트를 바꾸면 `prompt.VERSION` 을 올린다
 - 노션 내보내기(`app/services/notion/`, F-28): 설정의 「노션으로 로그인」 버튼(공개 통합 OAuth, 리디렉션 `http://localhost:47615/settings/notion/callback`, 노션은 IP 주소를 받지 않음)이 기본이고, 내부 통합 시크릿 직접 넣기는 예비. 노션 토큰은 keyring(Windows 자격 증명 관리자)에만 둔다. 공개 통합 client_id/secret 은 `notion_oauth.json`(깃 제외)이나 환경 변수로 넣는다. 경험 카드만 올리고 프로필 정보는 올리지 않는다. 같은 내용을 `outputs/경험장부.md` 로도 남긴다

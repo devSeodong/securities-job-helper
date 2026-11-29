@@ -218,3 +218,4 @@ summary { cursor: pointer; }
 .bullets { margin: 0; padding-left: 18px; line-height: 1.7; }
 .qlayout > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .qlayout > .card + .card, .qlayout > div > .card + .card { margin-top: 0; }
+.paste { margin-top: 12px; } .paste summary { cursor: pointer; font-weight: 600; color: var(--t-blue); }

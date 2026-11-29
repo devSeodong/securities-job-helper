@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import date, datetime
 
@@ -105,19 +106,89 @@ def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
 
 def _sync_essay_questions(conn, pid: int, qs: list[dict]) -> None:
     """이미 답을 쓰기 시작한 문항은 지우지 않는다. 새 문항만 더하고, 답 없는 옛 문항은 정리한다."""
-    old = {r["text"]: r for r in conn.execute("SELECT * FROM essay_questions WHERE posting_id = ?", (pid,))}
+    old = {r["text"]: r for r in conn.execute(
+        "SELECT * FROM essay_questions WHERE posting_id = ? AND source = 'card'", (pid,))}
+    pasted = {r[0] for r in conn.execute("SELECT text FROM essay_questions WHERE posting_id = ? AND source = 'paste'", (pid,))}
     new_texts = {q["text"] for q in qs}
     for text, r in old.items():
         used = conn.execute("SELECT 1 FROM essay_answers WHERE essay_question_id = ? LIMIT 1", (r["id"],)).fetchone()
         if text not in new_texts and not used:
             conn.execute("DELETE FROM essay_questions WHERE id = ?", (r["id"],))
     for q in qs:
+        if q["text"] in pasted:
+            continue
         if q["text"] in old:
             conn.execute("UPDATE essay_questions SET no = ?, char_limit = ? WHERE id = ?",
                          (q["no"], q["char_limit"], old[q["text"]]["id"]))
         else:
             conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit) VALUES (?, ?, ?, ?)",
                          (pid, q["no"], q["text"], q["char_limit"]))
+
+
+_Q_START = re.compile(r"^\s*(?:\[?\s*(?:문항|질문|Q)\s*\.?\s*(\d{1,2})\s*\]?|(\d{1,2})\s*[.)]|\(\s*(\d{1,2})\s*\))\s*[.:)\]]?\s*", re.I)
+_LIMIT = re.compile(r"(?:최대\s*|최소\s*\d[\d,]*\s*자\s*[~-]\s*)?(\d{1,2},?\d{3}|\d{2,4})\s*자(?:\s*(?:이내|이하|내외|까지))?")
+
+
+def parse_essays(text: str) -> list[dict]:
+    """지원서 화면에서 복사한 문항 글을 번호·문항·글자 수로 나눈다. 번호가 없으면 빈 줄로 나눈다."""
+    lines = [ln.rstrip() for ln in (text or "").splitlines()]
+    blocks: list[list[str]] = []
+    numbered = any(_Q_START.match(ln) for ln in lines if ln.strip())
+    for ln in lines:
+        if not ln.strip():
+            if not numbered and blocks and blocks[-1]:
+                blocks.append([])
+            continue
+        if (numbered and _Q_START.match(ln)) or not blocks:
+            blocks.append([])
+        blocks[-1].append(ln.strip())
+    out = []
+    for b in blocks:
+        joined = " ".join(b).strip()
+        if not joined:
+            continue
+        m = _Q_START.match(joined)
+        body = joined[m.end():].strip() if m else joined
+        lims = _LIMIT.findall(body)
+        limit = int(lims[-1].replace(",", "")) if lims else None
+        body = re.sub(r"\s*[(\[]?\s*최소\s*\d[\d,]*\s*자\s*[~-]\s*(?:최대\s*)?\d[\d,]*\s*자\s*[)\]]?\s*$", "", body).strip()
+        body = re.sub(r"\s*[(\[]\s*(?:최대\s*)?\d[\d,]*\s*자[^)\]]*[)\]]\s*$", "", body).strip()
+        body = re.sub(r"\s*[(\[]?\s*\d[\d,]*\s*/\s*\d[\d,]*\s*(?:자|byte|bytes)?\s*[)\]]?\s*$", "", body).strip()
+        if len(body) >= 5:
+            out.append({"text": body, "char_limit": limit})
+    return out
+
+
+def add_essays(conn: sqlite3.Connection, pid: int, text: str) -> int:
+    """동생이 붙여 넣은 자소서 문항을 더한다. 이미 있는 문항(같은 글)은 글자 수만 고친다. 더한 개수를 돌려준다."""
+    if conn.execute("SELECT 1 FROM postings WHERE id = ?", (pid,)).fetchone() is None:
+        raise KeyError(pid)
+    qs = parse_essays(text)
+    if not qs:
+        raise ValueError("문항을 찾지 못했어요. 문항마다 번호를 붙이거나 빈 줄로 나눠서 붙여 넣어 주세요.")
+    have = {r["text"]: r["id"] for r in conn.execute("SELECT id, text FROM essay_questions WHERE posting_id = ?", (pid,))}
+    n = conn.execute("SELECT COALESCE(MAX(no), 0) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0]
+    added = 0
+    for q in qs:
+        if q["text"] in have:
+            if q["char_limit"]:
+                conn.execute("UPDATE essay_questions SET char_limit = ? WHERE id = ?", (q["char_limit"], have[q["text"]]))
+            continue
+        n += 1
+        conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit, source) VALUES (?, ?, ?, ?, 'paste')",
+                     (pid, n, q["text"], q["char_limit"]))
+        added += 1
+    conn.commit()
+    return added
+
+
+def remove_essay(conn: sqlite3.Connection, pid: int, qid: int) -> bool:
+    """답을 쓰기 시작한 문항은 지우지 않는다."""
+    if conn.execute("SELECT 1 FROM essay_answers WHERE essay_question_id = ? LIMIT 1", (qid,)).fetchone():
+        return False
+    conn.execute("DELETE FROM essay_questions WHERE id = ? AND posting_id = ?", (qid, pid))
+    conn.commit()
+    return True
 
 
 def refresh(conn: sqlite3.Connection, pid: int, ocr=None, transport=None, provider=None) -> str:

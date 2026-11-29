@@ -6,3 +6,4 @@ ALTER TABLE postings ADD COLUMN ocr_used INTEGER NOT NULL DEFAULT 0;  -- 공고 
 ALTER TABLE postings ADD COLUMN card_error TEXT;        -- 요건 카드를 못 만든 이유 (AI 미연결 등)
 ALTER TABLE postings ADD COLUMN created_at TEXT;
 CREATE UNIQUE INDEX idx_postings_url ON postings(canonical_url) WHERE canonical_url IS NOT NULL;
+ALTER TABLE essay_questions ADD COLUMN source TEXT NOT NULL DEFAULT 'card';   -- 'card'(요건 카드) | 'paste'(동생이 붙여 넣음)
