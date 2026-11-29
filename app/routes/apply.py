@@ -14,6 +14,13 @@ from app.services.postings import store
 router = APIRouter()
 
 
+def _why(msg: str, e: Exception) -> str:
+    """도구가 없을 때처럼 그대로 보여 줄 문장이면 그것만, 아니면 앞 문장 + 원인 조금."""
+    if isinstance(e, browser.BrowserError):
+        return str(e)
+    return f"{msg} ({str(e)[:80]})"
+
+
 def _flash(request: Request):
     m = getattr(request.app.state, "flash", None)
     request.app.state.flash = None
@@ -68,7 +75,7 @@ def open_site(request: Request, pid: int, url: str = Form("")):
     try:
         _session(request).call(go)
     except Exception as e:
-        return _say(request, pid, f"지원서 창을 열지 못했어요. 크롬이 깔려 있는지 확인해 주세요. ({str(e)[:80]})")
+        return _say(request, pid, _why("지원서 창을 열지 못했어요. 크롬이 깔려 있는지 확인해 주세요.", e))
     return _say(request, pid, "지원서 창을 열었어요. 로그인하고 지원서 쓰는 화면까지 간 뒤 「이 화면 칸 읽기」를 눌러 주세요.")
 
 
@@ -87,7 +94,7 @@ def scan(request: Request, pid: int):
     try:
         url, fields = _scan(request)
     except Exception as e:
-        return _say(request, pid, f"화면을 읽지 못했어요. 창이 닫혔으면 다시 열어 주세요. ({str(e)[:80]})")
+        return _say(request, pid, _why("화면을 읽지 못했어요. 창이 닫혔으면 다시 열어 주세요.", e))
     if not fields:
         return _say(request, pid, "이 화면에서 입력 칸을 찾지 못했어요. 지원서 쓰는 화면으로 가서 다시 눌러 주세요.")
     rows = web.plan(conn, pid, fields)
@@ -128,7 +135,7 @@ async def fill(request: Request, pid: int):
     try:
         res = _session(request).call(lambda ctx: web.fill_page(browser.current_page(ctx), items))
     except Exception as e:
-        return _say(request, pid, f"창에 넣지 못했어요. 창이 닫혔으면 다시 열고 칸을 읽어 주세요. ({str(e)[:80]})")
+        return _say(request, pid, _why("창에 넣지 못했어요. 창이 닫혔으면 다시 열고 칸을 읽어 주세요.", e))
     ok = sum(1 for v in res.values() if v == "ok")
     for r in sc["rows"]:
         if (st := res.get(r["f"]["sjh"])) and r["status"] == "ready":
@@ -156,7 +163,7 @@ def essays(request: Request, pid: int):
     try:
         _, fields = _scan(request)
     except Exception as e:
-        return _say(request, pid, f"화면을 읽지 못했어요. ({str(e)[:80]})")
+        return _say(request, pid, _why("화면을 읽지 못했어요.", e))
     n = web.import_essays(conn, pid, fields)
     if not n:
         return _say(request, pid, "이 화면에서 새 자소서 문항을 찾지 못했어요. 문항이 보이는 화면에서 다시 눌러 주세요.")
@@ -185,7 +192,7 @@ def open_finder(request: Request):
     try:
         _session(request).call(go)
     except Exception as e:
-        request.app.state.flash = f"창을 열지 못했어요. 크롬이 깔려 있는지 확인해 주세요. ({str(e)[:80]})"
+        request.app.state.flash = _why("창을 열지 못했어요. 크롬이 깔려 있는지 확인해 주세요.", e)
         return RedirectResponse("/", status_code=303)
     request.app.state.flash = "창을 열었어요. 공고를 연 다음 「지금 화면을 공고로 저장」을 눌러 주세요."
     return RedirectResponse("/", status_code=303)
@@ -221,7 +228,7 @@ def save_current(request: Request):
     try:
         url, title, text = _session(request).call(read_current)
     except Exception as e:
-        request.app.state.flash = f"화면을 읽지 못했어요. 창이 닫혔으면 다시 열어 주세요. ({str(e)[:80]})"
+        request.app.state.flash = _why("화면을 읽지 못했어요. 창이 닫혔으면 다시 열어 주세요.", e)
         return RedirectResponse("/", status_code=303)
     if not url.startswith(("http://", "https://")):
         request.app.state.flash = "공고 화면이 아니에요. 공고를 연 다음 다시 눌러 주세요."

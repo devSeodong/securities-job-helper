@@ -190,3 +190,19 @@ def test_save_posting_from_browser(client, tmp_path, sess):
         assert "이미 넣은 공고예요" in client.post("/postings/from-browser").text
     finally:
         srv.shutdown()
+
+
+def test_missing_playwright_message(client):
+    class NoTool:
+        def call(self, fn, timeout=60):
+            raise browser.BrowserError(browser.MISSING)
+
+        def is_open(self):
+            return False
+
+    browser.set_session(NoTool())
+    try:
+        r = client.post("/postings/browser/open", follow_redirects=True)
+        assert "pip install -e ." in r.text and "크롬이 깔려 있는지" not in r.text
+    finally:
+        browser.set_session(None)
