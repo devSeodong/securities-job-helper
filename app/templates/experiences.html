@@ -33,8 +33,21 @@
       {% if open_questions %}<p class="muted">경험 카드에 빈 칸이 있어요. <a href="/questions">질문 {{ open_questions }}개에 답하러 가기</a></p>{% endif %}
       {% if notion.page_url %}<p class="muted">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
       {% if not exps %}<p class="muted">아직 정리된 경험이 없어요.</p>{% endif %}
-      <ul class="rows">
-        {% for e in exps %}
+      {% if uncategorized and exps %}
+      <div class="catnote">
+        <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
+        {% if busy("category") %}<span class="btn btn--weak btn--sm is-busy" data-job="category" aria-busy="true"><span class="spinner spinner--dark"></span>나누는 중</span>
+        {% else %}<form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">AI로 분류하기</button></form>{% endif %}
+      </div>
+      {% endif %}
+      {% if groups|length > 1 %}
+      <nav class="catbar">{% for grp in groups %}<a class="catbar__item" href="#cat-{{ loop.index }}"><span>{{ grp.name }}</span><b>{{ grp.exps|length }}</b></a>{% endfor %}</nav>
+      {% endif %}
+      {% for grp in groups %}
+      <section class="catgroup" id="cat-{{ loop.index }}">
+        {% if groups|length > 1 %}<h3 class="catgroup__head">{{ grp.name }} <span class="muted">{{ grp.exps|length }}개{% if grp.todo %} · 채울 곳 있는 카드 {{ grp.todo }}개{% endif %}</span></h3>{% endif %}
+        <ul class="rows">
+        {% for e in grp.exps %}
         <li>
           <a class="item" href="/experiences/{{ e.id }}">
             <span class="item__avatar">{{ e.initial }}</span>
@@ -51,7 +64,9 @@
           </a>
         </li>
         {% endfor %}
-      </ul>
+        </ul>
+      </section>
+      {% endfor %}
     </section>
   </div>
 

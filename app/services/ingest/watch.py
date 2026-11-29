@@ -160,6 +160,14 @@ class FolderWatcher:
             return True
         return False
 
+    def _categorize(self, conn) -> None:
+        """새 경험 카드에 분류(경력·학교 …)를 붙인다. 실패해도 장부는 그대로 둔다."""
+        from app.services.ledger import category
+        try:
+            category.classify(conn, self.ledger_provider)
+        except Exception:
+            log.exception("경험 분류 실패")
+
     def _ledger(self, conn) -> None:
         self._ledger_due = None
         self.ledger_status = "running"
@@ -170,6 +178,8 @@ class FolderWatcher:
             self.ledger_error = str(e)
         else:
             self.ledger_error = s.error
+            if s.new_experiences and not s.error:
+                self._categorize(conn)
             if s.classified or s.new_experiences or s.conflicts:
                 self.mark_changed()
         self.ledger_last = datetime.now().isoformat(timespec="seconds")
