@@ -26,6 +26,18 @@ def ai_usage(request) -> str:
 templates.env.globals["ai_usage"] = ai_usage
 
 
+def short_period(text: str | None) -> str:
+    """카드용 짧은 기간. 괄호 속 설명을 빼고 2024.07.05 → 2024.07 처럼 날짜를 줄인다."""
+    import re
+    t = re.sub(r"\s*[(（][^)）]*[)）]", "", text or "").strip()
+    t = re.sub(r"(\d{4})[.\-/](\d{1,2})[.\-/]\d{1,2}", lambda m: f"{m[1]}.{int(m[2]):02d}", t)
+    t = re.sub(r"\s*[~∼–-]\s*", " ~ ", t)
+    return t
+
+
+templates.env.filters["short_period"] = short_period
+
+
 def _static_version() -> str:
     """app.css 가 바뀌면 주소도 바뀌게(?v=…) 해서 브라우저에 남은 옛 스타일을 안 쓰게 한다."""
     import hashlib
