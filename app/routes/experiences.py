@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.notion import export as notion
-from app.services.ledger import category, gaps
+from app.services.ledger import category, digest, gaps
 from app.services.ledger.update import experience_detail, ledger_view, resolve_conflict, update_ledger
 from app.services.llm.providers import LLMError
 
@@ -25,6 +25,7 @@ def experiences_page(request: Request):
     return templates.TemplateResponse(request, "experiences.html", {
         "nav": NAV, "page": nav_page("/experiences"), "ledger": (lv := ledger_view(conn)), "gaps": gaps.view(conn),
         "groups": category.grouped(lv["experiences"]), "uncategorized": len(category.uncategorized(conn)),
+        "undigested": len(digest.stale_ids(conn)),
         "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
     })
@@ -96,13 +97,65 @@ def gap_detail(request: Request, job: str):
                                       {"nav": NAV, "page": nav_page("/experiences"), "g": g, "message": flash})
 
 
+@router.post("/experiences/digest")
+def digest_all(request: Request):
+    """모든 경험 카드 「한눈에」 요약(바뀐 카드만). 뒤에서 돌린다."""
+    from app.services import jobs as bg
+    from app.services.ledger import digest
+
+    def work(conn):
+        n = digest.make(conn)
+        return f"경험 {n}개를 한눈에 정리했어요." if n else "새로 정리할 경험이 없어요."
+
+    bg.start_for(request, "digest", "AI가 경험 카드를 한눈에 정리하고 있어요", work, hint="카드 8개에 30초쯤 걸려요",
+                 short="경험 정리하는 중")
+    return RedirectResponse("/experiences", status_code=303)
+
+
+@router.post("/experiences/{exp_id}/digest")
+def digest_one(request: Request, exp_id: int):
+    from app.services import jobs as bg
+    from app.services.ledger import digest
+
+    def work(conn):
+        digest.make(conn, [exp_id])
+        return "이 경험을 한눈에 정리했어요."
+
+    bg.start_for(request, f"digest:{exp_id}", "AI가 이 경험을 한눈에 정리하고 있어요", work, hint="보통 15~30초 걸려요",
+                 short="경험 정리하는 중")
+    return RedirectResponse(f"/experiences/{exp_id}", status_code=303)
+
+
 @router.get("/experiences/{exp_id}", response_class=HTMLResponse)
 def detail(request: Request, exp_id: int):
-    e = experience_detail(request.app.state.db, exp_id)
+    from app.services.ledger import digest
+    conn = request.app.state.db
+    e = experience_detail(conn, exp_id)
     if e is None:
         return RedirectResponse("/experiences", status_code=303)
-    return templates.TemplateResponse(request, "experience.html", {"nav": NAV, "page": nav_page("/experiences"), "e": e,
-                                                               "categories": category.CATEGORIES})
+    files: dict[int, dict] = {}
+    for s in e["sources"]:
+        f = files.setdefault(s["file_id"], {"id": s["file_id"], "name": s["file"], "paras": []})
+        f["paras"].append(s)
+    files_list = sorted(files.values(), key=lambda f: -len(f["paras"]))
+    top = max((len(f["paras"]) for f in files_list), default=1)
+    for f in files_list:
+        f["bar"] = max(4, round(100 * len(f["paras"]) / top))
+    dg = digest.get(conn, exp_id)
+    star = []
+    for k in ("situation", "role", "action", "result"):
+        items = (dg["data"].get(k) if dg else None) or digest.lines(e.get(k))
+        star.append({"label": digest.LABELS[k], "items": items, "ai": bool(dg and dg["data"].get(k))})
+    numbers = []
+    if dg:
+        for x in dg["data"].get("numbers", []):
+            numbers.append(x | ({"cmp": digest.compare(x["before"], x["after"])} if x.get("before") else {}))
+    flash, request.app.state.flash = request.app.state.flash, None
+    return templates.TemplateResponse(request, "experience.html", {
+        "nav": NAV, "page": nav_page("/experiences"), "e": e, "categories": category.CATEGORIES,
+        "dg": dg, "star": star, "numbers": numbers, "files": files_list, "message": flash,
+        "num_bits": [] if numbers else digest.number_bits(" ".join(filter(None, [e.get("metrics"), e.get("result")]))),
+    })
 
 
 @router.post("/experience-conflicts/{conflict_id}/resolve")
