@@ -74,3 +74,20 @@ def test_glued_school_merges_with_clean_one(tmp_path):
     refresh_statuses(conn)
     rows = conn.execute("SELECT DISTINCT value, status FROM profile_fields WHERE key='school'").fetchall()
     assert [tuple(r) for r in rows] == [("가나다대학교", "ok")]
+
+
+def test_word_glued_before_email_merges(tmp_path):
+    from app.config import Paths
+    from app.db import open_db
+    from app.services.profile.extract import Field
+    from app.services.profile.store import refresh_statuses, save_fields
+    conn = open_db(Paths(tmp_path).ensure())
+    conn.execute("INSERT INTO source_files(path, kind, sha256, size, mtime) VALUES ('a.pdf','pdf','x',1,0)")
+    fid = conn.execute("SELECT id FROM source_files").fetchone()[0]
+    for i in range(2):
+        conn.execute("INSERT INTO chunks(file_id, para_idx, text_clean) VALUES (?,?,?)", (fid, i, "t"))
+    ids = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY para_idx")]
+    save_fields(conn, [Field("email", "hong@example.com", 0), Field("email", "Portfoliohong@example.com", 1)],
+                dict(enumerate(ids)))
+    refresh_statuses(conn)
+    assert [r[0] for r in conn.execute("SELECT DISTINCT value FROM profile_fields WHERE key='email'")] == ["hong@example.com"]

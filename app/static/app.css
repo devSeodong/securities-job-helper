@@ -85,6 +85,7 @@ button { font: inherit; letter-spacing: inherit; }
 .btn--sm { padding: 6px 12px; font-size: 13px; border-radius: 8px; }
 form > .btn, .actions form { display: inline-flex; }
 .card > div:has(> .btn), .card > form > div:has(> .btn) { margin-top: 12px; }
+.card > :not(.btn) + .btn { margin-top: 12px; }
 
 .input { width: 100%; font: inherit; font-size: 15px; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--t-radius-sm); background: var(--t-gray100); color: inherit; }
 .input:focus { outline: none; border-color: var(--t-blue); background: #fff; }
@@ -426,12 +427,6 @@ a.btn { text-decoration: none; }
 @media (max-width: 1000px) { .fill { grid-template-columns: 1fr; } }
 
 /* 증명사진·서명 (설정, T-06) */
-.imgset { display: flex; gap: 16px; flex-wrap: wrap; }
-.imgset__item { display: flex; flex-direction: column; gap: 8px; min-width: 200px; }
-.imgset__thumb { width: 120px; height: 150px; border-radius: 12px; background: var(--t-gray100); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.imgset__thumb--sign { height: 60px; width: 160px; }
-.imgset__thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.imgset__form { display: flex; gap: 8px; align-items: center; }
 .ffield__img { display: block; border-radius: 8px; object-fit: contain; background: #fff; }
 .ffield__img--photo { height: 120px; }
 .ffield__img--sign { height: 40px; }
@@ -501,7 +496,13 @@ input.input--sm[type=number] { width: 90px; }
 .bar > span { display: block; height: 100%; background: var(--t-blue); }
 @media (max-width: 960px) { .setgrid { grid-template-columns: 1fr; } }
 .card p.muted + div, .card p.muted + details { margin-top: 12px; }
-.imgset__item { flex: 1 1 240px; }
-.imgset__form { flex-wrap: wrap; }
-.imgset__form .input { flex: 1 1 160px; min-width: 0; }
-.imgset__form .btn { white-space: nowrap; }
+
+/* 설정 · 증명사진·서명 */
+.imgset { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 12px; }
+.imgset__item { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr; column-gap: 12px; row-gap: 8px; align-items: start; }
+.imgset__thumb { grid-row: 1 / span 3; display: flex; align-items: center; justify-content: center; background: var(--t-gray100); border-radius: 12px; overflow: hidden; }
+.imgset__thumb--photo { width: 72px; height: 96px; }
+.imgset__thumb--sign { width: 96px; height: 48px; }
+.imgset__thumb img { width: 100%; height: 100%; object-fit: contain; }
+.imgset__form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.imgset__form .input[type=file] { width: 100%; padding: 6px 8px; font-size: 12px; }
