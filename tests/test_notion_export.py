@@ -16,14 +16,31 @@ PARENT = "0123456789abcdef0123456789abcdef"
 
 
 class FakeNotion:
-    """페이지 하나와 그 아래 블록을 기억하는 가짜 노션."""
+    """페이지·표(데이터베이스)·블록을 기억하는 가짜 노션."""
 
     def __init__(self, parent_ok=True, status=None):
-        self.pages = {}  # id -> {"blocks": [...], "archived": bool}
+        self.pages = {}      # id -> {"parent": {...}, "blocks": [ids], "archived": bool, "properties": {...}}
+        self.dbs = {}        # id -> {"parent": page id, "archived": bool}
+        self.blocks = {}     # id -> block dict
         self.requests = []
         self.parent_ok = parent_ok
         self.status = status
         self.n = 0
+
+    def _id(self, prefix):
+        self.n += 1
+        return f"{prefix}{self.n}"
+
+    def _add_blocks(self, owner, blocks):
+        ids = []
+        for blk in blocks:
+            assert blk["type"] in ("paragraph", "heading_2", "heading_3", "callout", "to_do", "toggle",
+                                   "bulleted_list_item", "quote", "divider"), blk["type"]
+            bid = self._id("b")
+            self.blocks[bid] = blk
+            owner.append(bid)
+            ids.append(bid)
+        return ids
 
     def handler(self, req: httpx.Request) -> httpx.Response:
         self.requests.append(req)
@@ -31,40 +48,87 @@ class FakeNotion:
             return httpx.Response(self.status, json={"message": "x"})
         path = req.url.path.removeprefix("/v1")
         body = json.loads(req.content) if req.content else {}
+        parts = path.split("/")
+        nf = httpx.Response(404, json={"message": "not found"})
         if req.method == "GET" and path.startswith("/pages/"):
-            pid = path.split("/")[2]
+            pid = parts[2]
             if pid.replace("-", "") == PARENT and self.parent_ok:
                 return httpx.Response(200, json={"id": pid, "url": "https://notion.so/parent"})
             if pid in self.pages:
                 return httpx.Response(200, json={"id": pid, "url": f"https://notion.so/{pid}",
                                                  "archived": self.pages[pid]["archived"]})
-            return httpx.Response(404, json={"message": "not found"})
+            return nf
+        if req.method == "GET" and path.startswith("/databases/"):
+            d = self.dbs.get(parts[2])
+            return httpx.Response(200, json={"id": parts[2], "archived": d["archived"]}) if d else nf
+        if req.method == "POST" and path == "/databases":
+            assert body["is_inline"] and "분류" in body["properties"]
+            did = self._id("db")
+            self.dbs[did] = {"parent": body["parent"]["page_id"], "archived": False}
+            self.pages[body["parent"]["page_id"]]["blocks"].append(did)
+            return httpx.Response(200, json={"id": did})
         if req.method == "POST" and path == "/pages":
-            if body["parent"]["page_id"].replace("-", "") != PARENT or not self.parent_ok:
-                return httpx.Response(404, json={"message": "not found"})
-            assert len(body["children"]) <= 100
-            self.n += 1
-            pid = f"page{self.n}"
-            self.pages[pid] = {"blocks": list(body["children"]), "archived": False}
+            par = body["parent"]
+            if "page_id" in par and (par["page_id"].replace("-", "") != PARENT or not self.parent_ok):
+                return nf
+            if "database_id" in par and par["database_id"] not in self.dbs:
+                return nf
+            assert len(body.get("children", [])) <= 100
+            pid = self._id("page")
+            self.pages[pid] = {"parent": par, "blocks": [], "archived": False,
+                               "properties": body.get("properties", {}), "icon": body.get("icon")}
+            self._add_blocks(self.pages[pid]["blocks"], body.get("children", []))
             return httpx.Response(200, json={"id": pid, "url": f"https://notion.so/{pid}"})
+        if req.method == "PATCH" and path.startswith("/pages/"):
+            pg = self.pages.get(parts[2])
+            if not pg:
+                return nf
+            pg["archived"] = body.get("archived", pg["archived"])
+            pg["properties"].update(body.get("properties", {}))
+            return httpx.Response(200, json={"id": parts[2]})
         if req.method == "PATCH" and path.endswith("/children"):
             assert len(body["children"]) <= 100
-            self.pages[path.split("/")[2]]["blocks"] += body["children"]
+            ids = self._add_blocks(self.pages[parts[2]]["blocks"], body["children"])
+            return httpx.Response(200, json={"results": [{"id": i} for i in ids]})
+        if req.method == "PATCH" and path.startswith("/blocks/"):
+            if parts[2] not in self.blocks:
+                return nf
+            blk = self.blocks[parts[2]]
+            blk[blk["type"]].update(body[blk["type"]])
             return httpx.Response(200, json={})
         if req.method == "GET" and path.endswith("/children"):
-            blocks = self.pages[path.split("/")[2]]["blocks"]
-            return httpx.Response(200, json={"results": [{"id": f"{path.split('/')[2]}:{i}"} for i in range(len(blocks))],
+            return httpx.Response(200, json={"results": [{"id": i} for i in self.pages[parts[2]]["blocks"]],
                                              "has_more": False})
         if req.method == "DELETE" and path.startswith("/blocks/"):
+            for pg in self.pages.values():
+                if parts[2] in pg["blocks"]:
+                    pg["blocks"].remove(parts[2])
+            if parts[2] in self.dbs:
+                self.dbs[parts[2]]["archived"] = True
             return httpx.Response(200, json={})
         return httpx.Response(400, json={"message": f"unexpected {req.method} {path}"})
 
     def transport(self):
         return httpx.MockTransport(self.handler)
 
+    def rows(self):
+        return {pid: p for pid, p in self.pages.items() if "database_id" in p["parent"] and not p["archived"]}
+
+    def text(self, pid):
+        out = []
+        for bid in self.pages[pid]["blocks"]:
+            blk = self.blocks.get(bid)
+            if blk:
+                out += [t["text"]["content"] for t in blk[blk["type"]].get("rich_text", [])]
+        return out
+
 
 def texts(blocks):
     return [b[b["type"]]["rich_text"][0]["text"]["content"] for b in blocks if b["type"] != "divider"]
+
+
+def title(row):
+    return row["properties"]["이름"]["title"][0]["text"]["content"]
 
 
 @pytest.fixture
@@ -91,49 +155,104 @@ def test_markdown_written_even_without_notion(ledger_db, paths):
     r = notion.export(ledger_db, paths.outputs_dir, token="")
     assert r.error == "노션이 아직 연결되지 않았어요." and r.notion_url is None
     md = r.markdown_path.read_text(encoding="utf-8")
-    assert "## 투자동아리 기업분석" in md and "## 카페 아르바이트 재고 관리" in md
+    assert "### 투자동아리 기업분석" in md and "### 카페 아르바이트 재고 관리" in md and "## 📄 아직 안 나눔 (2)" in md
     assert "메모1.txt" in md
     assert FAKE_PHONE not in md and FAKE_EMAIL not in md
 
 
-def test_first_export_creates_page_then_replaces_content(ledger_db, paths):
+def test_first_export_makes_board_table_then_updates_only_changes(ledger_db, paths):
     fake = FakeNotion()
     set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
+    ledger_db.execute("UPDATE experiences SET category = '동아리·대외활동' WHERE title LIKE '투자동아리%'")
+    ledger_db.commit()
     r = notion.export(ledger_db, paths.outputs_dir, token="ntn_x", transport=fake.transport())
     assert r.error is None and r.notion_url == "https://notion.so/page1"
-    assert get_setting(ledger_db, "notion.page_id") == "page1"
-    body = texts(fake.pages["page1"]["blocks"])
-    assert "투자동아리 기업분석" in body
-    assert all(FAKE_PHONE not in t for t in body)
+    page = fake.pages["page1"]
+    db_id = get_setting(ledger_db, "notion.db_id")
+    assert page["blocks"][-1] == db_id                      # 요약 줄 다음에 표
+    head = fake.text("page1")
+    assert "경험 2개" in head[0] and "🤝 동아리·대외활동 1" in head[1]
+    rows = fake.rows()
+    assert len(rows) == 2
+    club = next(p for p in rows.values() if title(p).startswith("투자동아리"))
+    assert club["properties"]["분류"]["select"]["name"] == "동아리·대외활동" and club["icon"] == {"emoji": "🤝"}
+    assert all(FAKE_PHONE not in t and FAKE_EMAIL not in t for pid in rows for t in fake.text(pid))
     assert fake.requests[0].headers["Notion-Version"] == notion.NOTION_VERSION
     assert fake.requests[0].headers["Authorization"] == "Bearer ntn_x"
 
-    # 두 번째: 새 페이지를 만들지 않고 같은 페이지 블록을 지우고 다시 붙인다
+    # 다시 내보내기: 같은 페이지·같은 표, 바뀐 카드 한 줄만 고친다
     fake.requests.clear()
+    ledger_db.execute("UPDATE experiences SET result = '보고서 3건' WHERE title LIKE '투자동아리%'")
+    ledger_db.commit()
     r2 = notion.export(ledger_db, paths.outputs_dir, token="ntn_x", transport=fake.transport())
-    assert r2.notion_url == "https://notion.so/page1" and len(fake.pages) == 1
-    methods = [q.method for q in fake.requests]
-    assert "POST" not in methods and "DELETE" in methods and "PATCH" in methods
+    assert r2.notion_url == "https://notion.so/page1" and len(fake.rows()) == 2 and len(fake.dbs) == 1
+    assert not [q for q in fake.requests if q.method == "POST"]
+    touched = {q.url.path.split("/")[3] for q in fake.requests if q.method == "PATCH" and "/pages/" in q.url.path}
+    assert touched == {next(k for k, p in rows.items() if title(p).startswith("투자동아리"))}
+    assert "보고서 3건" in fake.text(next(iter(touched)))
+
+    # 장부에서 빠진 경험은 노션 휴지통으로
+    ledger_db.execute("UPDATE experiences SET status = 'removed' WHERE title LIKE '카페%'")
+    ledger_db.commit()
+    notion.export(ledger_db, paths.outputs_dir, token="ntn_x", transport=fake.transport())
+    assert [title(p) for p in fake.rows().values()] == [title(club)]
 
 
-def test_trashed_page_is_recreated(ledger_db, paths):
+def test_old_list_page_becomes_table(ledger_db, paths):
+    """예전 방식(글 목록) 페이지는 링크를 그대로 두고 표로 바꾼다."""
+    fake = FakeNotion()
+    set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
+    fake.pages["old"] = {"parent": {"page_id": PARENT}, "blocks": [], "archived": False, "properties": {}}
+    fake._add_blocks(fake.pages["old"]["blocks"], [{"type": "heading_2", "heading_2": {"rich_text": []}}] * 5)
+    set_setting(ledger_db, "notion.page_id", "old")
+    r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=fake.transport())
+    assert r.notion_url == "https://notion.so/old"
+    assert len(fake.pages["old"]["blocks"]) == 4 and fake.pages["old"]["blocks"][-1] in fake.dbs
+
+
+def test_trashed_page_or_table_is_recreated(ledger_db, paths):
     fake = FakeNotion()
     set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
     notion.export(ledger_db, paths.outputs_dir, token="t", transport=fake.transport())
+    fake.dbs[get_setting(ledger_db, "notion.db_id")]["archived"] = True
+    r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=fake.transport())
+    assert r.error is None and len(fake.rows()) == 4    # 새 표에 다시 2줄(예전 줄은 지운 표에 남음)
     fake.pages["page1"]["archived"] = True
     r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=fake.transport())
-    assert r.notion_url == "https://notion.so/page2"
+    assert r.error is None and r.notion_url != "https://notion.so/page1"
 
 
-def test_long_ledger_split_into_100_block_requests(ledger_db, paths):
+def test_many_cards_each_get_a_row(ledger_db, paths):
     for i in range(60):
         ledger_db.execute("INSERT INTO experiences(title, period, role) VALUES (?, '2025', '팀원')", (f"경험 {i}",))
     ledger_db.commit()
     fake = FakeNotion()
     set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
     r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=fake.transport())
-    assert r.error is None and len(fake.pages["page1"]["blocks"]) > 100
-    assert sum(1 for q in fake.requests if q.method == "PATCH") >= 1
+    assert r.error is None and len(fake.rows()) == 62
+
+
+def test_tags_with_commas_are_safe_options():
+    c = notion.Card(id=1, title="t", category="기타", fields={}, extra="", tags=["엑셀, VBA", "엑셀, VBA", ""],
+                    missing=["숫자"], conflicts=0, files=["a.pdf"], orphan=False)
+    assert notion.card_properties(c)["키워드"]["multi_select"] == [{"name": "엑셀  VBA"}]
+    kinds = [b["type"] for b in notion.card_blocks(c)]
+    assert "to_do" in kinds and kinds[-1] == "toggle"
+
+
+def test_rate_limit_retries_then_succeeds(ledger_db, paths):
+    fake = FakeNotion()
+    set_setting(ledger_db, "notion.parent_id", notion.page_id_from(PARENT))
+    hits = []
+
+    def handler(req):
+        if not hits:
+            hits.append(1)
+            return httpx.Response(429, headers={"Retry-After": "1"}, json={"message": "slow"})
+        return fake.handler(req)
+
+    r = notion.export(ledger_db, paths.outputs_dir, token="t", transport=httpx.MockTransport(handler))
+    assert r.error is None and hits == [1]
 
 
 def test_long_text_is_split():
