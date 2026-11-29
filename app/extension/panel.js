@@ -263,6 +263,23 @@ function essays() {   // 가져온 자소서 문항을 앱 공고 화면에서 �
   if (st.open) chrome.tabs.create({ url: APP + st.open });
 }
 
+// ---------------------------------------------------------------- 공고 사이트 바로 가기
+// 누르면 새 탭으로 연다. 앱이 이 사이트들을 돌아다니며 모으지는 않는다(연 공고를 「공고로 저장」할 때만 읽음)
+const SITES = [
+  ["사람인", "https://www.saramin.co.kr"], ["잡코리아", "https://www.jobkorea.co.kr"], ["링커리어", "https://linkareer.com"],
+  ["자소설닷컴", "https://jasoseol.com"], ["캐치", "https://www.catch.co.kr"], ["원티드", "https://www.wanted.co.kr"],
+  ["잡플래닛", "https://www.jobplanet.co.kr"], ["인크루트", "https://www.incruit.com"], ["슈퍼루키", "https://www.superookie.com"],
+  ["고용24", "https://www.work24.go.kr"], ["잡알리오", "https://job.alio.go.kr"], ["피플앤잡", "https://www.peoplenjob.com"],
+];
+for (const [name, url] of SITES) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = name;
+  b.title = url;
+  b.onclick = () => chrome.tabs.create({ url });
+  $("sites").appendChild(b);
+}
+
 // ---------------------------------------------------------------- 공고 저장
 async function save() {
   const out = $("save-msg");

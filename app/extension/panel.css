@@ -26,6 +26,10 @@ select { padding: 9px 10px; border: 1px solid var(--grey-200); border-radius: 10
 .row { display: flex; gap: 8px; margin: 10px 0; }
 .msg { margin: 10px 0; color: var(--grey-700); }
 .muted { color: var(--grey-500); font-size: 12px; }
+.sites__title { margin: 18px 0 8px; font-size: 13px; color: var(--grey-700); }
+.sites { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sites button { border: 1px solid var(--grey-200, #e5e8eb); background: #fff; border-radius: 10px; padding: 8px 4px; font-size: 12px; font-weight: 600; color: var(--grey-700); cursor: pointer; }
+.sites button:hover { border-color: var(--blue); color: var(--blue); }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .stats div { display: flex; flex-direction: column; align-items: center; padding: 10px 0; border-radius: 12px; background: var(--grey-50); }
 .stats b { font-size: 20px; }
