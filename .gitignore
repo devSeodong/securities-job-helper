@@ -15,3 +15,6 @@ data/
 .env
 app/notion_oauth.json
 notion_oauth.json
+
+# pip install -e 가 만드는 파일
+*.egg-info/
