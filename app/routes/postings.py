@@ -76,9 +76,9 @@ def detail_page(request: Request, pid: int):
 @router.post("/postings/{pid}/refresh")
 def refresh(request: Request, pid: int):
     """공고 다시 읽기 + 요건 카드. 뒤에서 돌린다."""
-    ocr = _ocr(request.app.state.db)
+    # 글자 인식 캐시는 뒤에서 도는 작업 자신의 연결로 쓴다(화면 연결로 쓰면 서로 잠가 「database is locked」)
     bg.start_for(request, f"posting:{pid}", "공고를 다시 읽고 요건 카드를 정리하고 있어요",
-                 lambda conn: store.refresh(conn, pid, ocr), hint="보통 20초~1분 걸려요", short="공고 확인하는 중")
+                 lambda conn: store.refresh(conn, pid, _ocr(conn)), hint="보통 20초~1분 걸려요", short="공고 확인하는 중")
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
