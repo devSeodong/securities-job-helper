@@ -26,6 +26,9 @@
 - `app/services/` 기능 로직 (ingest, refine, profile, ledger, questions, postings, review, forms, browser, llm)
 - 경험 장부(`app/services/ledger/`): 모든 문단을 「경험 N의 근거」나 「경험 아님(이유)」로 판정(`para_verdicts`, 문단 내용 해시 기준). 답에서 빠진 문단은 다시 보내고, 경험 카드는 지우지 않는다. 프롬프트를 바꾸면 `prompt.VERSION` 을 올린다
 - 노션 내보내기(`app/services/notion/`, F-28): 설정의 「노션으로 로그인」 버튼(공개 통합 OAuth, 리디렉션 `http://localhost:47615/settings/notion/callback`, 노션은 IP 주소를 받지 않음)이 기본이고, 내부 통합 시크릿 직접 넣기는 예비. 노션 토큰은 keyring(Windows 자격 증명 관리자)에만 둔다. 공개 통합 client_id/secret 은 `notion_oauth.json`(깃 제외)이나 환경 변수로 넣는다. 경험 카드만 올리고 프로필 정보는 올리지 않는다. 같은 내용을 `outputs/경험장부.md` 로도 남긴다
+- 지원 현황(`app/services/applications.py`, F-17, T-07): 단계는 `postings.status`. 답 저장 → 쓰는 중, 빠른 검토·15인 심사 → 검토 중으로 앱이 올리고, 제출은 동생이 「제출했어요」를 눌러야만 바뀐다. 그때 자소서 최신 답과 양식 작성본을 `outputs/제출본/` 에 사본으로 남긴다. 카드의 다음 할 일 한 줄은 AI 호출 없음
+- AI 사용량(`app/services/llm/usage.py`, F-19, T-08): 구독이라 원 대신 이번 달 호출 수로 한도. 캐시로 다시 쓴 답은 안 셈. `complete_json` 과 15인 심사 시작 전에 `usage.check`. 80% 넘으면 15인 심사는 막음(설정). 15인 심사는 보내기 전 미리 보기(설정)
+- 설정·백업(F-21, T-08): 백업은 데이터 폴더의 DB(SQLite backup API)·outputs·forms·profile 을 `backups/백업_*.zip` 으로, 최근 10개. 폴더 고르기는 그 PC 의 기본 창(`app/services/pick.py`: 윈도우 PowerShell, 맥 osascript)
 - `app/static/app.css` 토스풍 토큰. 피그마 변수 이름과 맞춘다
 
 ## 지켜야 할 규칙

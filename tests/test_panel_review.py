@@ -172,7 +172,9 @@ def test_panel_pages(client, two):
     db = client.app.state.db
     pid, qid = _setup(db)
     client.app.state.llm_providers = two
-    res = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)
+    pv = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)     # F-19 보내기 전 미리 보기
+    assert pv.status_code == 200 and "많아야 31번" in pv.text and "이대로 심사 시작" in pv.text and not two["claude"].prompts
+    res = client.post(f"/postings/{pid}/essays/{qid}/panel", data={"confirm": "1"}, follow_redirects=False)
     assert res.status_code == 303 and res.headers["location"].endswith("/live")
     rid = int(res.headers["location"].split("/")[2])
     t = panel._ACTIVE.get(rid)

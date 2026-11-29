@@ -92,11 +92,21 @@
   </section>
   <section class="card">
     <div class="card__head"><h2 class="card__title">진행 상태</h2></div>
+    {% if p.status in ("submitted", "result") %}
+    <p>{{ (p.submitted_at or "")[:10] }}에 제출했어요.{% if p.submitted_dir %} 그때의 자소서와 작성본을 보관해 두었어요.{% endif %}</p>
+    <a class="btn btn--weak btn--sm" href="/applications?record=1#record">결과 기록하기</a>
+    {% else %}
     <form method="post" action="/postings/{{ p.id }}/status" class="actions">
-      {% for key, label in p.statuses %}
+      {% for key, label in p.statuses if key not in ("submitted", "result") %}
       <button class="btn {{ 'btn--primary' if key == p.status else 'btn--ghost' }}" name="status" value="{{ key }}" type="submit">{{ label }}</button>
       {% endfor %}
     </form>
+    <form method="post" action="/postings/{{ p.id }}/submit" class="submitrow">
+      <label class="muted small">지원 사이트에서 직접 낸 뒤 눌러 주세요. 발표일을 알면 적어 두세요.</label>
+      <input class="input" type="date" name="announce_at">
+      <button class="btn btn--primary btn--sm" type="submit">제출했어요</button>
+    </form>
+    {% endif %}
   </section>
   <section class="card">
     <div class="card__head"><h2 class="card__title">공고 정보</h2></div>

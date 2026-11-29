@@ -25,6 +25,7 @@ from datetime import datetime
 
 from app.db.settings import get_setting
 from app.services.llm.client import _record, cache_key, extract_json
+from app.services.llm import usage
 from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, rebuttal_candidates, seat_counts
@@ -178,23 +179,54 @@ def _config(seats: list[Seat], providers: dict[str, Provider]) -> str:
     return json.dumps([(s.no, s.role, s.model, providers[s.model].model) for s in seats])
 
 
+def max_calls(n_seats: int) -> int:
+    """한 번 심사에 드는 AI 호출 수의 많아야 값: 혼자 심사 + 반박(사람당 1번) + 고친 문장 1번."""
+    return n_seats + n_seats + 1
+
+
+def _reusable(conn, a, h):
+    old = conn.execute("SELECT id, status FROM reviews WHERE essay_answer_id = ? AND mode = 'panel15' AND input_hash = ? "
+                       "AND status != 'failed' ORDER BY id DESC LIMIT 1", (a["id"], h)).fetchone()
+    if old:
+        alive = _ACTIVE.get(old["id"])
+        if old["status"] == "done" or (alive and alive.is_alive()):
+            return old["id"], True
+        return old["id"], False
+    return None, False
+
+
+def preview(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider]) -> dict | None:
+    """F-19 보내기 전 미리 보기. 지난 심사를 다시 보여 줄 거면 None(AI 를 안 부르니까)."""
+    a = _answer(conn, pid, qid)
+    seats = allocate_seats([m for m in MODELS if m in providers])
+    prefix = shared_prefix(conn, a)
+    h = hashlib.sha256((VERSION + prefix + _config(seats, providers)).encode("utf-8")).hexdigest()
+    if _reusable(conn, a, h)[1]:
+        return None
+    m = usage.month(conn)
+    return {"seats": seat_counts(seats) if seats else {}, "n_seats": len(seats), "max_calls": max_calls(len(seats)),
+            "prefix": prefix, "tokens": round(len(prefix) / usage.CHARS_PER_TOKEN), "month": m,
+            "models": [MODEL_LABEL.get(k, k) for k in MODELS if k in providers]}
+
+
 def start(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider]) -> dict:
     """심사 한 건을 만든다(진행은 run). 같은 답·같은 자리면 지난 심사를 돌려준다."""
     a = _answer(conn, pid, qid)
     seats = allocate_seats([m for m in MODELS if m in providers])
     config = _config(seats, providers)
     h = hashlib.sha256((VERSION + shared_prefix(conn, a) + config).encode("utf-8")).hexdigest()
-    old = conn.execute("SELECT id, status FROM reviews WHERE essay_answer_id = ? AND mode = 'panel15' AND input_hash = ? "
-                       "AND status != 'failed' ORDER BY id DESC LIMIT 1", (a["id"], h)).fetchone()
+    old_id, reuse_old = _reusable(conn, a, h)
+    if reuse_old:
+        return {"id": old_id, "new": False}
+    usage.check(conn, max_calls(len(seats)), panel=True)
+    old = {"id": old_id} if old_id else None
     if old:
-        alive = _ACTIVE.get(old["id"])
-        if old["status"] == "done" or (alive and alive.is_alive()):
-            return {"id": old["id"], "new": False}
         conn.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
                      ("앱이 꺼지면서 심사가 멈췄어요.", _now(), old["id"]))
     rid = conn.execute("INSERT INTO reviews(essay_answer_id, mode, config_hash, input_hash, status, model) "
                        "VALUES (?, 'panel15', ?, ?, 'queued', ?)",
                        (a["id"], config, h, ",".join(sorted(providers)))).lastrowid
+    conn.execute("UPDATE postings SET status = 'reviewing' WHERE id = ? AND status IN ('new', 'interest', 'writing')", (pid,))
     conn.commit()
     return {"id": rid, "new": True}
 
@@ -236,6 +268,7 @@ class _Run:
     def __init__(self, conn, rid, providers, workers):
         self.conn, self.rid, self.providers, self.workers = conn, rid, providers, workers
         self.calls = 0
+        self.reuse = usage.reuse(conn)
         self.round = 1
         self.seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM review_events WHERE review_id = ?", (rid,)).fetchone()[0]
 
@@ -266,7 +299,8 @@ class _Run:
                     _wait_if_paused(self.conn, self.rid)
                     tag, p, prompt = pending.pop(0)
                     key = cache_key(p, VERSION, prompt)
-                    row = self.conn.execute("SELECT response_json FROM llm_cache WHERE cache_key = ?", (key,)).fetchone()
+                    row = self.conn.execute("SELECT response_json FROM llm_cache WHERE cache_key = ?", (key,)).fetchone() \
+                        if self.reuse else None
                     if row:
                         yield tag, json.loads(row[0]), None
                         continue

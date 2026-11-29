@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}지원 현황 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+{# 피그마 T-07 지원 현황 #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    {% if b.total %}
+    <h1 class="headline">지금 <em class="is-blue">{{ b.active }}곳</em>에 지원하고 있어요</h1>
+    <p class="sub">이번 주 마감 {{ b.due_week }}곳 · 서류 발표 기다리는 곳 {{ b.waiting }}곳</p>
+    {% else %}
+    <h1 class="headline">아직 지원한 곳이 없어요</h1>
+    <p class="sub">오늘의 공고에서 공고를 열고 자소서를 쓰기 시작하면 여기에 모여요</p>
+    {% endif %}
+  </div>
+  {% if b.submitted %}<div class="pagehead__actions"><a class="btn btn--white" href="/applications?record=1#record">결과 기록하기</a></div>{% endif %}
+</div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+{% if b.total %}
+<nav class="segtabs">
+  {% for key, label, n in b.tabs %}<a class="segtabs__item{% if key == b.tab %} is-on{% endif %}" href="/applications{{ '' if key == 'all' else '?tab=' ~ key }}">{{ label }} {{ n }}</a>{% endfor %}
+</nav>
+
+<div class="board" style="--cols: {{ b.cols|length }}">
+  {% for c in b.cols %}
+  <section class="board__col">
+    <h2 class="board__title board__title--{{ c.key }}">{{ c.label }} <span>{{ c.count }}</span></h2>
+    {% for p in c.cards %}
+    <a class="appcard" href="/postings/{{ p.id }}">
+      <span class="appcard__logo">{{ p.initial }}</span>
+      <span class="appcard__body">
+        <span class="appcard__company">{{ p.company }}</span>
+        <strong class="appcard__title">{{ p.title }}</strong>
+      </span>
+      <span class="appcard__foot"><span>{{ p.next }}</span><b class="is-{{ p.right_tone }}">{{ p.right }}</b></span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+
+<section class="card">
+  <div class="card__head"><h2 class="card__title">다가오는 일정</h2></div>
+  {% if b.schedule %}
+  <ul class="sched">
+    {% for s in b.schedule %}<li><span class="sched__date{% if s.soon %} is-red{% endif %}">{{ s.date }}</span><span>{{ s.text }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">한 달 안에 마감이나 발표가 없어요.</p>{% endif %}
+</section>
+
+{% if record and b.submitted %}
+<section class="card" id="record">
+  <div class="card__head"><h2 class="card__title">결과 기록하기</h2></div>
+  <ul class="rows">
+    {% for p in b.submitted %}
+    <li class="recrow">
+      <span class="recrow__name"><strong>{{ p.company }} {{ p.title }}</strong>
+        <span class="muted small">{{ (p.submitted_at or "")[:10] }} 제출{% if p.submitted_dir %} · 제출본 보관됨{% endif %}</span></span>
+      <form method="post" action="/postings/{{ p.id }}/result" class="recrow__form">
+        <select class="input select" name="result">
+          {% for k, label in results.items() %}<option value="{{ k }}" {% if (p.result or 'wait') == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <input class="input" type="date" name="announce_at" value="{{ p.announce_at or '' }}" title="발표일">
+        <input class="input" name="note" placeholder="메모 (면접 날짜 등)" value="{{ p.result_note or '' }}">
+        <button class="btn btn--weak btn--sm">저장</button>
+      </form>
+      <form method="post" action="/postings/{{ p.id }}/unsubmit"><button class="btn btn--ghost btn--sm">제출 기록 되돌리기</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

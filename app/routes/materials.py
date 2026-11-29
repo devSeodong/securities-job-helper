@@ -119,6 +119,18 @@ def set_folder(request: Request, folder: str = Form(...)):
     return rescan(request)
 
 
+@router.post("/materials/pick")
+def pick(request: Request):
+    """「폴더 고르기」: 이 PC 의 폴더 선택 창을 띄운다."""
+    from app.services.pick import pick_folder
+    chosen = pick_folder()
+    if chosen is None:
+        return _page(request, error="폴더 고르기 창을 열지 못했어요. 폴더 경로를 직접 넣어 주세요.")
+    if not chosen:
+        return RedirectResponse("/materials", status_code=303)
+    return set_folder(request, chosen)
+
+
 @router.post("/materials/rescan")
 def rescan(request: Request):
     conn = request.app.state.db
