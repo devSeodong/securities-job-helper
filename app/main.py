@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import webbrowser
@@ -77,6 +78,11 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
 def find_free_port(preferred: int | None = PREFERRED_PORT) -> int:
     if preferred:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # 서버(uvicorn)가 켤 때와 같은 조건으로 시험한다. 맥·리눅스는 SO_REUSEADDR 를 켜야
+            # 방금 끈 앱이 남긴 TIME_WAIT 연결을 「사용 중」으로 보지 않는다(포트가 자꾸 바뀌던 원인).
+            # 윈도우의 SO_REUSEADDR 는 남의 포트를 빼앗는 뜻이라 켜지 않는다.
+            if os.name == "posix":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((HOST, preferred))
                 return preferred
