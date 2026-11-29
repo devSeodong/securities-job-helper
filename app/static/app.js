@@ -96,6 +96,11 @@
     [/\/apply\/(scan|fill)$/, "지원서 화면의 칸을 읽고 맞추고 있어요", "보통 5~30초 걸려요"],
   ];
   const toast = document.getElementById("busy");
+  // 지우기처럼 되돌릴 수 없는 버튼은 한 번 더 묻는다
+  document.addEventListener("submit", e => {
+    const msg = e.target.dataset && e.target.dataset.confirm;
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  }, true);
   document.addEventListener("submit", e => {
     const form = e.target;
     if (e.defaultPrevented || form.method.toLowerCase() !== "post" || form.dataset.nobusy != null) return;

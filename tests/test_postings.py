@@ -169,6 +169,7 @@ def test_pages(client, monkeypatch):
     assert "쓰는 중" in r.text
     r = client.get("/")
     assert "가나증권" in r.text and "웹 지원" in r.text
+    assert f'action="/postings/{pid}/delete"' in r.text and "자소서·검토도 같이 지워져요" in r.text   # 목록에서 바로 지우기
     r = client.post("/postings", data={"url": "", "text": "짧음"})
     assert "짧아요" in r.text
     r = client.post(f"/postings/{pid}/delete")
@@ -211,3 +212,16 @@ def test_paste_essays_page(client, monkeypatch):
     pid = r.url.path.rsplit("/", 1)[1]
     r = client.post(f"/postings/{pid}/essays", data={"text": "1. 지원 동기 (1,000자)\n2. 성과 경험 (800자)"})
     assert "문항 2개를 더했어요" in r.text and "800자 이내" in r.text and "직접 넣은 문항" in r.text
+
+
+def test_script_page_is_rendered_before_ocr():
+    shell = b'<html><head><title>\xec\xb1\x84\xec\x9a\xa9</title></head><body><div id="root"></div></body></html>'
+    full = "<html><body><h1>안랩 보안 컨설팅 신입 채용</h1><p>" + "지원 자격과 우대 사항, 전형 절차 안내입니다. " * 10 + "</p></body></html>"
+    seen = []
+
+    def render(url):
+        seen.append(url)
+        return full
+
+    f = fetch(URL, transport=site({URL: (200, shell, "text/html")}), render=render)
+    assert seen == [URL] and "보안 컨설팅" in f.text and not f.ocr_used

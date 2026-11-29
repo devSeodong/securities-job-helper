@@ -29,7 +29,7 @@
     <div class="card__head"><h2 class="card__title">공고</h2></div>
     <ul class="rows">
       {% for p in v.postings %}
-      <li><a class="item" href="/postings/{{ p.id }}">
+      <li class="prow"><a class="item" href="/postings/{{ p.id }}">
         <span class="dday {{ 'is-urgent' if p.dday_n is not none and 0 <= p.dday_n <= 3 }}{{ ' is-closed' if p.dday_n is not none and p.dday_n < 0 }}">{{ p.dday }}</span>
         <span class="item__body"><strong>{{ p.company or "회사 미정" }} · {{ p.title }}</strong>
           <small>{% if p.job_family %}{{ p.job_family }} · {% endif %}{% if p.employment_type %}{{ p.employment_type }} · {% endif %}{% if p.card %}자소서 문항 {{ p.essay_count }}개{% if p.exp_links %} · 맞는 경험 {{ p.exp_links }}개{% endif %}{% else %}요건 카드 아직 없음{% endif %}</small></span>
@@ -39,7 +39,10 @@
           <span class="tag {{ 'tag--blue' if p.status == 'new' else 'tag--green' if p.status in ('submitted', 'result') else 'tag--gray' }}">{{ p.status_label }}</span>
         </span>
         <span class="item__chev">›</span>
-      </a></li>
+      </a>
+        <form method="post" action="/postings/{{ p.id }}/delete" class="prow__del" data-nobusy
+              data-confirm="「{{ p.company or '회사 미정' }} · {{ p.title }}」 공고를 지울까요?{% if p.status in ('writing', 'reviewing', 'submitted', 'result') %} 이 공고에 쓴 자소서·검토도 같이 지워져요.{% endif %}">
+          <button class="prow__x" type="submit" title="공고 지우기" aria-label="공고 지우기">×</button></form></li>
       {% endfor %}
     </ul>
   </section>

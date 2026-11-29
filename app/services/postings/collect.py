@@ -15,7 +15,6 @@ AI 는 부르지 않는다.
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -27,7 +26,7 @@ from lxml import etree
 from lxml import html as lhtml
 
 from app.db.settings import get_setting, set_setting
-from app.services.postings.fetch import UA, canonical, decode_html
+from app.services.postings.fetch import UA, canonical, decode_html, render_html
 
 PAGES = "collect.pages"            # [{"name": "OO증권", "url": "https://..."}]
 WORK24_KEY = "collect.work24_key"
@@ -142,31 +141,6 @@ def links_from_html(text: str, base: str) -> list[tuple[str, str]]:
         seen.add(url)
         out.append((url, title))
     return out
-
-
-def render_html(url: str) -> str:
-    """스크립트로 그리는 목록 화면을 화면 없는 크롬으로 한 번 그려 HTML 을 돌려준다."""
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        opts = dict(headless=True)
-        if exe := os.environ.get("SJH_CHROME"):
-            b = p.chromium.launch(executable_path=exe, **opts)
-        else:
-            b = None
-            for ch in ("chrome", "msedge", None):
-                try:
-                    b = p.chromium.launch(channel=ch, **opts) if ch else p.chromium.launch(**opts)
-                    break
-                except Exception:
-                    continue
-            if b is None:
-                raise CollectError("화면을 그릴 크롬을 찾지 못했어요.")
-        try:
-            page = b.new_page(user_agent=UA)
-            page.goto(url, wait_until="networkidle", timeout=30000)
-            return page.content()
-        finally:
-            b.close()
 
 
 def check_page(client: httpx.Client, name: str, url: str, render=render_html) -> list[dict]:

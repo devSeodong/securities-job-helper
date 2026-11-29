@@ -53,6 +53,7 @@ class Session:
                 try:
                     if not self._alive():
                         self.ctx = self._launcher(p)
+                        same_tab(self.ctx)
                     fut.set_result(fn(self.ctx))
                 except Exception as e:   # 창을 닫았거나 사이트가 막은 경우
                     fut.set_exception(e)
@@ -112,6 +113,34 @@ def set_session(s: Session | None) -> None:
     """테스트용."""
     global _SESSION
     _SESSION = s
+
+
+# 공고 모음 사이트(링커리어 등)는 공고를 새 탭(target=_blank)으로 연다. 자동으로 띄운 크롬은 새 탭을 새 창으로
+# 띄워서 동생이 창을 오가야 했다. 그래서 링크는 같은 탭에서 열게 바꾼다. 지원서처럼 쓰던 칸이 있는 화면은
+# 그 화면을 떠나면 적은 게 날아가니 건드리지 않는다(긴 글 칸·비밀번호 칸이 있거나 입력 칸이 5개 이상).
+# window.open 은 그대로 둔다(주소 검색 같은 팝업이 opener 로 값을 돌려준다).
+SAME_TAB_JS = """
+(() => {
+  if (window.__sjhSameTab) return; window.__sjhSameTab = true;
+  const busyForm = () => document.querySelector('textarea, input[type=password]')
+    || document.querySelectorAll('input:not([type=hidden]):not([type=search]), select').length >= 5;
+  document.addEventListener('click', e => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const a = e.target.closest && e.target.closest('a[target]');
+    if (!a || a.target === '_self' || !/^(https?|file):/.test(a.href) || busyForm()) return;
+    a.target = '_self';
+  }, true);
+})();
+"""
+
+
+def same_tab(ctx) -> None:
+    try:
+        ctx.add_init_script(SAME_TAB_JS)
+        for pg in ctx.pages:
+            pg.evaluate(SAME_TAB_JS)
+    except Exception:   # 창이 막 닫혔거나 빈 탭
+        pass
 
 
 def current_page(ctx):
