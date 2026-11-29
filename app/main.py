@@ -68,7 +68,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(pages.router)
 
     @app.get(HEALTH_PATH)
-    def healthz() -> dict:
+    async def healthz() -> dict:   # 스레드풀이 AI 호출로 바빠도 바로 대답하게
         return {"app": "securities-job-helper", "ok": True}
 
     return app
@@ -87,20 +87,47 @@ def find_free_port(preferred: int | None = PREFERRED_PORT) -> int:
         return s.getsockname()[1]
 
 
-def running_instance_url(data_dir: Path) -> str | None:
-    """port.txt에 적힌 포트에서 우리 앱이 응답하면 그 주소를 돌려준다."""
-    port_file = data_dir / PORT_FILE
-    if not port_file.exists():
-        return None
+def _is_ours(url: str, timeout: float = 3.0) -> bool:
     try:
-        port = int(port_file.read_text().strip())
-        url = f"http://{HOST}:{port}"
-        r = httpx.get(url + HEALTH_PATH, timeout=1.0)
-        if r.status_code == 200 and r.json().get("app") == "securities-job-helper":
-            return url
+        r = httpx.get(url + HEALTH_PATH, timeout=timeout)
+        return r.status_code == 200 and r.json().get("app") == "securities-job-helper"
     except (ValueError, httpx.HTTPError):
-        return None
+        return False
+
+
+def running_instance_url(data_dir: Path) -> str | None:
+    """이미 켜진 우리 앱이 있으면 그 주소. 기본 포트와 port.txt 의 포트를 둘 다 본다.
+    AI 를 부르느라 바쁠 수 있어 3초까지 기다린다(1초면 켜진 앱을 못 알아보고 새 포트로 하나 더 띄웠다)."""
+    ports = [PREFERRED_PORT]
+    try:
+        ports.append(int((data_dir / PORT_FILE).read_text().strip()))
+    except (OSError, ValueError):
+        pass
+    for port in dict.fromkeys(ports):
+        url = f"http://{HOST}:{port}"
+        if _is_ours(url):
+            return url
     return None
+
+
+def wait_for_preferred_port(wait: float = 15.0) -> int:
+    """기본 포트가 막혀 있으면(방금 끈 앱이 아직 꺼지는 중) 잠깐 기다린다.
+    노션 로그인 주소가 localhost:47615 로 정해져 있어서 포트가 바뀌면 안 된다."""
+    import time
+    end = time.monotonic() + wait
+    told = False
+    while True:
+        port = find_free_port()
+        if port == PREFERRED_PORT or time.monotonic() >= end:
+            break
+        if not told:
+            print(f"이전에 켠 앱이 아직 꺼지는 중이에요. {PREFERRED_PORT} 번 자리가 빌 때까지 잠깐 기다릴게요…", flush=True)
+            told = True
+        time.sleep(0.5)
+    if port != PREFERRED_PORT:
+        print(f"{PREFERRED_PORT} 번을 다른 프로그램이 쓰고 있어서 {port} 번으로 켰어요. "
+              "노션 로그인은 47615 번에서만 돼요. 다른 창에 켜 둔 앱이 있으면 끄고 다시 켜 주세요.", flush=True)
+    return port
 
 
 def open_when_ready(url: str, timeout: float = 60.0, opener=webbrowser.open) -> bool:
@@ -129,12 +156,22 @@ def run() -> None:
         webbrowser.open(existing)
         return
 
-    port = find_free_port()
+    port = wait_for_preferred_port()
     (paths.data_dir / PORT_FILE).write_text(str(port))
     url = f"http://{HOST}:{port}"
     threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
     # 브라우저가 실시간 화면(SSE) 연결을 붙잡고 있어도 Ctrl+C 뒤 3초 안에 꺼지게 한다
-    uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=3)
+    print(f"앱을 켰어요: {url}  (끌 때는 이 창에서 Ctrl+C)", flush=True)
+    try:
+        uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=3)
+    finally:
+        # AI 를 부르던 중에 끄면 그 작업 스레드가 끝날 때까지(몇 분) 프로세스가 남아 포트를 붙잡았다.
+        # 돌던 AI 프로그램을 끄고 바로 나간다. 저장은 단계마다 commit 해 두어서 다음에 켜면 이어서 한다.
+        import os
+        from app.services.llm.providers import kill_running
+        kill_running()
+        (paths.data_dir / PORT_FILE).unlink(missing_ok=True)
+        os._exit(0)
 
 
 if __name__ == "__main__":

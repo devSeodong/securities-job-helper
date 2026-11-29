@@ -564,8 +564,12 @@ input.input--sm[type=number] { width: 90px; }
 .item__body small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* 확인된 정보 고치기 */
-.kvedit summary { cursor: pointer; color: var(--t-gray500); font-size: 13px; font-weight: 500; list-style: none; }
-.kvedit summary::-webkit-details-marker { display: none; }
-.kvedit[open] { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.kvedit__form { display: flex; gap: 6px; width: 100%; max-width: 360px; }
+.kv__row--edit { flex-wrap: wrap; align-items: center; }
+.kv dd.kv__val { white-space: normal; }
+.kvedit__open { border: 0; background: none; padding: 2px 4px; color: var(--t-gray500); font-size: 13px; cursor: pointer; border-radius: 6px; }
+.kvedit__open:hover { background: var(--t-gray100); color: var(--t-gray700); }
+.kvedit { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--t-gray50); border-radius: var(--t-radius-sm); }
+.kvedit__form { display: flex; gap: 6px; align-items: center; }
 .kvedit__form .input { flex: 1; min-width: 0; }
+.input--sm { padding: 8px 12px; font-size: 14px; background: #fff; border-color: var(--t-gray200); }
+.kvedit__reset { border: 0; background: none; padding: 0; color: var(--t-gray600); font-size: 13px; text-decoration: underline; cursor: pointer; align-self: flex-start; }
