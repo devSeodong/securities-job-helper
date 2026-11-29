@@ -17,7 +17,7 @@
 <div class="setgrid__col">
 <section class="card" id="llm">
   <div class="card__head"><h2 class="card__title">AI 연결</h2></div>
-  <p class="muted">동생이 쓰는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.</p>
+  <p class="muted">쓰고 있는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.</p>
   <ul class="rows">
     {% for a in ais %}
     <li class="item">
@@ -89,7 +89,6 @@
 
 <section class="card" id="collect">
   <div class="card__head"><h2 class="card__title">공고·관심 직무</h2></div>
-  <p class="muted small">공고 모음 사이트는 약관이 프로그램 수집을 막아서, 앱이 저절로 모으지 않아요. 평소 크롬에서 공고를 열고 확장 패널의 「공고 저장」으로 한 건씩 저장해요.</p>
   <h3 class="card__sub">관심 직무 <span class="muted small">「내 경험」에서 직무별로 더 필요한 경험을 알려 줘요</span></h3>
   <div class="chips">{% for j in collect_jobs %}<form method="post" action="/settings/chip"><input type="hidden" name="group" value="jobs"><button class="pill{% if j in collect['collect.jobs'] %} is-on{% endif %}" name="value" value="{{ j }}">{{ j }}</button></form>{% endfor %}</div>
 </section>
