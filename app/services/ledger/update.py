@@ -318,10 +318,14 @@ def merge_append_conflicts(conn: sqlite3.Connection) -> int:
         conn.execute(f"UPDATE experiences SET {r['field']} = ? WHERE id = ?",
                      (_append(cur[0], r["new_value"] or ""), r["experience_id"]))
         conn.execute("UPDATE experience_conflicts SET status = 'kept' WHERE id = ?", (r["id"],))
+    same = [r["id"] for r in conn.execute(
+        "SELECT id, old_value, new_value FROM experience_conflicts WHERE status = 'open' AND field != 'period'")
+        if r["old_value"] and _covered(r["old_value"], r["new_value"] or "") and _covered(r["new_value"] or "", r["old_value"])]
+    conn.executemany("UPDATE experience_conflicts SET status = 'kept' WHERE id = ?", [(i,) for i in same])
     for exp_id in {r["experience_id"] for r in rows}:
         _rebuild_card(conn, exp_id)
     conn.commit()
-    return len(rows)
+    return len(rows) + len(same)
 
 
 def _clean(v) -> str:
