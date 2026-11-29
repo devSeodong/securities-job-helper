@@ -882,3 +882,15 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rform__btns { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .rrow__del { padding-bottom: 10px; }
 .chip--weak { background: var(--t-gray100, #f2f4f6); color: var(--t-gray700, #4e5968); }
+.rjump { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 20px; }
+.rjump__item { padding: 6px 10px; border-radius: 999px; background: #fff; font-size: 13px; color: var(--t-gray700, #4e5968); text-decoration: none; }
+.rjump__item b { color: var(--t-blue, #3182f6); margin-left: 2px; }
+.rjump__item.is-empty b { color: var(--t-gray500, #8b95a1); }
+.rgroup { margin: 0 0 28px; scroll-margin-top: 80px; }
+.rgroup__head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.rgroup__head h2 { font-size: 20px; margin: 0; }
+.rsec__head h3 { font-size: 16px; margin: 0; }
+.rempty { margin-top: 10px; }
+.rempty > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--t-gray700, #4e5968); padding: 6px 0; }
+.rempty .rgrid { margin-top: 10px; }
+.rempty .rsec > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--t-blue, #3182f6); list-style: none; }

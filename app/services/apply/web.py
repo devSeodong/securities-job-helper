@@ -186,17 +186,22 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     ff = _form_fields(fields)
     # 1) 칸 name 이 뜻을 담고 있으면(highschool.entranceDate …) 그걸로
     known = {f.sjh: k for f in fields if f.kind != "skip" and (k := _name_hint(f))}
-    # 2) 이력서 항목(경력·프로젝트·어학·수상·교육 …): name 이나 「묶음 제목 + 이름표」로. 같은 이름표가 또 나오면 다음 줄
+    # 2) 이력서 항목 칸 name(career[0].company …)
+    known.update({f.sjh: k for f in fields if f.kind != "skip" and f.sjh not in known and (k := resume.key_by_name(f.name))})
+    by_name = set(known)
+    # 3) 양식 채우기 규칙(이름·연락처·학교 …) → 자소서 문항
+    known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
+    # 4) 남은 칸은 이력서 표준표의 「묶음 제목 + 이름표」로. 같은 제목에 같은 이름표가 또 나오면 다음 줄
     seen: dict[tuple[str, str], int] = {}
     for f in fields:
-        if f.kind == "skip" or f.sjh in known:
+        if f.kind in ("skip", "essay"):
             continue
         k = (f.section, norm_label(f.label))
         seen[k] = seen.get(k, 0) + 1
-        if rk := resume.key_for(f.name, f.label, f.section, seen[k]):
+        # 양식 규칙이 이력서 칸으로 맞춘 것도 여기서 몇 번째 줄인지 다시 센다
+        free = f.sjh not in known or (f.sjh not in by_name and known[f.sjh].startswith("r."))
+        if free and (rk := resume.key_by_label(f.label, f.section, seen[k])):
             known[f.sjh] = rk
-    # 3) 나머지는 양식 채우기 규칙 → 자소서 → 이름표만 AI
-    known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
     if use_ai:
         known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 이미 맞춘 칸은 빼고 보낸다
     prof = mapping._profile(conn)

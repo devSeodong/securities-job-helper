@@ -21,78 +21,104 @@ class ResumeLLM:
 
     def run(self, prompt):
         self.prompts.append(prompt)
-        if "이력서 칸에 넣을 수 있게" in prompt:
-            return Reply(text=json.dumps({
-                "career": [{"card": 1, "company": "가나데이터", "department": "분석팀", "position": "인턴", "kind": "인턴",
-                            "start": "2024-01", "end": "2024-06", "task": "고객 데이터 정리"}],
-                "award": [{"card": "E2", "name": "투자 아이디어 공모전 우수상", "org": "다라증권", "date": "2023-11"}],
-                "project": [], "lang_skill": [{"card": 3, "language": "영어", "speaking": "중", "writing": "중", "reading": "상"}],
-                "software": [], "course": [], "activity": [], "oversea": []}))
-        return Reply(text=json.dumps({"map": {}}))
+        if "어느 대분류에 들어갈" in prompt:
+            return Reply(text=json.dumps({"E1": ["경력사항"], "E2": ["수상경력", "사회경험·교내외 활동"],
+                                          "E3": ["어학·외국어·해외경험"], "E4": []}))
+        if "「경력사항」" in prompt:
+            return Reply(text=json.dumps({"직장경력": [{"card": 1, "회사명": "가나데이터", "부서": "분석팀", "직급": "인턴",
+                                                    "고용형태": "인턴", "입사일": "2024-01", "퇴사일": "2024-06",
+                                                    "담당업무": "고객 데이터 정리"}]}))
+        if "「수상경력」" in prompt:
+            return Reply(text=json.dumps({"공모전 수상": [{"card": "E2", "공모전명": "투자 아이디어 공모전", "주최기관": "다라증권",
+                                                     "수상일": "2023-11", "등급": "우수상"}],
+                                          "수상": [{"card": 2, "상훈명": "투자 아이디어 공모전 우수상", "수여기관": "다라증권"}]}))
+        if "「어학·외국어·해외경험」" in prompt:
+            return Reply(text=json.dumps({"외국어활용능력": [{"card": 3, "언어": "영어", "회화수준": "중", "독해수준": "상"}]}))
+        return Reply(text=json.dumps({}))
 
 
 def _cards(db):
     db.executemany("INSERT INTO experiences(id, title, period, role, action, category, status) VALUES (?, ?, ?, ?, ?, ?, 'ok')", [
         (1, "가나데이터 분석팀 인턴", "2024.01 ~ 2024.06", "인턴", "고객 데이터를 엑셀로 정리했어요", "경력·인턴"),
         (2, "투자 공모전 우수상", "2023.11", "팀장", "리포트를 썼어요", "공모전·수상"),
-        (3, "영어 회화 스터디", "2023", "", "주 2회 영어로 토론", "자격·어학·교육")])
+        (3, "영어 회화 스터디", "2023", "", "주 2회 영어로 토론", "자격·어학·교육"),
+        (4, "마라톤 완주", "2022.10", "", "10km 완주", "기타")])
     db.commit()
+
+
+def test_catalog_has_every_group():
+    from app.services.profile import resume_catalog as cat
+    assert len(cat.GROUPS) == 20 and len(cat.SECTIONS) > 250
+    for name in ("고등학교 출결", "검정고시", "연봉정보", "서포터즈", "기자단", "워킹홀리데이", "국가기술자격",
+                 "AI 활용능력", "학술논문", "오픈소스 기여", "KPI 실적", "코딩테스트", "갈등해결경험", "보훈사항",
+                 "희망연봉", "추천인", "병적증명서", "추가 경험"):
+        assert name in cat.SECTIONS
+    assert cat.col_for("직장경력", "근무처") == "회사명" and cat.col_for("수상", "수상명") == "상훈명"
+    assert cat.col_for("교육이수", "이수시간") == "교육시간"
 
 
 def test_key_for_reads_recruit_names_and_labels():
     k = resume.key_for
-    assert k("career[1].leavingDate", "", "") == "r.career.2.end"
-    assert k("career[0].careerCriteriaCodeSn", "고용형태", "") == "r.career.1.kind"
-    assert k("project[0].clientName", "", "") == "r.project.1.client"
-    assert k("languageSkill[0].speakingLevelCodeSn", "", "") == "r.lang_skill.1.speaking"
-    assert k("license[0].registNumber", "", "") == "r.license.1.no"
-    assert k("education[0].time", "", "") == "r.course.1.hours"
-    assert k("graduateSchool[0].degreeTypeCode", "", "") == "r.education.3.degree"
-    assert k("college[0].collegeMajor[0].majorName", "", "") == "r.education.2.major"
-    assert k("", "상훈명", "수상 경력") == "r.award.1.name"
-    assert k("", "근무기간", "경력사항", 1) == "r.career.1.start" and k("", "근무기간", "경력사항", 2) == "r.career.1.end"
-    assert k("", "회사명", "경력사항", 2) == "r.career.2.company"
+    assert k("career[1].leavingDate", "", "") == "r.직장경력.2.퇴사일"
+    assert k("career[0].careerCriteriaCodeSn", "고용형태", "") == "r.직장경력.1.고용형태"
+    assert k("project[0].clientName", "", "") == "r.프로젝트.1.발주처"
+    assert k("languageSkill[0].speakingLevelCodeSn", "", "") == "r.외국어활용능력.1.회화수준"
+    assert k("license[0].registNumber", "", "") == "r.자격증.1.등록번호"
+    assert k("education[0].time", "", "") == "r.교육이수.1.교육시간"
+    assert k("graduateSchool[0].degreeTypeCode", "", "") == "r.대학원.1.학위"
+    assert k("college[0].collegeMajor[0].majorName", "", "") == "r.대학교.1.전공"
+    assert k("", "상훈명", "수상 경력") == "r.수상.1.상훈명"
+    assert k("", "근무기간", "경력사항", 1) == "r.직장경력.1.입사일" and k("", "근무기간", "경력사항", 2) == "r.직장경력.1.퇴사일"
+    assert k("", "회사명", "경력사항", 2) == "r.직장경력.2.회사명"
+    assert k("", "봉사시간", "봉사활동 > 봉사") == "r.봉사활동.1.봉사시간"
+    assert k("", "기수", "대외활동 > 서포터즈") == "r.서포터즈.1.기수"
+    assert k("", "결석일수", "고등학교 출결") == "r.고등학교 출결.1.결석일수"
     assert k("", "성명", "인적사항") is None
 
 
-def test_build_from_cards_keeps_user_edits(db):
+def test_build_from_cards_puts_every_card_somewhere(db):
     _cards(db)
     db.execute("INSERT INTO profile_fields(key, value) VALUES ('phone', ?)", (FAKE_PHONE,))
     db.commit()
     assert resume.stale(db)
     llm = ResumeLLM()
     msg = resume.build(db, llm)
-    assert "3개" in msg and not resume.stale(db)
-    assert FAKE_PHONE not in llm.prompts[0] and "가나데이터 분석팀 인턴" in llm.prompts[0]
+    assert "추가 경험" in msg and not resume.stale(db)
+    assert all(FAKE_PHONE not in p for p in llm.prompts)
+    assert not any("「취업우대사항」" in p or "「추천인·평판·경력검증」" in p for p in llm.prompts)   # 직접 적는 대분류
     it = resume.items(db)
-    assert it["career"][0]["company"] == "가나데이터" and it["career"][0]["_exp"] == 1
-    assert it["award"][0]["_exp"] == 2 and it["lang_skill"][0]["reading"] == "상"
+    assert it["직장경력"][0]["회사명"] == "가나데이터" and it["직장경력"][0]["_exp"] == 1
+    assert it["공모전 수상"][0]["_exp"] == 2 and it["외국어활용능력"][0]["독해수준"] == "상"
+    extra = it["추가 경험"]
+    assert [e["경험명"] for e in extra] == ["마라톤 완주"] and extra[0]["시작일"] == "2022-10"
+    cov = resume.coverage(db)
+    assert cov["cards"] == 4 and cov["inside"] == 4 and not cov["missing"]
     # 동생이 고친 줄은 다시 정리해도 남고, 지운 줄은 살아나지 않는다
-    resume.save_item(db, it["career"][0]["_id"], "career", it["career"][0] | {"department": "데이터팀"})
-    resume.delete_item(db, it["award"][0]["_id"])
+    resume.save_item(db, it["직장경력"][0]["_id"], "직장경력", it["직장경력"][0] | {"부서": "데이터팀"})
+    resume.delete_item(db, it["공모전 수상"][0]["_id"])
     db.execute("UPDATE experiences SET action = '고객 데이터를 정리하고 보고서를 썼어요' WHERE id = 1")
     db.commit()
     assert resume.stale(db)
     resume.build(db, llm)
     it = resume.items(db)
-    live = [x for x in it["career"] if x["_source"] != "hidden"]
-    assert len(live) == 1 and live[0]["department"] == "데이터팀" and live[0]["_source"] == "user"
-    assert all(x["_source"] == "hidden" for x in it["award"])
+    live = [x for x in it["직장경력"] if x["_source"] != "hidden"]
+    assert len(live) == 1 and live[0]["부서"] == "데이터팀" and live[0]["_source"] == "user"
+    assert all(x["_source"] == "hidden" for x in it["공모전 수상"])
 
 
 def test_auto_sections_from_profile(db):
     db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)", [
         ("high_school", "가나고등학교"), ("hs_admission", "2015-03"), ("hs_graduation", "2018-02"),
-        ("school", "다라대학교"), ("major", "경제학"), ("admission", "2018-03"), ("gpa", "3.9/4.5"),
+        ("school", "다라대학교"), ("major", "경제학"), ("admission", "2018-03"), ("gpa", "3.9/4.5"), ("hobby", "등산"),
         ("cert", json.dumps({"name": "투자자산운용사", "date": "2024-05"}, ensure_ascii=False))])
     db.commit()
     resume.refresh_auto(db)
     it = resume.items(db)
-    assert [e["level"] for e in it["education"]] == ["고등학교", "대학교"]
-    assert it["education"][1]["gpa"] == "3.9" and it["education"][1]["gpa_max"] == "4.5"
-    assert it["license"][0]["name"] == "투자자산운용사"
-    assert resume.value(it, "r.education.1.start") == "2015-03"
-    assert resume.value(it, "r.license.1.date") == "2024-05"
+    assert it["고등학교"][0]["학교명"] == "가나고등학교" and it["대학교"][0]["평점"] == "3.9"
+    assert it["대학교"][0]["만점"] == "4.5" and it["취미"][0]["취미명"] == "등산"
+    assert it["자격증"][0]["자격증명"] == "투자자산운용사"
+    assert resume.value(it, "r.고등학교.1.입학일") == "2015-03"
+    assert resume.value(it, "r.자격증.1.취득일") == "2024-05"
 
 
 def test_web_plan_uses_resume_items(db):
@@ -108,25 +134,28 @@ def test_web_plan_uses_resume_items(db):
            {"sjh": "f", "label": "상훈명", "type": "text", "name": "", "section": "수상 경력"},
            {"sjh": "g", "label": "회화", "tag": "select", "type": "select", "name": "languageSkill[0].speakingLevelCodeSn",
             "options": ["선택", "상", "중", "하"], "section": "외국어"},
-           {"sjh": "h", "label": "자격증명", "type": "text", "name": "license[0].name", "section": "자격증", "search": "자격증검색"}]
+           {"sjh": "h", "label": "자격증명", "type": "text", "name": "license[0].name", "section": "자격증", "search": "자격증검색"},
+           {"sjh": "i", "label": "근무처", "type": "text", "name": "", "section": "경력 사항"},
+           {"sjh": "j", "label": "근무처", "type": "text", "name": "", "section": "경력 사항"}]
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 5, web.fields_from(raw), use_ai=False)}
-    assert rows["a"]["value"] == "가나데이터" and rows["a"]["key_label"] == "경력 1 회사명"
+    assert rows["a"]["value"] == "가나데이터" and rows["a"]["key_label"] == "직장경력 1 회사명"
     assert rows["b"]["value"] == "2024.01" and rows["c"]["value"] == "2024.06.01"
     assert rows["d"]["value"] == "퇴사"
-    assert rows["e"]["status"] == "ask" and "경력 2 회사명" in rows["e"]["why"]
+    assert rows["e"]["status"] == "ask" and "직장경력 2 회사명" in rows["e"]["why"]
     assert rows["f"]["value"] == "투자 아이디어 공모전 우수상"
     assert rows["g"]["value"] == "중"
     assert rows["h"]["status"] == "ask" and rows["h"]["f"]["search"] == "자격증검색"
+    assert rows["i"]["value"] == "가나데이터" and rows["j"]["key"] == "r.직장경력.2.회사명"
 
 
 def test_resume_page_and_edit(client):
     db = client.app.state.db
     r = client.get("/resume")
-    assert r.status_code == 200 and "이력서 항목" in r.text and "공인외국어시험" in r.text
-    r = client.post("/resume/award/save", data={"name": "교내 경제 논술 대상", "org": "가나대학교", "date": "2022-10"},
-                    follow_redirects=True)
+    assert r.status_code == 200 and "이력서 항목" in r.text and "고등학교 출결" in r.text and "추가 경험" in r.text
+    r = client.post("/resume/save", data={"_section": "수상", "상훈명": "교내 경제 논술 대상", "수여기관": "가나대학교",
+                                         "수상일": "2022-10"}, follow_redirects=True)
     assert "교내 경제 논술 대상" in r.text
-    item = resume.items(db)["award"][0]
+    item = resume.items(db)["수상"][0]
     assert item["_source"] == "user"
     r = client.post(f"/resume/item/{item['_id']}/delete", follow_redirects=True)
     assert "교내 경제 논술 대상" not in r.text
