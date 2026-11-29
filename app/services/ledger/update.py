@@ -230,7 +230,7 @@ def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | N
 
 
 def _add_conflict(conn, exp_id: int, field_name: str, old, new, h) -> int:
-    if not new or old == new:
+    if not new or old == new or (field_name != "period" and old and _covered(old, new) and _covered(new, old)):
         return 0
     dup = conn.execute(
         "SELECT 1 FROM experience_conflicts WHERE experience_id = ? AND field = ? AND new_value = ?",
@@ -281,13 +281,26 @@ def _refresh_status(conn) -> None:
     )
 
 
+SAME_MIN = 0.75   # 새 글의 두 글자 조각이 이만큼 기존 글에 있으면 같은 내용을 다르게 쓴 것으로 본다
+
+
+def _grams(t: str) -> set[str]:
+    t = "".join(ch for ch in t.lower() if ch.isalnum())
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _covered(old: str, new: str) -> bool:
+    """new 의 내용이 old 에 거의 다 들어 있는지(AI 가 같은 사실을 자료마다 조금씩 다르게 쓰는 경우)."""
+    g = _grams(new)
+    return not g or len(g & _grams(old)) / len(g) >= SAME_MIN
+
+
 def _append(old: str | None, new: str) -> str:
-    """이미 들어 있는 내용이면 그대로, 아니면 줄을 바꿔 덧붙인다."""
+    """이미 들어 있는 내용이면 그대로, 기존 글을 다 품은 새 글이면 바꾸고, 아니면 줄을 바꿔 덧붙인다."""
     old = old or ""
-    norm = lambda t: "".join(t.split())  # noqa: E731
-    if not new or norm(new) in norm(old):
+    if not new or _covered(old, new):
         return old
-    if norm(old) in norm(new):
+    if old and _covered(new, old):
         return new
     return f"{old}\n{new}" if old else new
 

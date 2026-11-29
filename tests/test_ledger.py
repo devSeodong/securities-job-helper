@@ -218,3 +218,11 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
         assert len(llm.prompts) == 1
     finally:
         w.stop()
+
+
+def test_paraphrase_is_not_appended_twice():
+    from app.services.ledger.update import _append
+    old = "업무관리 영역 10개 화면을 개발함. 요구사항 정의서 항목 단위로 기능을 구현하고 GS 인증 시험에 대응함."
+    new = "업무관리 영역 10개 화면 개발. 요구사항 정의서 항목 단위 기능 구현, GS 인증 시험 대응."
+    assert _append(old, new) == old
+    assert _append(old, "후배 두 명에게 코드 리뷰를 해 줌") == old + "\n후배 두 명에게 코드 리뷰를 해 줌"
