@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
 from app.routes.pages import NAV, nav_page, templates
+from app.services.llm import usage
+from app.services.llm.providers import LLMError
 from app.services.review import panel, quick
 
 router = APIRouter()
@@ -25,12 +27,21 @@ def _db_path(conn):
 
 
 @router.post("/postings/{pid}/essays/{qid}/panel")
-def start_panel(request: Request, pid: int, qid: int):
+def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0)):
     conn = request.app.state.db
     providers = _providers(request)
     try:
+        if not confirm and usage.setting(conn, "budget.preview"):
+            pv = panel.preview(conn, pid, qid, providers)
+            if pv:      # F-19 보내기 전에 보낼 내용과 호출 수를 먼저 보여 준다
+                q = conn.execute("SELECT q.no, p.company FROM essay_questions q JOIN postings p ON p.id = q.posting_id WHERE q.id = ?",
+                                 (qid,)).fetchone()
+                page = dict(nav_page("/"))
+                page["headline"] = f"AI를 많아야 {pv['max_calls']}번 불러요"
+                return templates.TemplateResponse(request, "panel_preview.html", {
+                    "nav": NAV, "page": page, "pv": pv, "pid": pid, "qid": qid, "no": q["no"], "company": q["company"]})
         r = panel.start(conn, pid, qid, providers)
-    except ValueError as e:      # 답 없음, 연결된 AI 없음
+    except (ValueError, LLMError) as e:      # 답 없음, 연결된 AI 없음, 이번 달 한도
         request.app.state.flash = str(e)
         return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
     if r["new"]:

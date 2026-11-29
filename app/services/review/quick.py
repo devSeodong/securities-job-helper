@@ -56,7 +56,9 @@ def build_prompt(conn, pid: int, qid: int, answer) -> str:
             f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",
             "답:", answer["text"], ""]
     ids = json.loads(answer["experience_ids_json"] or "[]")
-    room = MAX_PROMPT_CHARS - sum(len(x) + 1 for x in head)
+    from app.services.llm import usage
+    limit = usage.max_prompt_chars(conn) if conn is not None else MAX_PROMPT_CHARS
+    room = limit - sum(len(x) + 1 for x in head)
     cards = []
     for i in ids[:3]:
         e = conn.execute("SELECT id, title, card_text FROM experiences WHERE id = ?", (i,)).fetchone()
@@ -65,7 +67,7 @@ def build_prompt(conn, pid: int, qid: int, answer) -> str:
     if cards:
         per = max(120, room // len(cards) - 10)
         cards = [x[:per] for x in cards]
-    return "\n".join(head + ["경험 카드:", *(cards or ["(연결한 경험 없음)"])])[: MAX_PROMPT_CHARS + 2_000]
+    return "\n".join(head + ["경험 카드:", *(cards or ["(연결한 경험 없음)"])])[: limit + 2_000]
 
 
 def _clamp(v) -> int:
@@ -92,6 +94,7 @@ def run(conn: sqlite3.Connection, pid: int, qid: int, provider=None) -> dict:
     rid = conn.execute("INSERT INTO reviews(essay_answer_id, mode, input_hash, status, started_at, model) "
                        "VALUES (?, 'quick', ?, 'running', ?, ?)",
                        (a["id"], h, _now(), f"{provider.name}:{provider.model}")).lastrowid
+    conn.execute("UPDATE postings SET status = 'reviewing' WHERE id = ? AND status IN ('new', 'interest', 'writing')", (pid,))
     conn.commit()
     try:
         data = complete_json(conn, provider, "review_quick", VERSION, prompt)

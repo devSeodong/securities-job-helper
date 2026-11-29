@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}15인 심사 미리 보기 · {{ company or "공고" }} {{ no }}번{% endblock %}
+{% block content %}
+<a class="back" href="/postings/{{ pid }}/essays/{{ qid }}">‹ {{ company or "공고" }} · 자소서 {{ no }}번</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">보낼 내용을 확인하고 시작해 주세요. 같은 글을 다시 심사하면 AI를 부르지 않아요</p>
+  </div>
+</div>
+<div class="stat-cards">
+  <div class="card stat-card"><span class="stat__label">심사위원</span><strong class="stat__value">{{ pv.n_seats }}명</strong></div>
+  <div class="card stat-card"><span class="stat__label">AI 호출</span><strong class="stat__value">많아야 {{ pv.max_calls }}번</strong></div>
+  <div class="card stat-card"><span class="stat__label">한 번에 보내는 양</span><strong class="stat__value">약 {{ "{:,}".format(pv.tokens) }}토큰</strong></div>
+  <div class="card stat-card"><span class="stat__label">이번 달 사용</span><strong class="stat__value">{{ pv.month.calls }}{% if pv.month.limit %} / {{ pv.month.limit }}{% endif %}번</strong></div>
+</div>
+<section class="card">
+  <div class="card__head"><h2 class="card__title">보낼 내용</h2><span class="muted small">{{ pv.models|join(" · ") }}에 보내요. 연락처·주소는 가린 글이에요</span></div>
+  <p class="muted small">15명이 모두 같은 앞부분을 받고, 맨 뒤에 맡은 역할만 달라요.</p>
+  <pre class="box wrap preview-text">{{ pv.prefix }}</pre>
+  <form method="post" action="/postings/{{ pid }}/essays/{{ qid }}/panel" class="actions">
+    <input type="hidden" name="confirm" value="1">
+    <a class="btn btn--ghost" href="/postings/{{ pid }}/essays/{{ qid }}">그만두기</a>
+    <button class="btn btn--primary" type="submit">이대로 심사 시작</button>
+  </form>
+  <p class="muted small">미리 보기는 설정의 「비용 아끼기」에서 끌 수 있어요.</p>
+</section>
+{% endblock %}

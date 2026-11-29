@@ -32,7 +32,7 @@
     </section>
     <section class="card callout">
       <h2 class="callout__title">이건 직접 해주세요</h2>
-      <p>내 자료에 없는 칸, 사진·서명, 마지막 제출은 직접 해 주세요. 도우미는 작성본을 새 파일로 만들 뿐 제출하지 않아요.</p>
+      <p>내 자료에 없는 칸과 마지막 제출은 직접 해 주세요. 도우미는 작성본을 새 파일로 만들 뿐 제출하지 않아요.</p>
     </section>
     {% if v.run %}
     <section class="card">
@@ -61,6 +61,9 @@
         <div class="ffield__head"><strong class="wrap">{{ r.label }}{% if r.required %} <span class="is-red">*</span>{% endif %}</strong>
           <span class="tag {{ {'filled': 'tag--gray', 'over': 'tag--red', 'wait': 'tag--orange', 'stop': 'tag--orange'}[r.state] }}">{{ {'filled': '직접 넣음' if r.source == 'manual' else '입력됨', 'over': '글자 수 넘음', 'wait': '비워 둠', 'stop': '멈춤'}[r.state] }}</span>
           {% if r.limit %}<span class="muted small">{{ "{:,}".format(r.value|length if r.value else 0) }} / {{ "{:,}".format(r.limit) }}</span>{% endif %}</div>
+        {% if r.kind in ("photo", "sign") %}
+        <div class="ffield__value{% if not r.image %} is-empty{% endif %}">{% if r.image %}<img class="ffield__img ffield__img--{{ r.kind }}" src="/settings/images/{{ r.kind }}" alt="{{ r.key_label }}">{% else %}{{ r.note }} <a href="/settings#images">설정으로 가기</a>{% endif %}</div>
+        {% else %}
         <div class="ffield__value wrap{% if not r.value %} is-empty{% endif %}">{{ r.value if r.value else r.note }}</div>
         <details class="ffield__edit"{% if r.state == "stop" %} open{% endif %}>
           <summary>{{ "직접 입력" if r.state == "stop" else "바꾸기" }}</summary>
@@ -75,6 +78,7 @@
             <button class="btn btn--weak btn--sm">저장</button>
           </form>
         </details>
+        {% endif %}
       </div>
       {% endfor %}
       {% endfor %}

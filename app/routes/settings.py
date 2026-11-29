@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
-from app.services.llm import connect
+from app.services.forms import store as forms_store
+from app.services.forms.doc import FormError
+from app.services import backup
+from app.services.llm import connect, usage
 from app.services.notion import export as notion
 from app.services.notion import oauth
 
@@ -29,7 +32,22 @@ def settings_page(request: Request):
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
         "notion": notion_state(conn, request.app.state.paths.data_dir),
         "essay_rules": get_setting(conn, "essay.rules", "") or "",
+        "images": {k: bool(forms_store.image_path(conn, k)) for k in forms_store.IMAGE_KEYS},
+        "usage": usage.month(conn), "budget": {k: usage.setting(conn, k) for k in usage.DEFAULTS},
+        "token_choices": usage.TOKEN_CHOICES, "review_ai": get_setting(conn, "llm.review") or "",
+        "collect": {k: get_setting(conn, k, d) for k, d in COLLECT_DEFAULTS.items()},
+        "collect_times": COLLECT_TIMES, "collect_jobs": COLLECT_JOBS,
+        "paths": {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""},
+        "last_backup": backup.last(request.app.state.paths.backups_dir),
     })
+
+
+# F-21 공고 모으기 설정(수집기 F-07·F-08 이 이 값대로 돈다)
+COLLECT_DEFAULTS = {"collect.sites": True, "collect.company_pages": True, "collect.cafe": False,
+                    "collect.times": ["start", "09"], "collect.jobs": ["리서치", "IB", "리스크"]}
+COLLECT_TIMES = [("start", "앱 켤 때"), ("09", "오전 9시"), ("18", "오후 6시")]
+COLLECT_JOBS = ["리서치", "IB", "리스크", "WM", "S&T", "디지털", "IT", "경영지원"]
+TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse", "collect.sites", "collect.company_pages", "collect.cafe"}
 
 
 def notion_state(conn, data_dir=None) -> dict:
@@ -104,6 +122,104 @@ def essay_rules(request: Request, rules: str = Form("")):
     set_setting(request.app.state.db, "essay.rules", rules.strip() or None)
     request.app.state.db.commit()
     return _flash(request, "자소서 규칙을 저장했어요. 다음 AI 초안과 검토부터 지켜요.")
+
+
+IMAGE_NAME = {"photo": "증명사진", "sign": "서명 이미지"}
+
+
+@router.post("/settings/images/{kind}")
+async def upload_image(request: Request, kind: str, file: UploadFile = File(...)):
+    if kind not in forms_store.IMAGE_KEYS:
+        raise HTTPException(404)
+    data = await file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        return _flash(request, "5MB보다 작은 이미지를 올려 주세요.")
+    try:
+        forms_store.save_image(request.app.state.db, request.app.state.paths.data_dir, kind, file.filename or "", data)
+    except FormError as e:
+        return _flash(request, str(e))
+    return _flash(request, f"{IMAGE_NAME[kind]}을 저장했어요. 양식의 칸에 바로 들어가요.")
+
+
+@router.post("/settings/images/{kind}/delete")
+def delete_image(request: Request, kind: str):
+    if kind not in forms_store.IMAGE_KEYS:
+        raise HTTPException(404)
+    conn = request.app.state.db
+    path = forms_store.image_path(conn, kind)
+    if path:
+        path.unlink(missing_ok=True)
+    set_setting(conn, forms_store.IMAGE_KEYS[kind], None)
+    conn.commit()
+    return _flash(request, f"{IMAGE_NAME[kind]}을 지웠어요.")
+
+
+@router.get("/settings/images/{kind}")
+def show_image(request: Request, kind: str):
+    path = forms_store.image_path(request.app.state.db, kind) if kind in forms_store.IMAGE_KEYS else None
+    if not path:
+        raise HTTPException(404)
+    return FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/settings/toggle")
+def toggle(request: Request, key: str = Form(...), on: str = Form("")):
+    if key not in TOGGLES:
+        raise HTTPException(400)
+    conn = request.app.state.db
+    set_setting(conn, key, on == "1")
+    conn.commit()
+    return RedirectResponse("/settings#" + key.split(".")[0], status_code=303)
+
+
+@router.post("/settings/budget")
+def budget(request: Request, monthly_calls: int = Form(300), max_tokens: int = Form(4000)):
+    conn = request.app.state.db
+    set_setting(conn, "budget.monthly_calls", max(0, min(monthly_calls, 100_000)))
+    set_setting(conn, "budget.max_tokens", max_tokens if max_tokens in usage.TOKEN_CHOICES else 4000)
+    conn.commit()
+    return _flash(request, "AI 사용 한도를 저장했어요.")
+
+
+@router.post("/settings/review-ai")
+def review_ai(request: Request, provider: str = Form("")):
+    conn = request.app.state.db
+    set_setting(conn, "llm.review", provider if provider in ("claude", "gemini") else None)
+    conn.commit()
+    return RedirectResponse("/settings#budget", status_code=303)
+
+
+@router.post("/settings/chip")
+def chip(request: Request, group: str = Form(...), value: str = Form(...)):
+    allowed = {"times": [k for k, _ in COLLECT_TIMES], "jobs": COLLECT_JOBS}
+    if group not in allowed or value not in allowed[group]:
+        raise HTTPException(400)
+    conn = request.app.state.db
+    key = f"collect.{group}"
+    cur = list(get_setting(conn, key, COLLECT_DEFAULTS[key]) or [])
+    cur = [x for x in cur if x != value] if value in cur else cur + [value]
+    set_setting(conn, key, [x for x in allowed[group] if x in cur])
+    conn.commit()
+    return RedirectResponse("/settings#collect", status_code=303)
+
+
+@router.post("/settings/backup")
+def make_backup(request: Request):
+    paths = request.app.state.paths
+    out = backup.make(request.app.state.db, paths.data_dir, paths.backups_dir)
+    return _flash(request, f"백업했어요. {out.name} (데이터 폴더 backups 안)")
+
+
+@router.post("/settings/open/{which}")
+def open_folder(request: Request, which: str):
+    from pathlib import Path
+    conn = request.app.state.db
+    target = {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""}.get(which)
+    if not target:
+        raise HTTPException(404)
+    if backup.open_folder(Path(target)):
+        return _flash(request, "폴더를 열었어요.")
+    return _flash(request, f"폴더를 열지 못했어요. 탐색기에서 직접 열어 주세요: {target}")
 
 
 @router.post("/settings/ledger")

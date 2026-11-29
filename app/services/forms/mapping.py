@@ -40,7 +40,8 @@ RULES = {
     "specialty": ("특기",),
 }
 CERT_COLS = {"name": ("자격증명", "자격명", "자격증", "면허명", "자격종류"), "issuer": ("발급기관", "시행기관", "발행기관", "기관"),
-             "date": ("취득일", "취득일자", "취득년월", "발급일")}
+             "date": ("취득일", "취득일자", "취득년월", "발급일"),
+             "no": ("취득번호", "자격번호", "자격증번호", "등록번호", "발급번호", "관리번호", "번호")}
 LANG_COLS = {"test": ("시험종류", "시험명", "외국어시험", "외국어시험명", "어학시험명", "시험", "어학시험", "외국어"), "score": ("점수", "등급", "점수등급", "성적"),
              "date": ("취득일", "응시일", "취득일자", "취득년월")}
 LANG_HINT = ("외국어", "어학", "시험", "점수", "토익", "toeic")
@@ -68,6 +69,7 @@ def catalog(conn: sqlite3.Connection, pid: int) -> list[tuple[str, str]]:
     out = [(k, LABELS[k]) for k in SINGLE_KEYS]
     for n in range(1, MAX_ROWS + 1):
         out += [(f"cert.{n}.name", f"자격증 {n} 이름"), (f"cert.{n}.issuer", f"자격증 {n} 발급기관"), (f"cert.{n}.date", f"자격증 {n} 취득일"),
+                (f"cert.{n}.no", f"자격증 {n} 번호"),
                 (f"lang.{n}.test", f"어학 {n} 시험"), (f"lang.{n}.score", f"어학 {n} 점수"), (f"lang.{n}.date", f"어학 {n} 취득일")]
     for q in conn.execute("SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no", (pid,)):
         out.append((f"essay.{q['id']}", f"자소서 {q['no']}번: {q['text'][:30]}"))
@@ -115,7 +117,7 @@ JSON 하나만 답해: {{"map": {{"칸번호": "항목키 또는 null"}}}}"""
 
 def ai_map(conn: sqlite3.Connection, pid: int, fields: list[FormField], known: dict[str, str], provider=None) -> dict[str, str]:
     """규칙으로 못 맞춘 칸만. 칸 이름표·항목 이름만 보낸다(값은 보내지 않는다)."""
-    rest = [f for f in fields if f.id not in known]
+    rest = [f for f in fields if f.id not in known and f.kind not in ("photo", "sign")]   # 사진·서명은 설정 이미지로
     if not rest:
         return {}
     cat = catalog(conn, pid)

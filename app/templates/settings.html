@@ -4,7 +4,18 @@
 <div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1></div></div>
 {% if message %}<p class="toast">{{ message }}</p>{% endif %}
 
-<section class="card">
+{% macro toggle(key, on, title, note="") %}
+<form method="post" action="/settings/toggle" class="setrow">
+  <input type="hidden" name="key" value="{{ key }}">
+  <span class="setrow__text"><strong>{{ title }}</strong>{% if note %}<span class="muted small">{{ note }}</span>{% endif %}</span>
+  <label class="tgl"><input type="checkbox" name="on" value="1" {% if on %}checked{% endif %} onchange="this.form.submit()"><span class="tgl__track"></span><span class="sr">{{ title }}</span></label>
+  <noscript><button class="btn btn--ghost btn--sm">저장</button></noscript>
+</form>
+{% endmacro %}
+
+<div class="setgrid">
+<div class="setgrid__col">
+<section class="card" id="llm">
   <div class="card__head"><h2 class="card__title">AI 연결</h2></div>
   <p class="muted">동생이 쓰는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.</p>
   <ul class="rows">
@@ -28,7 +39,70 @@
     </li>
     {% endfor %}
   </ul>
+  <h3 class="card__sub">평소 검토는 어떤 AI로 할까요?</h3>
+  <form method="post" action="/settings/review-ai" class="chips">
+    {% for k, label in [("", "알아서"), ("claude", "Claude"), ("gemini", "Gemini")] %}
+    <button class="pill{% if review_ai == k %} is-on{% endif %}" name="provider" value="{{ k }}">{{ label }}</button>
+    {% endfor %}
+    <span class="pill is-off" title="GPT는 아직 연결 방법이 없어요">GPT</span>
+  </form>
 </section>
+
+<section class="card" id="budget">
+  <div class="card__head"><h2 class="card__title">비용 아끼기</h2>{% if usage.limit %}<span class="tag {{ 'tag--red' if usage.over80 else 'tag--blue' }}">이번 달 {{ usage.percent }}%</span>{% endif %}</div>
+  <p class="muted small">구독으로 쓰니 호출마다 돈이 나가진 않지만, 구독에도 사용 한도가 있어서 호출 수로 아껴요. 같은 내용을 다시 보내 지난 답을 쓴 건 세지 않아요.</p>
+  <div class="meter">
+    <div class="meter__head"><span>한 달 한도</span><span><b class="is-blue">{{ "{:,}".format(usage.calls) }}번</b>{% if usage.limit %} / {{ "{:,}".format(usage.limit) }}번{% endif %}</span></div>
+    {% if usage.limit %}<div class="bar"><span style="width: {{ usage.percent }}%"></span></div>{% endif %}
+    {% if usage.by_purpose %}<p class="muted small">{% for k, n in usage.by_purpose.items() %}{{ k }} {{ n }}번{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  </div>
+  <form method="post" action="/settings/budget" class="setrow setrow--form">
+    <span class="setrow__text"><strong>한 달 한도와 한 번에 보내는 양</strong><span class="muted small">넘으면 원문 대신 경험 카드만 잘라 보내요. 한도 0은 한도 없음</span></span>
+    <span class="setrow__inputs">
+      <input class="input input--sm" type="number" name="monthly_calls" min="0" step="10" value="{{ budget['budget.monthly_calls'] }}" aria-label="한 달 한도(번)"> 번
+      <select class="input select input--sm" name="max_tokens" aria-label="한 번에 보내는 양">{% for t in token_choices %}<option value="{{ t }}" {% if t == budget['budget.max_tokens'] %}selected{% endif %}>{{ "{:,}".format(t) }} 토큰</option>{% endfor %}</select>
+      <button class="btn btn--weak btn--sm">저장</button>
+    </span>
+  </form>
+  {{ toggle("budget.quick_only_80", budget["budget.quick_only_80"], "한도 80% 넘으면 빠른 검토만", "15인 심사는 한 번에 많이 불러서 쉬어요") }}
+  {{ toggle("llm.reuse", budget["llm.reuse"], "같은 내용이면 결과 다시 쓰기", "공고·답변·근거가 같으면 AI를 다시 부르지 않아요") }}
+  {{ toggle("budget.preview", budget["budget.preview"], "보내기 전에 미리 보기", "15인 심사 전에 보낼 내용과 호출 수를 먼저 보여 줘요") }}
+</section>
+</div>
+
+<div class="setgrid__col">
+<section class="card" id="collect">
+  <div class="card__head"><h2 class="card__title">공고 모으기</h2></div>
+  <p class="muted small">공고 자동 수집은 다음 작업에서 붙여요. 그때 이 설정대로 모아요.</p>
+  {{ toggle("collect.sites", collect["collect.sites"], "채용 사이트 · RSS", "약관을 확인한 곳만") }}
+  {{ toggle("collect.company_pages", collect["collect.company_pages"], "증권사 채용 페이지", "약관을 확인한 곳만") }}
+  {{ toggle("collect.cafe", collect["collect.cafe"], "네이버 카페 공개 후기", "공개 검색 결과의 링크만 모아요") }}
+  <h3 class="card__sub">언제 모을까요?</h3>
+  <div class="chips">{% for k, label in collect_times %}<form method="post" action="/settings/chip"><input type="hidden" name="group" value="times"><button class="pill{% if k in collect['collect.times'] %} is-on{% endif %}" name="value" value="{{ k }}">{{ label }}</button></form>{% endfor %}</div>
+  <h3 class="card__sub">관심 직무</h3>
+  <div class="chips">{% for j in collect_jobs %}<form method="post" action="/settings/chip"><input type="hidden" name="group" value="jobs"><button class="pill{% if j in collect['collect.jobs'] %} is-on{% endif %}" name="value" value="{{ j }}">{{ j }}</button></form>{% endfor %}</div>
+</section>
+
+<section class="card" id="data">
+  <div class="card__head"><h2 class="card__title">내 데이터</h2></div>
+  <div class="setrow">
+    <span class="setrow__text"><strong>데이터 폴더</strong><span class="muted small wrap">{{ paths.data }} · 앱을 업데이트해도 그대로 남아요</span></span>
+    <form method="post" action="/settings/open/data"><button class="btn btn--weak">열기</button></form>
+  </div>
+  <div class="setrow">
+    <span class="setrow__text"><strong>취업 폴더 (원본)</strong><span class="muted small wrap">{{ paths.materials or "아직 연결 안 함" }} · 읽기만 하고 고치지 않아요</span></span>
+    <a class="btn btn--weak" href="/materials#folder">바꾸기</a>
+  </div>
+  <div class="setrow">
+    <span class="setrow__text"><strong>백업</strong><span class="muted small">{% if last_backup %}마지막 백업 {{ last_backup.month }}월 {{ last_backup.day }}일 {{ "오전" if last_backup.hour < 12 else "오후" }} {{ (last_backup.hour - 1) % 12 + 1 }}:{{ "%02d"|format(last_backup.minute) }}{% else %}아직 백업한 적 없어요{% endif %} · 최근 10개만 남겨요</span></span>
+    <form method="post" action="/settings/backup"><button class="btn btn--weak">지금 백업</button></form>
+  </div>
+</section>
+</div>
+</div>
+
+<div class="setgrid">
+<div class="setgrid__col">
 
 <section class="card" id="essay-rules">
   <div class="card__head"><h2 class="card__title">자소서 규칙</h2></div>
@@ -39,6 +113,26 @@
   </form>
 </section>
 
+<section class="card" id="images">
+  <div class="card__head"><h2 class="card__title">증명사진·서명</h2></div>
+  <p class="muted">한 번 올려 두면 지원서 양식의 사진 칸과 서명 칸에 이미지로 들어가요. 이 컴퓨터에만 두고 AI에는 보내지 않아요.</p>
+  <div class="imgset">
+    {% for kind, name in [("photo", "증명사진"), ("sign", "서명")] %}
+    <div class="imgset__item">
+      <div class="imgset__thumb imgset__thumb--{{ kind }}">{% if images[kind] %}<img src="/settings/images/{{ kind }}" alt="{{ name }}">{% else %}<span class="muted small">없음</span>{% endif %}</div>
+      <strong>{{ name }}</strong>
+      <form method="post" action="/settings/images/{{ kind }}" enctype="multipart/form-data" class="imgset__form">
+        <input class="input" type="file" name="file" accept=".jpg,.jpeg,.png" required>
+        <button class="btn btn--weak btn--sm">{{ "바꾸기" if images[kind] else "올리기" }}</button>
+      </form>
+      {% if images[kind] %}<form method="post" action="/settings/images/{{ kind }}/delete"><button class="btn btn--ghost btn--sm">지우기</button></form>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+</div>
+<div class="setgrid__col">
 <section class="card">
   <div class="card__head"><h2 class="card__title">경험 장부</h2></div>
   <form method="post" action="/settings/ledger" class="memo">
@@ -89,4 +183,6 @@
   </details>
   {% endif %}
 </section>
+</div>
+</div>
 {% endblock %}
