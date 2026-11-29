@@ -1,4 +1,4 @@
-"""F-05·F-06 공고 자동 모으기(T-02): 새로 찾은 공고 목록, 모으는 곳(고용24 인증키·증권사 채용 페이지) 설정."""
+"""F-05·F-06 공고 자동 모으기(T-02): 새로 찾은 공고 목록, 모으는 곳(사람인 access-key·증권사 채용 페이지) 설정."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def found_page(request: Request):
     page = dict(nav_page("/"))
     if not (v["has_key"] or v["pages"]):
         page["headline"] = "공고를 모을 곳을 알려 주세요"
-        page["sub"] = "고용24 인증키나 증권사 채용 페이지를 넣으면 하루 1번 새 공고를 찾아요"
+        page["sub"] = "사람인 access-key 나 증권사 채용 페이지를 넣으면 하루 1번 새 공고를 찾아요"
     elif v["items"]:
         page["headline"] = f"새로 찾은 공고가 {len(v['items'])}개 있어요"
         page["sub"] = "볼 공고는 「공고로 저장」, 아닌 건 「안 볼래요」를 눌러 주세요"
@@ -92,10 +92,10 @@ def set_api(request: Request, key: str = Form(""), keywords: str = Form(""), cle
     conn = request.app.state.db
     if clear:
         collect.set_api(conn, "", keywords or ",".join(collect.keywords(conn)))
-        return _say(request, "고용24 인증키를 지웠어요.", BACK + "#where")
+        return _say(request, "사람인 access-key 를 지웠어요.", BACK + "#where")
     collect.set_api(conn, key if key.strip() else None, keywords)
-    return _say(request, "고용24 설정을 저장했어요." if key.strip() or collect.view(conn)["has_key"]
-                else "검색 낱말을 저장했어요. 고용24 인증키를 넣으면 공고를 받아 와요.", BACK + "#where")
+    return _say(request, "사람인 설정을 저장했어요." if key.strip() or collect.view(conn)["has_key"]
+                else "검색 낱말을 저장했어요. 사람인 access-key 를 넣으면 공고를 받아 와요.", BACK + "#where")
 
 
 @router.post(BACK + "/auto")

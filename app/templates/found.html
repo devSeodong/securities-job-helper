@@ -65,14 +65,14 @@
   </section>
 
   <section class="card">
-    <div class="card__head"><h2 class="card__title">고용24 채용정보</h2>{% if v.has_key %}<span class="tag tag--green">인증키 있음</span>{% else %}<span class="tag tag--gray">인증키 없음</span>{% endif %}</div>
-    <p class="muted small">고용노동부 고용24가 프로그램용으로 열어 둔 채용정보예요. <a class="link" href="{{ v.signup }}" target="_blank" rel="noopener">고용24 Open API</a>에서 「채용정보」 인증키를 무료로 받아 넣어 주세요. 낱말마다 최근 30일 공고를 받아 와요.</p>
+    <div class="card__head"><h2 class="card__title">사람인 채용공고</h2>{% if v.has_key %}<span class="tag tag--green">access-key 있음</span>{% else %}<span class="tag tag--gray">access-key 없음</span>{% endif %}</div>
+    <p class="muted small">사람인이 프로그램용으로 열어 둔 채용공고예요. <a class="link" href="{{ v.signup }}" target="_blank" rel="noopener">사람인 오픈 API</a>에서 이용신청 → 승인 메일 → [앱 등록] → [내 앱리스트]의 access-key 를 넣어 주세요. 낱말마다 최근 30일 공고를 받아 와요(하루 500번까지 무료).</p>
     <form method="post" action="/postings/found/api" class="fdform fdform--col" data-nobusy>
-      <input class="input" name="key" type="password" autocomplete="off" placeholder="{{ '새 인증키로 바꾸려면 넣어 주세요' if v.has_key else '인증키' }}">
+      <input class="input" name="key" type="password" autocomplete="off" placeholder="{{ '새 access-key 로 바꾸려면 넣어 주세요' if v.has_key else 'access-key' }}">
       <label class="stat__label" for="kw">검색 낱말 (쉼표로 나눠요)</label>
       <input class="input" id="kw" name="keywords" value="{{ v.keywords|join(', ') }}">
       <div class="actions"><button class="btn btn--weak" type="submit">저장</button>
-        {% if v.has_key %}<button class="link muted" type="submit" name="clear" value="1">인증키 지우기</button>{% endif %}</div>
+        {% if v.has_key %}<button class="link muted" type="submit" name="clear" value="1">access-key 지우기</button>{% endif %}</div>
     </form>
   </section>
 </div>

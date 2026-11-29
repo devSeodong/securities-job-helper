@@ -2,8 +2,8 @@
 
 두 곳에서만 모은다. 공고 모음 사이트(링커리어 등)는 약관이 프로그램 수집을 막아서 건드리지 않는다.
 
-1. 공식 채용 API(고용24 채용정보 Open API): 프로그램이 가져가라고 열어 둔 창구. 동생이 받은 인증키로
-   설정 낱말(기본 「증권」)마다 목록을 1번 묻는다.
+1. 공식 채용 API(사람인 오픈 API): 프로그램이 가져가라고 열어 둔 창구. 동생이 받은 access-key 로
+   설정 낱말(기본 「증권」)마다 최근 30일 목록을 1번 묻는다(고용24 Open API 는 기업회원 전용이라 못 씀).
 2. 증권사 채용 페이지: 동생이 넣은 채용 공고 목록 주소를 하루 1번 읽는다. robots.txt 가 막으면 읽지 않는다.
    목록 화면의 링크 가운데 공고처럼 보이는 것(채용·모집·인턴·신입 같은 낱말)만 후보로 남긴다.
    스크립트로 그리는 화면이라 링크가 안 보이면 화면 없는 크롬으로 한 번 그려서 읽는다.
@@ -22,23 +22,21 @@ from urllib import robotparser
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from lxml import etree
 from lxml import html as lhtml
 
 from app.db.settings import get_setting, set_setting
 from app.services.postings.fetch import UA, canonical, decode_html, render_html
 
 PAGES = "collect.pages"            # [{"name": "OO증권", "url": "https://..."}]
-WORK24_KEY = "collect.work24_key"
-KEYWORDS = "collect.keywords"      # 고용24 검색 낱말
+API_KEY = "collect.saramin_key"
+KEYWORDS = "collect.keywords"      # 사람인 검색 낱말
 LAST = "collect.last_run"          # {"at", "new", "errors": [...]}
 AUTO = "collect.auto"              # 하루 1번 저절로(기본 켬)
 DEFAULT_KEYWORDS = ["증권"]
 EVERY = timedelta(hours=20)        # 「하루 1번」. 아침에 켜면 어제 저녁 뒤로 한 번 돈다
-WORK24_URL = "https://www.work24.go.kr/cm/openApi/call/wk/callOpenApiSvcInfo210L01.do"
-WORK24_DETAIL = "https://www.work24.go.kr/cm/openApi/call/wk/callOpenApiSvcInfo210D01.do"
-WORK24_SIGNUP = "https://www.work24.go.kr/cm/e/a/0110/selectOpenApiSvcInfo.do?fullApiSvcId=000000000000000000000000000000"
-DISPLAY = 100
+SARAMIN_URL = "https://oapi.saramin.co.kr/job-search"
+SARAMIN_SIGNUP = "https://oapi.saramin.co.kr/guide/info"
+COUNT = 110                        # 사람인 한 번에 최대. 하루 500번 한도라 낱말 몇 개 × 하루 1번이면 넉넉하다
 UA_NAME = "securities-job-helper/1.0"   # robots.txt 를 볼 때 쓰는 이름
 
 POST_WORDS = re.compile(r"채용|모집|인턴|신입|경력|공채|수시|체험형|채용형|recruit|intern", re.I)
@@ -89,9 +87,9 @@ def set_api(conn, key: str | None, words: str) -> None:
     if key is not None:
         key = key.strip()
         if key:
-            set_setting(conn, WORK24_KEY, key)
+            set_setting(conn, API_KEY, key)
         else:
-            conn.execute("DELETE FROM settings WHERE key = ?", (WORK24_KEY,))
+            conn.execute("DELETE FROM settings WHERE key = ?", (API_KEY,))
             conn.commit()
     ws = [w.strip() for w in re.split(r"[,\n、·]", words or "") if w.strip()]
     set_setting(conn, KEYWORDS, ws[:8] or DEFAULT_KEYWORDS)
@@ -163,78 +161,49 @@ def check_page(client: httpx.Client, name: str, url: str, render=render_html) ->
     return [{"source": "page", "source_name": name, "url": u, "title": t, "company": name} for u, t in found]
 
 
-# ---------------------------------------------------------------- 고용24 채용정보 API
+# ---------------------------------------------------------------- 사람인 채용공고 API
+# 고용24 Open API 는 기업회원만 쓸 수 있어서(2026-11-29 확인) 사람인 오픈 API 를 쓴다.
+# 약관: 키를 남과 나누지 않기, 되팔거나 돈 받지 않기, 출처를 속이지 않기(화면에 「사람인」으로 보여 준다). 하루 500번.
 
-def _xml(content: bytes):
+def _saramin_deadline(job: dict) -> str | None:
+    ts = job.get("expiration-timestamp")
     try:
-        return etree.fromstring(content, parser=etree.XMLParser(recover=True, resolve_entities=False, no_network=True))
-    except etree.XMLSyntaxError:
+        d = date.fromtimestamp(int(ts))
+    except (TypeError, ValueError, OSError):
         return None
+    close = ((job.get("close-type") or {}).get("code") or "")
+    return None if str(close) in ("2", "3", "4") else d.isoformat()   # 채용시·상시·수시는 마감 미정
 
 
-def _t(el, tag: str) -> str:
-    v = el.findtext(tag)
-    return _clean(v) if v else ""
-
-
-def _deadline(s: str) -> str | None:
-    """「25-12-31」「20251231」「채용시까지」 → YYYY-MM-DD 또는 None."""
-    m = re.search(r"(\d{2,4})[-./]?(\d{2})[-./]?(\d{2})", s or "")
-    if not m:
-        return None
-    y = int(m.group(1))
-    y = y + 2000 if y < 100 else y
-    try:
-        return date(y, int(m.group(2)), int(m.group(3))).isoformat()
-    except ValueError:
-        return None
-
-
-def _api_error(root) -> str | None:
-    if root is None:
-        return "고용24 답을 읽지 못했어요."
-    for tag in ("message", "errMsg", "returnAuthMsg", "error", "messageCd"):
-        v = root.findtext(f".//{tag}")
-        if v and root.find(".//wanted") is None:
-            return f"고용24: {_clean(v)[:80]}"
-    return None
-
-
-def check_work24(client: httpx.Client, key: str, words: list[str]) -> list[dict]:
+def check_saramin(client: httpx.Client, key: str, words: list[str]) -> list[dict]:
     out = []
-    since = (date.today() - timedelta(days=30)).strftime("%Y%m%d")
+    since = int((datetime.now() - timedelta(days=30)).timestamp())
     for w in words:
         try:
-            r = client.get(WORK24_URL, params={"authKey": key, "callTp": "L", "returnType": "XML", "startPage": 1,
-                                               "display": DISPLAY, "keyword": w, "srchBgnDt": since})
+            r = client.get(SARAMIN_URL, headers={"Accept": "application/json"},
+                           params={"access-key": key, "keywords": w, "count": COUNT, "sort": "pd",
+                                   "published_min": since, "sr": "directhire"})
         except httpx.HTTPError:
-            raise CollectError("고용24에 연결하지 못했어요.")
-        root = _xml(r.content)
-        if r.status_code >= 400 or (err := _api_error(root)):
-            raise CollectError(err if r.status_code < 400 else f"고용24가 답하지 않았어요({r.status_code}). 인증키를 확인해 주세요.")
-        for el in root.iter("wanted"):
-            no, title = _t(el, "wantedAuthNo"), _t(el, "title")
-            url = _t(el, "wantedInfoUrl") or _t(el, "wantedMobileInfoUrl")
-            if not title or not url:
+            raise CollectError("사람인에 연결하지 못했어요.")
+        try:
+            data = r.json()
+        except ValueError:
+            raise CollectError(f"사람인 답을 읽지 못했어요({r.status_code}).")
+        if r.status_code >= 400 or "jobs" not in data:
+            code = str(data.get("code", "")) if isinstance(data, dict) else ""
+            why = {"1": "access-key 가 맞지 않아요", "3": "access-key 가 맞지 않아요", "4": "오늘 쓸 수 있는 횟수를 다 썼어요"}.get(code)
+            raise CollectError(f"사람인: {why or (data.get('message') if isinstance(data, dict) else '') or r.status_code}")
+        for j in (data["jobs"].get("job") or []):
+            pos = j.get("position") or {}
+            title, url = _clean(pos.get("title", "")), j.get("url") or ""
+            if not title or not url or str(j.get("active", "1")) == "0":
                 continue
-            meta = " · ".join(x for x in (_t(el, "region"), _t(el, "career"), _t(el, "minEdubg")) if x)
-            out.append({"source": "work24", "source_name": "고용24", "url": url, "ext_id": no, "title": title,
-                        "company": _t(el, "company"), "deadline": _deadline(_t(el, "closeDt")), "meta": meta})
+            comp = ((j.get("company") or {}).get("detail") or {}).get("name") or (j.get("company") or {}).get("name") or ""
+            meta = " · ".join(x for x in (_clean((pos.get("location") or {}).get("name", "")).replace("&gt;", ">"),
+                                          _clean((pos.get("experience-level") or {}).get("name", ""))) if x)
+            out.append({"source": "saramin", "source_name": "사람인", "url": url, "ext_id": str(j.get("id", "")),
+                        "title": title, "company": _clean(comp), "deadline": _saramin_deadline(j), "meta": meta})
     return out
-
-
-def work24_detail_text(client: httpx.Client, key: str, wanted_no: str) -> str:
-    """상세 API 의 글을 차례대로 이어 붙인다(요건 카드 AI 가 읽을 본문). 이름표 없이 값만."""
-    r = client.get(WORK24_DETAIL, params={"authKey": key, "callTp": "D", "returnType": "XML",
-                                          "wantedAuthNo": wanted_no, "infoSvc": "VALIDATION"})
-    root = _xml(r.content)
-    if r.status_code >= 400 or root is None:
-        return ""
-    lines = []
-    for el in root.iter():
-        if len(el) == 0 and el.text and _clean(el.text) and _clean(el.text) not in lines:
-            lines.append(el.text.strip())
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- 한 번 돌기
@@ -259,15 +228,15 @@ def _store(conn, items: list[dict]) -> int:
 
 
 def run(conn: sqlite3.Connection, transport: httpx.BaseTransport | None = None, render=render_html) -> str:
-    key = get_setting(conn, WORK24_KEY)
+    key = get_setting(conn, API_KEY)
     srcs = pages(conn)
     if not key and not srcs:
-        raise CollectError("모을 곳이 없어요. 고용24 인증키를 넣거나 증권사 채용 페이지를 추가해 주세요.")
+        raise CollectError("모을 곳이 없어요. 사람인 access-key 를 넣거나 증권사 채용 페이지를 추가해 주세요.")
     errors, new = [], 0
     with httpx.Client(timeout=20, follow_redirects=True, transport=transport, headers={"User-Agent": UA}) as c:
         if key:
             try:
-                new += _store(conn, check_work24(c, key, keywords(conn)))
+                new += _store(conn, check_saramin(c, key, keywords(conn)))
             except CollectError as e:
                 errors.append(str(e))
         for p in srcs:
@@ -285,7 +254,7 @@ def run(conn: sqlite3.Connection, transport: httpx.BaseTransport | None = None, 
 def due(conn, now: datetime | None = None) -> bool:
     if get_setting(conn, AUTO, True) is False:
         return False
-    if not (get_setting(conn, WORK24_KEY) or pages(conn)):
+    if not (get_setting(conn, API_KEY) or pages(conn)):
         return False
     last = (get_setting(conn, LAST) or {}).get("at")
     if not last:
@@ -294,29 +263,12 @@ def due(conn, now: datetime | None = None) -> bool:
 
 
 def save(conn, fid: int, transport=None, ocr=None, provider=None) -> tuple[int, str]:
-    """「공고로 저장」: 주소로 읽어 공고를 만든다. 고용24 공고는 상세 API 글로 넣는다(화면이 스크립트라)."""
+    """「공고로 저장」: 주소로 읽어 공고를 만든다(스크립트 화면은 그려서, 이미지 공고는 글자 인식으로). 못 읽으면 FetchError."""
     from app.services.postings import store
-    from app.services.postings.fetch import FetchError
     f = conn.execute("SELECT * FROM found_postings WHERE id = ?", (fid,)).fetchone()
     if f is None:
         raise KeyError(fid)
-    text = ""
-    if f["source"] == "work24" and f["ext_id"] and (key := get_setting(conn, WORK24_KEY)):
-        with httpx.Client(timeout=20, follow_redirects=True, transport=transport, headers={"User-Agent": UA}) as c:
-            try:
-                body = work24_detail_text(c, key, f["ext_id"])
-            except httpx.HTTPError:
-                body = ""
-        if len(body) >= store.MIN_PASTE:
-            text = f"{f['company']} {f['title']}\n{body}"
-    try:
-        if text:
-            pid, msg = store.add_posting(conn, text=text, provider=provider)
-            conn.execute("UPDATE postings SET canonical_url = COALESCE(canonical_url, ?) WHERE id = ?", (f["url"], pid))
-        else:
-            pid, msg = store.add_posting(conn, url=f["url"], ocr=ocr, transport=transport, provider=provider)
-    except FetchError:
-        raise
+    pid, msg = store.add_posting(conn, url=f["url"], ocr=ocr, transport=transport, provider=provider)
     if f["company"]:
         conn.execute("UPDATE postings SET company = ? WHERE id = ? AND company = ''", (f["company"], pid))
     conn.execute("UPDATE found_postings SET status='saved', posting_id=? WHERE id=?", (pid, fid))
@@ -338,9 +290,9 @@ def view(conn, today: date | None = None) -> dict:
             continue                       # 마감 지난 공고는 안 띄운다
         rows.append({**dict(r), "dday_n": n, "dday": label})
     last = get_setting(conn, LAST) or {}
-    return {"items": rows, "last": last, "pages": pages(conn), "has_key": bool(get_setting(conn, WORK24_KEY)),
+    return {"items": rows, "last": last, "pages": pages(conn), "has_key": bool(get_setting(conn, API_KEY)),
             "keywords": keywords(conn), "auto": get_setting(conn, AUTO, True) is not False,
-            "signup": WORK24_SIGNUP,
+            "signup": SARAMIN_SIGNUP,
             "saved": conn.execute("SELECT COUNT(*) FROM found_postings WHERE status='saved'").fetchone()[0]}
 
 
