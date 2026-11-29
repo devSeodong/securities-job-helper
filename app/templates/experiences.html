@@ -6,7 +6,7 @@
   <div class="pagehead__text">
     {% if exps %}
     <h1 class="headline">경험 <em class="num">{{ exps|length }}개</em>를 정리했어요</h1>
-    <p class="sub">{% if watch.ledger == "running" %}경험 장부를 정리하고 있어요. 끝나면 새로 고쳐 주세요.{% else %}근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요{% endif %}</p>
+    <p class="sub">{% if watch.ledger == "running" %}경험 장부를 정리하고 있어요. 끝나면 화면이 저절로 바뀌어요.{% else %}근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요{% endif %}</p>
     {% elif ledger.pending %}
     <h1 class="headline">경험 장부를 만들 차례예요</h1>
     <p class="sub">문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리해요. AI를 {{ ledger.pending_calls }}번쯤 불러요.</p>
@@ -99,4 +99,5 @@
     </section>
   </div>
 </div>
+<script>document.addEventListener("jobs:done", () => location.reload());</script>
 {% endblock %}

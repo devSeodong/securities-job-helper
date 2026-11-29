@@ -18,8 +18,11 @@
       <span class="nav__usage">{{ ai_usage(request) or "AI 연결 전이에요" }}</span>
     </div>
   </header>
+  <div class="jobbar" id="jobbar" hidden aria-live="polite"></div>
+  <div class="busy" id="busy" hidden role="status" aria-live="polite"></div>
   <main class="page">
     {% block content %}{% endblock %}
   </main>
+  <script src="{{ url_for('static', path='app.js') }}?v={{ static_v }}" defer></script>
 </body>
 </html>

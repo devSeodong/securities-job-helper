@@ -28,6 +28,8 @@ from app.services.refine.mask import mask_text
 BATCH_TOKENS = 12000
 MAX_TRIES = 2         # 답에서 빠진 문단을 다시 보내는 횟수
 CARD_FIELDS = list(FIELDS)
+# 화면 위 진행 막대용. 「AI 몇 번째 / 전체」와 시작 시각(남은 시간 어림)
+PROGRESS = {"running": False, "done": 0, "total": 0, "started": 0.0}
 # 자료가 여러 개면 서로 보태지는 칸. 제목·기간처럼 하나뿐인 칸만 「자료마다 달라요」로 묻는다.
 APPEND_FIELDS = ("situation", "role", "action", "result", "metrics")
 
@@ -100,22 +102,30 @@ def update_ledger(conn: sqlite3.Connection, provider: Provider | None = None, ma
         return summary
     summary.provider = provider.name
 
-    for _round in range(MAX_TRIES + 1):
-        todo = pending_paragraphs(conn)
-        if not todo:
-            break
-        for batch in batches(todo):
-            if summary.batches >= max_batches:
+    import time
+    PROGRESS.update(running=True, done=0, total=len(batches(pending_paragraphs(conn))), started=time.time())
+    try:
+        for _round in range(MAX_TRIES + 1):
+            todo = pending_paragraphs(conn)
+            if not todo:
                 break
-            summary.batches += 1
-            try:
-                _run_batch(conn, provider, batch, summary)
-            except LLMError as e:
-                summary.error = str(e)
+            todo_batches = batches(todo)
+            PROGRESS["total"] = max(PROGRESS["total"], PROGRESS["done"] + len(todo_batches))
+            for batch in todo_batches:
+                if summary.batches >= max_batches:
+                    break
+                summary.batches += 1
+                try:
+                    _run_batch(conn, provider, batch, summary)
+                except LLMError as e:
+                    summary.error = str(e)
+                    conn.commit()
+                    _refresh_status(conn)
+                    return summary
                 conn.commit()
-                _refresh_status(conn)
-                return summary
-            conn.commit()
+                PROGRESS["done"] += 1
+    finally:
+        PROGRESS["running"] = False
 
     summary.unclassified = conn.execute(
         "SELECT COUNT(*) FROM para_verdicts WHERE verdict = 'unclassified' AND tries >= ?", (MAX_TRIES,)

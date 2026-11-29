@@ -1,0 +1,70 @@
+// 모든 화면 공통: 위쪽 진행 막대와, 오래 걸리는 버튼의 「처리하는 중」 표시
+(() => {
+  const fmt = s => s == null ? "" : s < 60 ? `${Math.max(1, Math.round(s))}초` : `${Math.round(s / 60)}분`;
+
+  // 1) 폴더 읽기 · 경험 장부처럼 뒤에서 도는 일. 도는 동안 2초, 쉴 때 10초마다 묻는다
+  const bar = document.getElementById("jobbar");
+  let wasBusy = false;
+  async function poll() {
+    let busy = false;
+    try {
+      const { jobs } = await (await fetch("/progress", { cache: "no-store" })).json();
+      busy = jobs.length > 0;
+      bar.hidden = !busy;
+      bar.innerHTML = jobs.map(j => {
+        const pct = j.total ? Math.round(100 * j.done / j.total) : null;
+        const count = j.total ? ` <b>${j.done}/${j.total}${j.unit ? " " + j.unit : ""}</b>` : "";
+        const eta = j.eta != null ? ` · 약 ${fmt(j.eta)} 남았어요` : (j.total ? " · 남은 시간을 재는 중이에요" : "");
+        const detail = j.detail ? ` · ${j.detail.replace(/[<>&]/g, "")}` : "";
+        return `<div class="jobbar__row"><p>${j.label}${count}${eta}<span class="jobbar__detail">${detail}</span></p>`
+          + `<div class="jobbar__track${pct == null ? " is-wait" : ""}"><span style="width:${pct ?? 100}%"></span></div></div>`;
+      }).join("");
+      if (wasBusy && !busy) document.dispatchEvent(new Event("jobs:done"));
+    } catch (_) { /* 앱이 꺼졌으면 조용히 */ }
+    wasBusy = busy;
+    setTimeout(poll, busy ? 2000 : 10000);
+  }
+  if (bar) poll();
+
+  // 2) 눌렀을 때 오래 걸리는 버튼. 주소 모양으로 무엇을 하는지, 얼마나 걸리는지 알려 준다
+  const HINTS = [
+    [/\/essays\/\d+\/draft$/, "AI가 초안을 쓰고 있어요", "보통 30초~1분 걸려요"],
+    [/\/plan$/, "AI가 문항별 경험을 나누고 있어요", "보통 30초~1분 걸려요"],
+    [/\/essays\/\d+\/review$/, "AI가 자소서를 검토하고 있어요", "보통 30초~1분 걸려요"],
+    [/\/panel$/, "15인 심사를 준비하고 있어요", "곧 실시간 화면으로 넘어가요"],
+    [/\/issues\/\d+\/apply$/, "AI가 고친 문장을 쓰고 있어요", "보통 20~40초 걸려요"],
+    [/\/experiences\/gaps\//, "AI가 이 직무에 필요한 경험을 살펴보고 있어요", "보통 30초~1분 걸려요"],
+    [/\/experiences\/refresh$/, "경험 장부를 정리하고 있어요", "AI를 여러 번 불러서 몇 분 걸릴 수 있어요"],
+    [/^\/postings$|\/postings\/\d+\/refresh$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
+    [/\/forms\/\d+\/(fields|fill)$|\/postings\/\d+\/forms$/, "양식 칸을 찾고 채우고 있어요", "보통 10~40초 걸려요"],
+    [/\/settings\/ai\/[^/]+\/install$/, "프로그램을 설치하고 있어요", "몇 분 걸릴 수 있어요. 창을 닫지 마세요"],
+    [/\/materials\/(folder|rescan|pick)$/, "폴더를 확인하고 있어요", "파일이 많으면 조금 걸려요"],
+    [/\/settings\/backup$/, "백업 파일을 만들고 있어요", "자료가 많으면 조금 걸려요"],
+    [/\/settings\/notion|export-notion$/, "노션에 올리고 있어요", "보통 10~30초 걸려요"],
+  ];
+  const toast = document.getElementById("busy");
+  document.addEventListener("submit", e => {
+    const form = e.target;
+    if (e.defaultPrevented || form.method.toLowerCase() !== "post" || form.dataset.nobusy != null) return;
+    const path = new URL(form.action, location.href).pathname;
+    const hint = HINTS.find(([re]) => re.test(path));
+    const btn = e.submitter || form.querySelector("[type=submit], button:not([type])");
+    // 같은 버튼을 두 번 눌러 AI 를 두 번 부르지 않게. 값이 있는 버튼은 보낸 뒤에 막는다
+    if (btn) setTimeout(() => { btn.disabled = true; btn.classList.add("is-busy"); }, 0);
+    if (!hint) return;
+    const start = Date.now();
+    const draw = () => {
+      toast.innerHTML = `<span class="spinner"></span><p><strong>${hint[1]}</strong>`
+        + `<small>${fmt((Date.now() - start) / 1000) || "0초"} 지났어요 · ${hint[2]}</small></p>`;
+    };
+    draw();
+    toast.hidden = false;
+    setInterval(draw, 1000);
+  });
+  // 뒤로 가기로 돌아왔을 때 막힌 버튼·표시를 되돌린다
+  window.addEventListener("pageshow", ev => {
+    if (!ev.persisted) return;
+    document.querySelectorAll("button.is-busy").forEach(b => { b.disabled = false; b.classList.remove("is-busy"); });
+    if (toast) toast.hidden = true;
+  });
+})();

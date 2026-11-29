@@ -535,3 +535,27 @@ input.input--sm[type=number] { width: 90px; }
   .pagehead__actions { flex-wrap: wrap; }
   .page { padding-left: 16px; padding-right: 16px; }
 }
+
+/* 뒤에서 도는 일 진행 막대 (모든 화면 위) */
+.jobbar { background: var(--t-white); border-top: 1px solid var(--t-gray100); }
+.jobbar__row { max-width: 1200px; margin: 0 auto; padding: 10px 24px 12px; }
+.jobbar__row + .jobbar__row { padding-top: 0; }
+.jobbar__row p { font-size: 14px; color: var(--t-gray700); margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jobbar__row b { color: var(--t-blue); font-weight: 700; }
+.jobbar__detail { color: var(--t-gray500); }
+.jobbar__track { height: 6px; border-radius: 3px; background: var(--t-gray100); overflow: hidden; }
+.jobbar__track span { display: block; height: 100%; background: var(--t-blue); border-radius: 3px; transition: width .6s ease; }
+.jobbar__track.is-wait span { width: 30% !important; animation: jobbar-slide 1.4s ease-in-out infinite; }
+@keyframes jobbar-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+/* 버튼을 누른 뒤 「처리하는 중」 (아래쪽 가운데) */
+.busy { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-radius: 16px;
+  background: var(--t-gray900); color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.18); max-width: calc(100vw - 32px); }
+.busy p { display: flex; flex-direction: column; }
+.busy small { color: #b0b8c1; font-size: 13px; }
+.spinner { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.25);
+  border-top-color: #fff; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.btn.is-busy { opacity: .55; cursor: progress; }
+[hidden] { display: none !important; }
