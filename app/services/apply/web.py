@@ -1,0 +1,223 @@
+"""F-16 웹 지원서 칸 읽기 → 짝 맞추기 → 채우기.
+
+1. 화면의 모든 칸(iframe 포함)을 읽는다: 이름표·종류·선택지·글자 수. 비밀번호 칸은 읽지도 않는다.
+2. 짝 맞추기는 양식 채우기(F-14)와 같은 순서: 규칙 → 자소서 문항 글자 조각 → 남은 칸 이름표만 AI 1번.
+   값(이름·연락처 …)은 AI 에 보내지 않고 앱이 로컬에서 넣는다.
+3. 모르는 칸은 동생이 화면에서 적는다. 적은 값은 이름표 기준으로 기억해 다음 지원서에서 다시 쓴다.
+4. 이미 적힌 칸, 파일 첨부, 체크박스(동의), 보안 문자는 건드리지 않는다. 제출 버튼은 누르지 않는다.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+
+from app.db.settings import get_setting, set_setting
+from app.services.apply import js
+from app.services.forms import mapping
+from app.services.forms.doc import FormField, QUESTION_RE
+
+CAPTCHA_RE = re.compile(r"보안\s*문자|자동\s*입력\s*방지|captcha|인증\s*번호", re.I)
+ANSWERS = "apply.answers"           # 이름표 → 동생이 적은 값(모든 지원서)
+SCANS: dict[int, dict] = {}         # 공고 → 마지막으로 읽은 화면
+
+
+@dataclass
+class WebField:
+    sjh: str
+    label: str
+    type: str
+    tag: str = "input"
+    name: str = ""
+    section: str = ""
+    maxlength: int | None = None
+    required: bool = False
+    value: str = ""
+    options: list[str] = field(default_factory=list)
+    kind: str = "text"        # text | essay | choice | skip
+    skip: str = ""            # 건너뛰는 까닭
+    row_no: int = 0
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def norm_label(s: str) -> str:
+    return re.sub(r"[\s\*·:：()\[\]（）_\-]|필수", "", s or "").lower()
+
+
+def _classify(f: WebField) -> None:
+    if f.type == "file":
+        f.kind, f.skip = "skip", "파일은 직접 올려 주세요"
+    elif f.type == "checkbox":
+        f.kind, f.skip = "skip", "체크 칸(동의 등)은 직접 눌러 주세요"
+    elif CAPTCHA_RE.search(f.label):
+        f.kind, f.skip = "skip", "보안 문자·인증은 직접 입력해 주세요"
+    elif f.tag == "select" or f.type == "radio":
+        f.kind = "choice"
+    elif f.tag == "textarea" and ((f.maxlength or 0) >= 200 or len(f.label) >= 15 or QUESTION_RE.search(f.label)):
+        f.kind = "essay"
+    if f.kind != "skip" and not f.label:
+        f.kind, f.skip = "skip", "이름표가 없는 칸이에요"
+
+
+def _rows(fields: list[WebField]) -> None:
+    """자격증명·취득일처럼 같은 이름표가 여러 번 나오면 몇 번째 줄인지 적는다(자격 1·2 …)."""
+    seen: dict[tuple[str, str], int] = {}
+    for f in fields:
+        if f.kind == "skip":
+            continue
+        base = norm_label(f.label)
+        if mapping._lookup(mapping.CERT_COLS, f.label) or mapping._lookup(mapping.LANG_COLS, f.label):
+            k = (f.section, base)
+            seen[k] = seen.get(k, 0) + 1
+            f.row_no = seen[k]
+
+
+def scan_page(page) -> list[WebField]:
+    out: list[WebField] = []
+    for i, fr in enumerate(page.frames):
+        try:
+            raw = fr.evaluate(js.SCAN, f"f{i}")
+        except Exception:   # 다른 출처의 iframe 등
+            continue
+        for r in raw:
+            out.append(WebField(**{k: r.get(k) for k in WebField.__dataclass_fields__ if k in r}))
+    for f in out:
+        f.label = (f.label or "").strip()
+        _classify(f)
+    _rows(out)
+    return out
+
+
+def fill_page(page, items: list[dict]) -> dict[str, str]:
+    res: dict[str, str] = {}
+    for fr in page.frames:
+        try:
+            res.update(fr.evaluate(js.FILL, items))
+        except Exception:
+            continue
+    return res
+
+
+# ---------------------------------------------------------------- 짝 맞추기·값(로컬)
+
+def _form_fields(fields: list[WebField]) -> list[FormField]:
+    return [FormField(id=f.sjh, label=f.label[:120], kind="essay" if f.kind == "essay" else "text",
+                      required=f.required, limit=f.maxlength, header=f.section, row_no=f.row_no)
+            for f in fields if f.kind != "skip"]
+
+
+def _cred_value(conn, key: str) -> str | None:
+    from app.services.profile import credentials
+    items = credentials.all_items(conn)
+    if not items:
+        return None
+    kind, n, col = key.split(".")
+    rows = items["certs" if kind == "cert" else "langs"]
+    if int(n) > len(rows):
+        return None
+    return rows[int(n) - 1].get(col) or None
+
+
+def value_of(conn, key: str, prof: dict) -> str | None:
+    if key.startswith(("cert.", "lang.")):
+        v = _cred_value(conn, key)
+        if v is not None:
+            return v
+    return mapping.value_for(conn, key, prof)
+
+
+def _fit(f: WebField, value: str) -> str:
+    """날짜 칸은 YYYY-MM-DD(월 칸은 YYYY-MM)로 맞춘다."""
+    if f.type in ("date", "month"):
+        m = re.search(r"(\d{4})\D{0,3}(\d{1,2})(?:\D{0,3}(\d{1,2}))?", value)
+        if m:
+            y, mo, d = m.group(1), int(m.group(2)), int(m.group(3) or 1)
+            return f"{y}-{mo:02d}" if f.type == "month" else f"{y}-{mo:02d}-{d:02d}"
+    if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
+        return value[: f.maxlength]
+    return value
+
+
+def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
+    ff = _form_fields(fields)
+    known = mapping.rule_map(conn, pid, ff)
+    if use_ai:
+        known.update(mapping.ai_map(conn, pid, ff, known, provider))
+    prof = mapping._profile(conn)
+    answers = get_setting(conn, ANSWERS) or {}
+    labels = dict(mapping.catalog(conn, pid))
+    rows = []
+    for f in fields:
+        row = {"f": f.to_dict(), "key": None, "key_label": "", "value": "", "status": "skip", "why": f.skip}
+        if f.kind == "skip":
+            rows.append(row)
+            continue
+        if f.value.strip():
+            row.update(status="filled", why="이미 적혀 있어요")
+            rows.append(row)
+            continue
+        key = known.get(f.sjh)
+        v = value_of(conn, key, prof) if key else None
+        mine = answers.get(norm_label(f.label))
+        if key:
+            row.update(key=key, key_label=labels.get(key, key))
+        if v:
+            row.update(value=_fit(f, v), status="ready", why="")
+        elif mine:
+            row.update(value=_fit(f, mine), status="ready", why="전에 적은 값")
+        else:
+            if f.kind == "essay":
+                why = "이 문항 답을 아직 안 썼어요" if key else "맞는 자소서 문항이 없어요"
+            else:
+                why = "내 자료에 없어요. 적어 주면 기억해 둘게요"
+            row.update(status="ask", why=why)
+        rows.append(row)
+    return rows
+
+
+def remember(conn, label: str, value: str) -> None:
+    answers = get_setting(conn, ANSWERS) or {}
+    answers[norm_label(label)] = value.strip()
+    set_setting(conn, ANSWERS, answers)
+
+
+def summary(rows: list[dict]) -> dict:
+    c = {"ready": 0, "ask": 0, "skip": 0, "filled": 0}
+    for r in rows:
+        c[r["status"]] = c.get(r["status"], 0) + 1
+    return c
+
+
+def essays_from(fields: list[WebField]) -> list[dict]:
+    """「이 화면의 자소서 문항 가져오기」: 긴 글 칸의 이름표를 문항으로."""
+    out = []
+    for f in fields:
+        if f.kind == "essay" and len(f.label) >= 5:
+            text = re.sub(r"\s*[(\[]?\s*(?:최대\s*)?\d[\d,]*\s*자[^)\]]*[)\]]?\s*$", "", f.label).strip()
+            out.append({"text": text, "char_limit": f.maxlength})
+    return out
+
+
+def import_essays(conn, pid: int, fields: list[WebField]) -> int:
+    have = {r[0] for r in conn.execute("SELECT text FROM essay_questions WHERE posting_id = ?", (pid,))}
+    n = conn.execute("SELECT COALESCE(MAX(no), 0) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0]
+    added = 0
+    for q in essays_from(fields):
+        if q["text"] in have:
+            continue
+        n += 1
+        conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit, source) VALUES (?, ?, ?, ?, 'paste')",
+                     (pid, n, q["text"], q["char_limit"]))
+        have.add(q["text"])
+        added += 1
+    conn.commit()
+    return added
+
+
+def store_scan(pid: int, url: str, fields: list[WebField], rows: list[dict]) -> dict:
+    SCANS[pid] = {"url": url, "fields": fields, "rows": rows, "at": datetime.now().strftime("%H:%M")}
+    return SCANS[pid]
