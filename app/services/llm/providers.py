@@ -16,13 +16,14 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
+
+from app.services.llm.cli_path import which
 
 TIMEOUT = 300
 
@@ -180,12 +181,12 @@ class ClaudeCli:
         self._model_flag = model
 
     def available(self) -> tuple[bool, str | None]:
-        if not shutil.which("claude"):
+        if not which("claude"):
             return False, "Claude Code가 설치되지 않았어요."
         return True, None
 
     def run(self, prompt: str) -> Reply:
-        exe = shutil.which("claude")
+        exe = which("claude")
         if not exe:
             raise LLMError("Claude Code가 설치되지 않았어요.")
         cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config"]
@@ -210,7 +211,7 @@ class ClaudeCli:
 
     def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
         """글자가 나오는 대로 on_text 로 알린다(15인 심사 실시간 화면)."""
-        exe = shutil.which("claude")
+        exe = which("claude")
         if not exe:
             raise LLMError("Claude Code가 설치되지 않았어요.")
         cmd = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -228,12 +229,12 @@ class GeminiCli:
         self._model_flag = model
 
     def available(self) -> tuple[bool, str | None]:
-        if not shutil.which("gemini"):
+        if not which("gemini"):
             return False, "Gemini CLI가 설치되지 않았어요."
         return True, None
 
     def run(self, prompt: str) -> Reply:
-        exe = shutil.which("gemini")
+        exe = which("gemini")
         if not exe:
             raise LLMError("Gemini CLI가 설치되지 않았어요.")
         cmd = [exe, "--output-format", "json"]
@@ -252,7 +253,7 @@ class GeminiCli:
         return Reply(text=data.get("response", ""), **tokens)
 
     def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
-        exe = shutil.which("gemini")
+        exe = which("gemini")
         if not exe:
             raise LLMError("Gemini CLI가 설치되지 않았어요.")
         cmd = [exe, "--output-format", "stream-json"]
