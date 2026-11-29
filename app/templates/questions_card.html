@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ f.exp.title }} · 답변할 질문{% endblock %}
+{% block content %}
+<a class="back" href="/questions">‹ 답변할 질문</a>
+<div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
+  <p class="sub"><a href="/experiences/{{ f.exp.id }}">{{ f.exp.title }}</a>{% if pos %} · 경험 {{ pos }} / {{ cards }}{% endif %}</p>
+</div></div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+{% if f.qs %}
+<form method="post" action="/questions/exp/{{ f.exp.id }}" class="qform">
+  {% for q in f.qs %}
+  <section class="card qitem" data-q>
+    <div class="qitem__head">
+      <span class="chip is-blue">{{ q.chip }}</span>
+      <label class="qitem__q" for="a_{{ q.id }}">{{ q.text }}</label>
+      <label class="qitem__skip"><input type="checkbox" name="u_{{ q.id }}" data-unknown> 몰라요</label>
+    </div>
+    {% if q.existing %}<p class="qitem__now">지금 적힌 내용 · {{ q.existing }}</p>{% endif %}
+    <textarea class="input textarea" id="a_{{ q.id }}" name="a_{{ q.id }}" rows="2" placeholder="아는 만큼만 짧게 적어 주세요"{% if loop.first %} autofocus{% endif %}></textarea>
+  </section>
+  {% endfor %}
+  <div class="qform__bar">
+    <button class="btn btn--primary" type="submit" name="go" value="next">저장하고 다음 경험</button>
+    <button class="btn btn--weak" type="submit" name="go" value="stay">저장</button>
+    <span class="qform__gap"></span>
+    <button class="btn btn--ghost" type="submit" formaction="/questions/exp/{{ f.exp.id }}/skip" formnovalidate title="이 경험의 남은 칸을 모두 비워 두고 다시 묻지 않아요">이 경험은 묻지 않기</button>
+  </div>
+  <p class="muted small">연락처 같은 개인정보는 가려서 저장해요. 적지 않은 칸은 그대로 남아서 나중에 다시 채울 수 있어요.</p>
+</form>
+<script>
+  document.querySelectorAll("[data-q]").forEach((box) => {
+    const cb = box.querySelector("[data-unknown]"), ta = box.querySelector("textarea");
+    cb.addEventListener("change", () => { ta.disabled = cb.checked; box.classList.toggle("is-off", cb.checked); });
+  });
+</script>
+{% else %}
+<section class="card">
+  <p class="muted">이 경험은 채울 칸이 없어요.</p>
+  <a class="btn btn--weak" href="/questions">다른 경험 보기</a>
+</section>
+{% endif %}
+{% endblock %}

@@ -697,11 +697,11 @@ input.input--sm[type=number] { width: 90px; }
 .star__more summary { cursor: pointer; color: var(--t-blue); font-size: 13px; font-weight: 600; margin-top: 8px; }
 .star__more .star__list { margin-top: 8px; }
 .nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.num { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.nbox { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
 .num__label { color: var(--t-gray600); font-size: 13px; font-weight: 600; }
 .num__val { font-size: 22px; font-weight: 700; color: var(--t-blue); }
-.num--cmp { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 12px; }
-.num--cmp .num__label { grid-column: 1 / -1; }
+.nbox--cmp { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 12px; }
+.nbox--cmp .num__label { grid-column: 1 / -1; }
 .num__bars { display: flex; flex-direction: column; gap: 6px; }
 .num__row { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 8px; font-size: 12px; color: var(--t-gray500); }
 .num__row i { height: 10px; border-radius: 5px; background: var(--t-gray200); display: block; }
@@ -767,3 +767,21 @@ input.input--sm[type=number] { width: 90px; }
 .apbar { display: flex; align-items: center; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
 .apskip summary { cursor: pointer; }
 @media (max-width: 720px) { .aprow { grid-template-columns: 1fr; } }
+
+/* T-04 답변할 질문: 경험별 묶음 */
+.qgrid .xcard { gap: 8px; }
+.qcount { flex-shrink: 0; font-size: 12px; font-weight: 700; color: #c76a00; background: var(--t-orange-weak); border-radius: 999px; padding: 2px 8px; }
+.xcard.is-later { opacity: .6; }
+.qessay { margin-bottom: 16px; }
+.qform { display: flex; flex-direction: column; gap: 10px; max-width: 920px; }
+.qform .card + .card { margin-top: 0; }
+.qitem { padding: 18px 22px; display: flex; flex-direction: column; gap: 8px; }
+.qitem__head { display: flex; align-items: center; gap: 10px; }
+.qitem__q { flex: 1; font-weight: 700; font-size: 16px; }
+.qitem__skip { flex-shrink: 0; font-size: 13px; color: var(--t-gray600); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.qitem__now { margin: 0; font-size: 13px; color: var(--t-gray600); white-space: pre-line; }
+.qitem.is-off { opacity: .5; }
+.qitem .textarea { min-height: 0; }
+.qform__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.qform__gap { flex: 1; }
+.sub a { color: var(--t-blue); text-decoration: none; font-weight: 600; }
