@@ -1,6 +1,7 @@
 """F-16 웹 지원서 칸 읽기 → 짝 맞추기 → 채우기.
 
-1. 화면의 모든 칸(iframe 포함)을 읽는다: 이름표·종류·선택지·글자 수. 비밀번호 칸은 읽지도 않는다.
+칸을 읽고 넣는 일은 크롬 확장(`app/extension/content.js`)이 동생의 평소 크롬에서 한다. 여기는 짝 맞추기와 값.
+1. 확장이 화면의 모든 칸(iframe 포함)을 읽어 보낸다: 이름표·종류·선택지·글자 수. 비밀번호 칸은 자리만, 값은 안 읽는다.
 2. 짝 맞추기는 양식 채우기(F-14)와 같은 순서: 규칙 → 자소서 문항 글자 조각 → 남은 칸 이름표만 AI 1번.
    값(이름·연락처 …)은 AI 에 보내지 않고 앱이 로컬에서 넣는다.
 3. 모르는 칸은 동생이 화면에서 적는다. 적은 값은 이름표 기준으로 기억해 다음 지원서에서 다시 쓴다.
@@ -15,7 +16,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from app.db.settings import get_setting, set_setting
-from app.services.apply import js
 from app.services.forms import mapping
 from app.services.forms.doc import FormField, QUESTION_RE
 
@@ -78,30 +78,24 @@ def _rows(fields: list[WebField]) -> None:
             f.row_no = seen[k]
 
 
-def scan_page(page) -> list[WebField]:
+def fields_from(raw: list[dict]) -> list[WebField]:
+    """확장이 읽어 보낸 칸 목록 → WebField. 비밀번호 값은 확장이 안 보내지만 여기서도 한 번 더 비운다."""
     out: list[WebField] = []
-    for i, fr in enumerate(page.frames):
-        try:
-            raw = fr.evaluate(js.SCAN, f"f{i}")
-        except Exception:   # 다른 출처의 iframe 등
+    for r in raw or []:
+        if not isinstance(r, dict) or not r.get("sjh"):
             continue
-        for r in raw:
-            out.append(WebField(**{k: r.get(k) for k in WebField.__dataclass_fields__ if k in r}))
+        d = {k: r.get(k) for k in WebField.__dataclass_fields__ if k in r and k not in ("kind", "skip", "row_no")}
+        d["label"] = str(d.get("label") or "").strip()[:300]
+        d["type"] = str(d.get("type") or "text").lower()
+        d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
+        d["options"] = [str(o) for o in (d.get("options") or [])][:200]
+        mx = d.get("maxlength")
+        d["maxlength"] = mx if isinstance(mx, int) and mx > 0 else None
+        out.append(WebField(**d))
     for f in out:
-        f.label = (f.label or "").strip()
         _classify(f)
     _rows(out)
     return out
-
-
-def fill_page(page, items: list[dict]) -> dict[str, str]:
-    res: dict[str, str] = {}
-    for fr in page.frames:
-        try:
-            res.update(fr.evaluate(js.FILL, items))
-        except Exception:
-            continue
-    return res
 
 
 # ---------------------------------------------------------------- 짝 맞추기·값(로컬)
@@ -181,7 +175,12 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     return rows
 
 
+SENSITIVE_RE = re.compile(r"비밀|password|주민|외국인\s*등록|계좌|카드\s*번호|인증\s*번호|보안\s*문자", re.I)
+
+
 def remember(conn, label: str, value: str) -> None:
+    if not value.strip() or SENSITIVE_RE.search(label or ""):
+        return
     answers = get_setting(conn, ANSWERS) or {}
     answers[norm_label(label)] = value.strip()
     set_setting(conn, ANSWERS, answers)

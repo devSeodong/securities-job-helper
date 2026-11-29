@@ -1,0 +1,187 @@
+"""F-16·F-23·F-07 크롬 확장 창구(`/ext/…`). 확장은 동생의 평소 크롬 옆 패널에서 돌고, 이 PC 안의 앱
+(127.0.0.1)에만 말을 건다. 인터넷의 다른 서버는 거치지 않는다.
+
+지키는 것
+- 우리 확장(고정 ID)에서 온 요청만 받는다. 웹사이트가 몰래 부르지 못하게 `X-SJH: 1` 머리글을 요구해서
+  브라우저가 사전 확인(preflight)을 하게 만들고, 그 확인은 우리 확장 출처에만 허락한다.
+- 확장이 보내는 건 칸 이름표·종류와 이미 적힌 값. 비밀번호 값은 확장도 안 읽고 여기서도 비운다.
+- 값(이름·연락처 …)은 AI 에 보내지 않는다. 짝 맞추기는 이름표만(`web.plan` → `forms.mapping`).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from app.db.settings import get_setting, set_setting
+from app.services.apply import web
+from app.services.postings import store
+
+EXT_ID = "heoofcichbdcangodhfcebppbjegoinh"     # manifest.json 의 key 에서 나온 ID
+ORIGIN = f"chrome-extension://{EXT_ID}"
+HOSTS = "apply.hosts"                          # 지원 사이트 주소(호스트) → 공고 id
+SEEN = "ext.last_seen"
+
+router = APIRouter(prefix="/ext")
+
+
+def _cors(resp: Response) -> Response:
+    resp.headers["Access-Control-Allow-Origin"] = ORIGIN
+    resp.headers["Vary"] = "Origin"
+    return resp
+
+
+async def guard(request: Request, call_next):
+    """`/ext/` 아래만 본다. 다른 화면은 그대로."""
+    if not request.url.path.startswith("/ext/"):
+        return await call_next(request)
+    origin = request.headers.get("origin")
+    if request.method == "OPTIONS":
+        if origin != ORIGIN:
+            return Response(status_code=403)
+        return _cors(Response(status_code=204, headers={
+            "Access-Control-Allow-Methods": "GET, POST",
+            "Access-Control-Allow-Headers": "Content-Type, X-SJH",
+            "Access-Control-Max-Age": "600"}))
+    if (origin and origin != ORIGIN) or request.headers.get("x-sjh") != "1":
+        return JSONResponse({"ok": False, "msg": "우리 확장에서 온 요청만 받아요."}, status_code=403)
+    return _cors(await call_next(request))
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def _label(p: dict) -> str:
+    s = " ".join(x for x in (p.get("company"), p.get("title")) if x)
+    if p.get("role"):
+        s += f" · {p['role']}"
+    return s or f"공고 {p['id']}"
+
+
+def _match(conn, url: str) -> int | None:
+    """보고 있는 탭 주소로 어느 공고 지원서인지 어림한다: 전에 고른 사이트 → 공고 주소·지원서 주소의 호스트."""
+    host = _host(url)
+    if not host:
+        return None
+    pid = (get_setting(conn, HOSTS) or {}).get(host)
+    if pid and conn.execute("SELECT 1 FROM postings WHERE id = ?", (pid,)).fetchone():
+        return pid
+    for r in conn.execute("SELECT id, canonical_url FROM postings ORDER BY id DESC"):
+        if _host(r["canonical_url"] or "") == host or _host(get_setting(conn, f"apply.url.{r['id']}") or "") == host:
+            return r["id"]
+    return None
+
+
+@router.get("/hello")
+def hello(request: Request, url: str = ""):
+    conn = request.app.state.db
+    set_setting(conn, SEEN, datetime.now().isoformat(timespec="seconds"))
+    conn.commit()
+    rows = conn.execute("SELECT id, company, title, role, deadline_at, status FROM postings "
+                        "ORDER BY status IN ('submitted', 'result'), COALESCE(deadline_at, '9999'), id DESC").fetchall()
+    postings = [{"id": r["id"], "label": _label(dict(r)), "deadline": (r["deadline_at"] or "")[:10]} for r in rows]
+    return {"ok": True, "app": "securities-job-helper", "postings": postings, "match": _match(conn, url)}
+
+
+def _public(r: dict) -> dict:
+    f = r["f"]
+    return {"sjh": f["sjh"], "label": f["label"], "type": f["type"], "tag": f["tag"], "kind": f["kind"],
+            "section": f["section"], "row_no": f["row_no"], "required": f["required"],
+            "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
+            "value": r["value"] if r["status"] == "ready" else ""}
+
+
+@router.post("/plan")
+async def plan(request: Request):
+    conn = request.app.state.db
+    body = await request.json()
+    pid, url = body.get("pid"), str(body.get("url") or "")
+    if not isinstance(pid, int) or store.detail(conn, pid) is None:
+        return JSONResponse({"ok": False, "msg": "어느 공고에 지원하는지 먼저 골라 주세요."}, status_code=400)
+    fields = web.fields_from(body.get("fields") or [])
+    if not fields:
+        return {"ok": True, "rows": [], "msg": "이 화면에서 입력 칸을 찾지 못했어요. 지원서 쓰는 화면으로 가서 다시 읽어 주세요."}
+    rows = web.plan(conn, pid, fields)
+    web.store_scan(pid, url, fields, rows)
+    if host := _host(url):
+        hosts = get_setting(conn, HOSTS) or {}
+        hosts[host] = pid
+        set_setting(conn, HOSTS, hosts)
+        set_setting(conn, f"apply.url.{pid}", url)
+        conn.commit()
+    c = web.summary(rows)
+    entry = web.entry_steps(rows)
+    if entry:
+        msg = "지원서를 시작하는 화면이에요. 동의·비밀번호는 직접, 이름·연락처는 앱이 넣어요."
+    else:
+        msg = f"칸 {len(rows)}개 중 {c['ready']}개를 내 자료로 채울 수 있어요."
+    return {"ok": True, "msg": msg, "rows": [_public(r) for r in rows], "summary": c, "entry": entry,
+            "essays": sum(f.kind == "essay" for f in fields)}
+
+
+@router.post("/typed")
+async def typed(request: Request):
+    """동생이 화면에 직접 적은 값(내 자료에 없던 칸)을 이름표 기준으로 기억한다. 자소서·민감한 칸은 안 남긴다."""
+    conn = request.app.state.db
+    body = await request.json()
+    label, value = str(body.get("label") or ""), str(body.get("value") or "")
+    if body.get("kind") == "essay" or body.get("type") in ("password", "file", "checkbox"):
+        return {"ok": True, "kept": False}
+    before = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label))
+    web.remember(conn, label, value)
+    conn.commit()
+    kept = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
+    return {"ok": True, "kept": kept}
+
+
+@router.post("/filled")
+async def filled(request: Request):
+    conn = request.app.state.db
+    body = await request.json()
+    pid = body.get("pid")
+    if isinstance(pid, int):
+        row = conn.execute("SELECT status FROM postings WHERE id = ?", (pid,)).fetchone()
+        if row and row[0] in ("new", "interest"):
+            store.set_status(conn, pid, "writing")
+    return {"ok": True}
+
+
+@router.post("/essays")
+async def essays(request: Request):
+    conn = request.app.state.db
+    body = await request.json()
+    pid = body.get("pid")
+    if not isinstance(pid, int) or store.detail(conn, pid) is None:
+        return JSONResponse({"ok": False, "msg": "어느 공고인지 먼저 골라 주세요."}, status_code=400)
+    n = web.import_essays(conn, pid, web.fields_from(body.get("fields") or []))
+    if not n:
+        return {"ok": True, "n": 0, "msg": "이 화면에서 새 자소서 문항을 찾지 못했어요."}
+    return {"ok": True, "n": n, "msg": f"자소서 문항 {n}개를 앱에 가져왔어요.", "open": f"/postings/{pid}"}
+
+
+@router.post("/posting")
+async def posting(request: Request):
+    """F-07 보고 있는 공고 저장. 공고 모음 사이트는 약관상 자동 수집을 안 하고, 동생이 연 한 건만 동생이 누를 때."""
+    from app.services.postings.fetch import FetchError
+    from app.services.postings.store import MIN_PASTE
+    conn = request.app.state.db
+    body = await request.json()
+    url, title, text = (str(body.get(k) or "") for k in ("url", "title", "text"))
+    if not url.startswith(("http://", "https://")):
+        return JSONResponse({"ok": False, "msg": "공고 화면이 아니에요. 공고를 연 다음 다시 눌러 주세요."}, status_code=400)
+    try:
+        if len(text.strip()) >= MIN_PASTE:
+            pid, msg = store.add_posting(conn, url=url, text=f"{title}\n{text}" if title else text)
+        else:   # 글이 거의 없으면(이미지 공고) 주소로 읽어 글자 인식
+            from app.routes.postings import _ocr
+            pid, msg = store.add_posting(conn, url=url, ocr=_ocr(conn))
+    except FetchError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    return {"ok": True, "pid": pid, "msg": msg, "open": f"/postings/{pid}"}

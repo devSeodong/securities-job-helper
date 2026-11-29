@@ -1,0 +1,306 @@
+// 옆 패널. 지금 보는 탭 하나만 다루고, 이 PC 안의 앱(127.0.0.1:47615)에만 말을 건다.
+const APP = "http://127.0.0.1:47615";
+const $ = (id) => document.getElementById(id);
+const st = { tabId: null, url: "", rows: [], steps: [], frames: {}, now: -1, pid: null, guiding: false, fields: [] };
+
+// ---------------------------------------------------------------- 앱과 말하기
+async function api(path, body) {
+  const opt = { method: body ? "POST" : "GET", headers: { "X-SJH": "1" } };
+  if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(APP + path, opt); }
+  catch (e) { $("off").hidden = false; throw new Error("앱이 꺼져 있어요. 증권사 취업 도우미를 먼저 켜 주세요."); }
+  $("off").hidden = true;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.msg || "앱이 요청을 받지 못했어요.");
+  return j;
+}
+
+async function hello() {
+  try {
+    const j = await api("/ext/hello?url=" + encodeURIComponent(st.url));
+    const sel = $("posting"), keep = sel.value;
+    sel.length = 1;
+    for (const p of j.postings) {
+      const o = new Option(p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : ""), p.id);
+      sel.add(o);
+    }
+    const saved = await host_pid();
+    const want = keep || saved || j.match || "";
+    if ([...sel.options].some((o) => o.value === String(want))) sel.value = String(want);
+    st.pid = sel.value ? Number(sel.value) : null;
+    if (!j.postings.length) say("앱에 공고가 아직 없어요. 「공고 저장」에서 먼저 공고를 저장해 주세요.");
+  } catch (e) { /* 배너가 알려 준다 */ }
+}
+
+const host = () => { try { return new URL(st.url).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+async function host_pid() { const h = host(); if (!h) return null; const o = await chrome.storage.local.get("hosts"); return (o.hosts || {})[h] || null; }
+async function remember_pid(pid) { const h = host(); if (!h) return; const o = await chrome.storage.local.get("hosts"); const hs = o.hosts || {}; hs[h] = pid; await chrome.storage.local.set({ hosts: hs }); }
+
+// ---------------------------------------------------------------- 탭 따라가기
+async function follow(tab) {
+  if (!tab) return;
+  const moved = tab.id !== st.tabId || tab.url !== st.url;
+  if (moved && st.tabId != null) await call_all("clear").catch(() => {});
+  st.tabId = tab.id;
+  st.url = tab.url || "";
+  $("tab-title").textContent = tab.title || "(제목 없음)";
+  $("tab-host").textContent = host() || st.url.split(":")[0];
+  $("tab-icon").src = tab.favIconUrl || "icon16.png";
+  if (moved) { reset(); hello(); }
+}
+
+function reset(text) {
+  st.rows = []; st.steps = []; st.now = -1; st.frames = {}; st.fields = [];
+  $("result").hidden = true;
+  say(text || "지원서 화면에서 「이 화면 읽기」를 누르면 칸을 내 자료와 맞춰 볼게요.");
+}
+
+async function current() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+chrome.tabs.onActivated.addListener(async () => follow(await current()));
+chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
+  if (id !== st.tabId) return;
+  if (info.url && info.url !== st.url) {
+    const again = st.guiding;
+    await follow(tab);
+    if (again) { st.guiding = false; say("새 화면이에요. 다 뜨면 다시 읽어 올게요."); st.autoread = true; }
+    return;
+  }
+  if (info.title || info.favIconUrl) { $("tab-title").textContent = tab.title || ""; if (tab.favIconUrl) $("tab-icon").src = tab.favIconUrl; }
+  if (info.status === "complete" && st.autoread) { st.autoread = false; read(); }
+});
+
+// ---------------------------------------------------------------- 화면에 붙은 스크립트 부르기
+async function inject() {
+  await chrome.scripting.executeScript({ target: { tabId: st.tabId, allFrames: true }, files: ["content.js"] });
+}
+
+async function call(frameId, name, ...args) {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId: st.tabId, frameIds: [frameId] },
+    func: (n, a) => (window.__sjh ? window.__sjh[n](...a) : null), args: [name, args] });
+  return r ? r.result : null;
+}
+
+async function call_all(name, ...args) {
+  return chrome.scripting.executeScript({
+    target: { tabId: st.tabId, allFrames: true },
+    func: (n, a) => (window.__sjh ? window.__sjh[n](...a) : null), args: [name, args] });
+}
+
+function say(t) { $("msg").textContent = t; }
+
+// ---------------------------------------------------------------- 이 화면 읽기
+async function read() {
+  if (!st.pid) return say("먼저 어느 공고에 지원하는지 골라 주세요.");
+  $("read").disabled = true;
+  say("화면의 칸을 읽고 내 자료와 맞추고 있어요. 보통 5~30초 걸려요.");
+  try {
+    await inject();
+    const res = await call_all("scan", "f");
+    const fields = [];
+    st.frames = {};
+    for (const fr of res) for (const f of fr.result || []) { st.frames[f.sjh] = fr.frameId; fields.push(f); }
+    st.fields = fields;
+    const j = await api("/ext/plan", { pid: st.pid, url: st.url, fields });
+    st.rows = j.rows || [];
+    build();
+    say(j.msg);
+    $("essays").hidden = !j.essays;
+  } catch (e) {
+    say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
+  } finally { $("read").disabled = false; }
+}
+
+const label = (r) => (r.row_no ? `${r.section || ""} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
+
+function tip(r) {
+  if (r.type === "password") return "비밀번호는 직접 입력해 주세요. 앱은 읽지도 저장하지도 않아요";
+  if (r.type === "checkbox") return "내용을 읽고 직접 체크해 주세요";
+  return r.why || "여기는 직접 입력해 주세요";
+}
+
+function build() {
+  st.steps = [];
+  for (const r of st.rows) {
+    if (r.status === "filled" || r.why === "이름표가 없는 칸이에요") continue;
+    if (r.status === "ready") {
+      const last = st.steps[st.steps.length - 1];
+      if (last && last.who === "app") last.rows.push(r); else st.steps.push({ who: "app", rows: [r] });
+    } else st.steps.push({ who: "me", rows: [r] });
+  }
+  const n = (w) => st.steps.filter((s) => s.who === w).reduce((a, s) => a + s.rows.length, 0);
+  $("n-app").textContent = n("app");
+  $("n-me").textContent = n("me");
+  $("n-done").textContent = st.rows.filter((r) => r.status === "filled").length;
+  $("result").hidden = false;
+  st.now = -1;
+  draw();
+  mark();
+}
+
+async function mark() {
+  const by = {};
+  for (const s of st.steps) for (const r of s.rows) (by[st.frames[r.sjh]] ||= []).push([r.sjh, s.who]);
+  for (const [fid, list] of Object.entries(by)) await call(Number(fid), "mark", list).catch(() => {});
+}
+
+function draw() {
+  const ol = $("steps");
+  ol.textContent = "";
+  st.steps.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.className = "step" + (s.who === "app" ? " is-app" : "") + (i === st.now ? " is-now" : "") + (s.done ? " is-done" : "");
+    const head = document.createElement("div");
+    head.className = "step__head";
+    const who = document.createElement("span");
+    who.className = "who" + (s.who === "app" ? " is-app" : "");
+    who.textContent = s.who === "app" ? "앱" : "직접";
+    const lab = document.createElement("span");
+    lab.className = "step__label";
+    lab.textContent = s.who === "app" ? s.rows.map((r) => r.label).join(" · ") : label(s.rows[0]);
+    head.append(who, lab);
+    li.append(head);
+    const why = document.createElement("p");
+    why.className = "step__why";
+    why.textContent = s.who === "app" ? `${s.rows.length}칸을 내 자료로 채워요` : tip(s.rows[0]);
+    li.append(why);
+    if (i === st.now && s.who === "me") {
+      const acts = document.createElement("div");
+      acts.className = "step__acts";
+      const ok = document.createElement("button"); ok.className = "btn btn--primary btn--sm"; ok.textContent = "다 했어요";
+      ok.onclick = () => next(i);
+      const skip = document.createElement("button"); skip.className = "btn btn--weak btn--sm"; skip.textContent = "건너뛰기";
+      skip.onclick = () => next(i);
+      acts.append(ok, skip);
+      li.append(acts);
+    }
+    li.onclick = (e) => { if (e.target.tagName !== "BUTTON" && s.who === "me") { st.guiding = true; run(i); } };
+    ol.append(li);
+  });
+  if (st.now >= st.steps.length && st.steps.length) {
+    const end = document.createElement("li");
+    end.className = "end";
+    end.textContent = "여기까지 채웠어요. 창에서 내용을 확인하고 「다음」이나 「제출」은 직접 눌러 주세요.";
+    ol.append(end);
+  }
+  const li = ol.querySelector(".is-now");
+  if (li) li.scrollIntoView({ block: "nearest" });
+}
+
+// ---------------------------------------------------------------- 차례대로 하기
+async function fill_rows(rows) {
+  const groups = [];
+  for (const r of rows) {
+    const fid = st.frames[r.sjh], last = groups[groups.length - 1];
+    if (last && last.fid === fid) last.items.push({ sjh: r.sjh, value: r.value }); else groups.push({ fid, items: [{ sjh: r.sjh, value: r.value }] });
+  }
+  let ok = 0, miss = 0;
+  for (const g of groups) {
+    const res = (await call(g.fid, "fillSteps", g.items).catch(() => null)) || {};
+    for (const it of g.items) (res[it.sjh] === "ok" ? ok++ : miss++);
+  }
+  return { ok, miss };
+}
+
+async function run(i) {
+  st.now = i;
+  draw();
+  if (i >= st.steps.length) {
+    st.guiding = false;
+    await call_all("clear").catch(() => {});
+    await api("/ext/filled", { pid: st.pid }).catch(() => {});
+    return say("여기까지 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
+  }
+  const s = st.steps[i];
+  if (s.who === "app") {
+    say(`앱이 ${s.rows.length}칸을 채우고 있어요.`);
+    const { miss } = await fill_rows(s.rows);
+    s.done = true;
+    if (miss) say(`${miss}칸은 넣지 못했어요(선택지가 맞지 않거나 화면이 바뀜). 창에서 직접 확인해 주세요.`);
+    return run(i + 1);
+  }
+  const r = s.rows[0];
+  say("주황색으로 짚은 칸을 직접 해 주세요. 하고 나면 다음으로 넘어가요.");
+  const shown = await call(st.frames[r.sjh], "point", r.sjh, `${(r.label || "").slice(0, 30)} · ${tip(r)}`, i, r.status === "ask").catch(() => false);
+  if (!shown) next(i);   // 칸이 사라졌으면 넘어간다
+}
+
+function next(i, value) {
+  if (i !== st.now) return;
+  const s = st.steps[i];
+  s.done = true;
+  const r = s.rows[0];
+  if (value && r.status === "ask") api("/ext/typed", { pid: st.pid, label: r.label, value, kind: r.kind, type: r.type }).catch(() => {});
+  run(i + 1);
+}
+
+chrome.runtime.onMessage.addListener((m, sender) => {
+  if (m && m.type === "sjh-done" && sender.tab && sender.tab.id === st.tabId) next(m.step, m.value);
+});
+
+async function fill_all() {
+  const rows = st.steps.filter((s) => s.who === "app").flatMap((s) => s.rows);
+  if (!rows.length) return say("앱이 채울 칸이 없어요. 주황색 칸을 직접 해 주세요.");
+  say(`앱이 ${rows.length}칸을 채우고 있어요.`);
+  const { ok, miss } = await fill_rows(rows);
+  st.steps.forEach((s) => { if (s.who === "app") s.done = true; });
+  draw();
+  await api("/ext/filled", { pid: st.pid }).catch(() => {});
+  say(`${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요. 창에서 직접 확인해 주세요.` : "") + " 주황색 칸은 직접 해 주세요.");
+}
+
+async function essays() {
+  try {
+    const j = await api("/ext/essays", { pid: st.pid, fields: st.fields });
+    say(j.msg);
+  } catch (e) { say(e.message); }
+}
+
+// ---------------------------------------------------------------- 공고 저장
+async function save() {
+  const out = $("save-msg");
+  $("save").disabled = true;
+  out.textContent = "보고 있는 공고를 읽고 요건을 정리하고 있어요. 보통 20초~1분 걸려요.";
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId: st.tabId, allFrames: true },
+      func: () => [document.title || "", document.body ? document.body.innerText : ""] });
+    let title = "", text = "";
+    for (const fr of res) {
+      const [t, body] = fr.result || ["", ""];
+      if (fr.frameId === 0) title = t;
+      const b = (body || "").trim();
+      if (b && !text.includes(b)) text += (text ? "\n\n" : "") + b;
+    }
+    const j = await api("/ext/posting", { url: st.url, title, text });
+    out.textContent = j.msg + " ";
+    const a = document.createElement("button");
+    a.className = "link"; a.textContent = "앱에서 보기";
+    a.onclick = () => chrome.tabs.create({ url: APP + j.open });
+    out.append(a);
+    hello();
+  } catch (e) {
+    out.textContent = /Cannot access|cannot be scripted/i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 공고 탭에서 눌러 주세요." : e.message;
+  } finally { $("save").disabled = false; }
+}
+
+// ---------------------------------------------------------------- 버튼
+$("read").onclick = () => read();
+$("go").onclick = () => { st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
+$("all").onclick = () => fill_all();
+$("essays").onclick = () => essays();
+$("save").onclick = () => save();
+$("retry").onclick = () => hello();
+$("posting").onchange = (e) => { st.pid = e.target.value ? Number(e.target.value) : null; if (st.pid) remember_pid(st.pid); reset(); };
+for (const b of document.querySelectorAll(".seg__btn")) b.onclick = () => {
+  for (const x of document.querySelectorAll(".seg__btn")) x.classList.toggle("is-on", x === b);
+  $("pane-apply").hidden = b.dataset.pane !== "apply";
+  $("pane-save").hidden = b.dataset.pane !== "save";
+};
+
+current().then(follow);
