@@ -39,6 +39,24 @@
   </form>
 </section>
 
+<section class="card" id="images">
+  <div class="card__head"><h2 class="card__title">증명사진·서명</h2></div>
+  <p class="muted">한 번 올려 두면 지원서 양식의 사진 칸과 서명 칸에 이미지로 들어가요. 이 컴퓨터에만 두고 AI에는 보내지 않아요.</p>
+  <div class="imgset">
+    {% for kind, name in [("photo", "증명사진"), ("sign", "서명")] %}
+    <div class="imgset__item">
+      <div class="imgset__thumb imgset__thumb--{{ kind }}">{% if images[kind] %}<img src="/settings/images/{{ kind }}" alt="{{ name }}">{% else %}<span class="muted small">없음</span>{% endif %}</div>
+      <strong>{{ name }}</strong>
+      <form method="post" action="/settings/images/{{ kind }}" enctype="multipart/form-data" class="imgset__form">
+        <input class="input" type="file" name="file" accept=".jpg,.jpeg,.png" required>
+        <button class="btn btn--weak btn--sm">{{ "바꾸기" if images[kind] else "올리기" }}</button>
+      </form>
+      {% if images[kind] %}<form method="post" action="/settings/images/{{ kind }}/delete"><button class="btn btn--ghost btn--sm">지우기</button></form>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
 <section class="card">
   <div class="card__head"><h2 class="card__title">경험 장부</h2></div>
   <form method="post" action="/settings/ledger" class="memo">

@@ -418,3 +418,14 @@ a.btn { text-decoration: none; }
 .ffield__form .select { flex: 0 0 220px; }
 .ffield__form .input:not(.select) { flex: 1; min-width: 180px; }
 @media (max-width: 1000px) { .fill { grid-template-columns: 1fr; } }
+
+/* 증명사진·서명 (설정, T-06) */
+.imgset { display: flex; gap: 16px; flex-wrap: wrap; }
+.imgset__item { display: flex; flex-direction: column; gap: 8px; min-width: 200px; }
+.imgset__thumb { width: 120px; height: 150px; border-radius: 12px; background: var(--grey-100, #f2f4f6); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.imgset__thumb--sign { height: 60px; width: 160px; }
+.imgset__thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.imgset__form { display: flex; gap: 8px; align-items: center; }
+.ffield__img { display: block; border-radius: 8px; object-fit: contain; background: #fff; }
+.ffield__img--photo { height: 120px; }
+.ffield__img--sign { height: 40px; }

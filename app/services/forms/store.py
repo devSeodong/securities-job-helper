@@ -17,7 +17,31 @@ from pathlib import Path
 from app.services.forms import doc, mapping
 from app.services.forms.doc import FormError, FormField
 
-GROUPS = ("기본 정보·학력", "자격·어학", "병역사항", "기타")
+GROUPS = ("기본 정보·학력", "사진·서명", "자격·어학", "병역사항", "기타")
+IMAGE_KEYS = {"photo": "profile.photo", "sign": "profile.sign"}   # 설정에 올린 증명사진·서명 이미지 경로
+
+
+def image_path(conn, kind: str) -> Path | None:
+    from app.db.settings import get_setting
+    v = get_setting(conn, IMAGE_KEYS[kind], "") or ""
+    return Path(v) if v and Path(v).exists() else None
+
+
+def save_image(conn, data_dir: Path, kind: str, filename: str, data: bytes) -> Path:
+    """증명사진·서명은 데이터 폴더 profile/ 에만 둔다. AI 로는 보내지 않는다."""
+    from app.db.settings import set_setting
+    ext = Path(filename).suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png") or not data:
+        raise FormError("JPG나 PNG 이미지를 올려 주세요.")
+    folder = data_dir / "profile"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob(f"{kind}.*"):
+        old.unlink(missing_ok=True)
+    path = folder / f"{kind}{ext}"
+    path.write_bytes(data)
+    set_setting(conn, IMAGE_KEYS[kind], str(path))
+    conn.commit()
+    return path
 BASIC = {"name", "name_hanja", "name_en", "birth", "phone", "email", "address", "high_school", "school", "major",
          "admission", "graduation", "grad_status", "gpa"}
 
@@ -93,7 +117,20 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
     labels = dict(mapping.catalog(conn, f["posting_id"]))
     prof = mapping._profile(conn)
     rows, cache = [], {}
+    img_ok = doc.images_supported(f["format"])
     for fd in fields:
+        if fd.kind in ("photo", "sign"):
+            name = "증명사진" if fd.kind == "photo" else "서명 이미지"
+            img = image_path(conn, fd.kind)
+            if not img_ok:
+                state, note = "stop", f"HWPX 양식에는 아직 {name}을 못 넣어요. 작성본을 연 뒤 직접 붙여 주세요"
+            elif img:
+                state, note = "filled", ""
+            else:
+                state, note = "stop", f"설정에서 {name}을 한 번 올려 두면 들어가요"
+            rows.append({**fd.to_dict(), "key": fd.kind, "key_label": name, "value": None, "image": bool(img and img_ok),
+                         "source": "image", "state": state, "note": note, "anchor": anchor(fd.id), "group": "사진·서명"})
+            continue
         key = m.get(fd.id)
         val = manual.get(fd.id)
         source = "manual" if val else None
@@ -120,7 +157,7 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
         states = {r["state"] for r in g["rows"]}
         g["state"] = "stop" if "stop" in states else "over" if "over" in states else "wait" if "wait" in states else "done"
         filled = [r for r in g["rows"] if r["state"] in ("filled", "over")]
-        g["summary"] = ", ".join(r["value"].splitlines()[0][:16] for r in filled[:2] if r["kind"] != "essay")
+        g["summary"] = ", ".join(r["value"].splitlines()[0][:16] for r in filled[:2] if r["kind"] == "text" and r["value"])
         if g["name"].startswith("자소서") and filled:
             g["summary"] = f"{len(filled[0]['value']):,}자" + (f" / {filled[0]['limit']:,}자" if filled[0]["limit"] else "")
     glist = sorted(groups.values(), key=lambda g: (order.get(g["name"], 50 if g["name"].startswith("자소서") else 99), g["name"]))
@@ -130,6 +167,9 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
         run["check"] = json.loads(run["check_json"] or "{}")
         run["file_name"] = Path(run["output_path"]).name if run["output_path"] else ""
     done = sum(1 for r in rows if r["state"] in ("filled", "over"))
+    for g in glist:
+        if g["name"] == "사진·서명":
+            g["summary"] = ", ".join(r["key_label"] for r in g["rows"] if r["state"] == "filled")
     return {"form": dict(f), "posting": dict(p), "rows": rows, "groups": glist, "done": done, "total": len(rows),
             "stopped": [r for r in rows if r["state"] == "stop"], "catalog": mapping.catalog(conn, f["posting_id"]),
             "run": run}
@@ -158,24 +198,25 @@ def fill(conn: sqlite3.Connection, outputs_dir: Path, fid: int) -> dict:
     v = view(conn, fid)
     f, p = v["form"], v["posting"]
     values = {r["id"]: r["value"] for r in v["rows"] if r["value"]}
+    images = {r["id"]: (image_path(conn, r["kind"]), r["kind"]) for r in v["rows"] if r.get("image")}
     stamp = datetime.now().strftime("%m%d-%H%M%S")
     out = outputs_dir / "지원서" / f"{_safe(p['company'] or '공고')}_{_safe(Path(f['name'] or 'form').stem)}_작성본_{stamp}.{f['format']}"
     rid = conn.execute("INSERT INTO fill_runs(form_id, status, step, total, started_at) VALUES (?, 'running', 0, ?, ?)",
                        (fid, len(v["rows"]), _now())).lastrowid
     conn.commit()
     try:
-        n = doc.write_copy(Path(f["file_path"]), values, out)
+        n = doc.write_copy(Path(f["file_path"]), values, out, images)
     except (FormError, OSError) as e:
         conn.execute("UPDATE fill_runs SET status = 'stopped', paused_reason = ?, finished_at = ? WHERE id = ?",
                      (str(e), _now(), rid))
         conn.commit()
         raise FormError(str(e) if isinstance(e, FormError) else "작성본을 쓰지 못했어요. 파일이 열려 있으면 닫고 다시 해 주세요.")
     written = doc.cell_texts(out)
-    cut = [r["label"] for r in v["rows"] if r["value"] and written.get(r["id"], "").replace("\r", "") != r["value"].replace("\r", "")]
+    cut = [r["label"] for r in v["rows"] if r["value"] and r["kind"] in ("text", "essay") and written.get(r["id"], "").replace("\r", "") != r["value"].replace("\r", "")]
     check = {
         "over": [{"label": r["label"], "note": r["note"]} for r in v["rows"] if r["state"] == "over"],
-        "required_empty": [r["label"] for r in v["rows"] if r["required"] and not r["value"]],
-        "empty": [r["label"] for r in v["rows"] if not r["value"]],
+        "required_empty": [r["label"] for r in v["rows"] if r["required"] and not r["value"] and not r.get("image")],
+        "empty": [r["label"] for r in v["rows"] if not r["value"] and not r.get("image")],
         "cut": cut,
     }
     status = "done" if not check["empty"] else "paused"
