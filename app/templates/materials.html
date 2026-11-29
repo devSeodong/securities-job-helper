@@ -154,13 +154,13 @@
     </a>
     {% endfor %}
 
-    {% for f in checks.low_conf %}
-    <a class="ask ask--link" href="/materials/files/{{ f.id }}">
-      <p class="ask__q">사진에서 읽은 글자 중 문단 {{ f.low_conf }}개가 확실하지 않아요</p>
-      <p class="ask__file">{{ f.name }}</p>
+    {% if checks.low_conf %}
+    <details class="ask">
+      <summary class="ask__q">사진에서 읽은 글자가 확실하지 않은 파일이 {{ checks.low_conf|length }}개 있어요</summary>
       <p class="ask__hint">글자가 깨졌을 수 있어요. 눌러서 원본과 비교해 주세요.</p>
-    </a>
-    {% endfor %}
+      <ul class="plain asklist">{% for f in checks.low_conf %}<li><a href="/materials/files/{{ f.id }}">{{ f.name }}</a> <span class="muted small">문단 {{ f.low_conf }}개</span></li>{% endfor %}</ul>
+    </details>
+    {% endif %}
 
     {% for f in checks.errors %}
     <a class="ask ask--link" href="/materials/files/{{ f.id }}">
@@ -170,13 +170,13 @@
     </a>
     {% endfor %}
 
-    {% for w in checks.warnings %}
-    <a class="ask ask--link" href="/materials/files/{{ w.id }}">
-      <p class="ask__q">뺀 문단 {{ w.count }}개가 경험일 수도 있어요</p>
-      <p class="ask__file">{{ w.name }}</p>
-      <p class="ask__hint">안내문으로 보고 AI에 안 보내기로 한 문단이에요. 눌러서 확인해 주세요.</p>
-    </a>
-    {% endfor %}
+    {% if checks.warnings %}
+    <details class="ask">
+      <summary class="ask__q">안내문으로 보고 뺀 문단 중 {{ checks.warnings|sum(attribute="count") }}개가 경험일 수도 있어요</summary>
+      <p class="ask__hint">AI에 안 보내기로 한 문단이에요. 경험이 맞으면 파일을 눌러 「보내기」를 눌러 주세요.</p>
+      <ul class="plain asklist">{% for w in checks.warnings %}<li><a href="/materials/files/{{ w.id }}">{{ w.name }}</a> <span class="muted small">문단 {{ w.count }}개</span></li>{% endfor %}</ul>
+    </details>
+    {% endif %}
 
     {% if checks.unsupported %}
     <details class="ask">

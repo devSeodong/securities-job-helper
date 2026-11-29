@@ -132,6 +132,11 @@ details.ask > summary { cursor: pointer; }
 .ask__hint { color: var(--t-gray500); font-size: 13px; margin-top: 6px; line-height: 1.5; }
 .ask__opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .ask__opts form { display: contents; }
+details.ask > summary { cursor: pointer; }
+.asklist { margin-top: 8px; max-height: 240px; overflow-y: auto; }
+.asklist li { padding: 6px 0; border-top: 1px solid var(--t-gray100); font-size: 14px; }
+.asklist a { color: var(--t-gray700); text-decoration: none; word-break: break-all; }
+.asklist a:hover { color: var(--t-blue); }
 .opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 0; cursor: pointer;
   background: var(--t-gray100); border-radius: var(--t-radius-sm); padding: 12px 16px; color: inherit; }
 .opt:hover { background: var(--t-blue-weak); }
