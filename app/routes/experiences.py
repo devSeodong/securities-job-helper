@@ -8,9 +8,38 @@ from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.notion import export as notion
-from app.services.ledger.update import experience_detail, resolve_conflict, update_ledger
+from app.services.ledger import gaps
+from app.services.ledger.update import experience_detail, ledger_view, resolve_conflict, update_ledger
+from app.services.llm.providers import LLMError
+
 
 router = APIRouter()
+
+
+@router.get("/experiences", response_class=HTMLResponse)
+def experiences_page(request: Request):
+    """내 경험: 경험 카드, 자료마다 다른 값, 관심 직무별 더 필요한 경험."""
+    conn = request.app.state.db
+    from app.db.settings import get_setting
+    flash, request.app.state.flash = request.app.state.flash, None
+    return templates.TemplateResponse(request, "experiences.html", {
+        "nav": NAV, "page": nav_page("/experiences"), "ledger": ledger_view(conn), "gaps": gaps.view(conn),
+        "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
+        "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
+    })
+
+
+@router.post("/experiences/gaps/{job}")
+async def job_gaps(request: Request, job: str):
+    """관심 직무 하나에 AI 1번."""
+    if job not in gaps.jobs(request.app.state.db):
+        return RedirectResponse("/experiences", status_code=303)
+    try:
+        await run_in_threadpool(gaps.analyze, request.app.state.db, job)
+        request.app.state.flash = f"{job} 직무에 맞춰 살펴봤어요."
+    except (LLMError, ValueError) as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/experiences#gap-{job}", status_code=303)
 
 
 @router.post("/experiences/refresh")
@@ -25,15 +54,15 @@ async def refresh(request: Request):
             f"문단 {s.classified}개를 분류했어요. 새 경험 {s.new_experiences}개"
             + (f", 확인할 다른 값 {s.conflicts}개" if s.conflicts else "") + "."
         )
-    return RedirectResponse("/materials", status_code=303)
+    return RedirectResponse("/experiences", status_code=303)
 
 
 @router.get("/experiences/{exp_id}", response_class=HTMLResponse)
 def detail(request: Request, exp_id: int):
     e = experience_detail(request.app.state.db, exp_id)
     if e is None:
-        return RedirectResponse("/materials", status_code=303)
-    return templates.TemplateResponse(request, "experience.html", {"nav": NAV, "page": nav_page("/materials"), "e": e})
+        return RedirectResponse("/experiences", status_code=303)
+    return templates.TemplateResponse(request, "experience.html", {"nav": NAV, "page": nav_page("/experiences"), "e": e})
 
 
 @router.post("/experience-conflicts/{conflict_id}/resolve")
@@ -59,4 +88,9 @@ async def export_notion(request: Request):
                                    "설정에서 노션을 연결하면 바로 올릴 수 있어요.")
     else:
         request.app.state.flash = f"{r.error} 파일로는 저장해 뒀어요({r.markdown_path})."
-    return RedirectResponse("/materials", status_code=303)
+    return RedirectResponse("/experiences", status_code=303)
+
+
+def _eq_open(conn) -> int:
+    from app.routes.materials import eq_open
+    return eq_open(conn)

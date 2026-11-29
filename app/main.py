@@ -133,7 +133,8 @@ def run() -> None:
     (paths.data_dir / PORT_FILE).write_text(str(port))
     url = f"http://{HOST}:{port}"
     threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-    uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning")
+    # 브라우저가 실시간 화면(SSE) 연결을 붙잡고 있어도 Ctrl+C 뒤 3초 안에 꺼지게 한다
+    uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

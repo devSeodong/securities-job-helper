@@ -123,13 +123,12 @@
     </a>
     {% endif %}
 
-    {% for c in checks.exp_conflicts %}
-    <a class="ask ask--link" href="/experiences/{{ c.experience_id }}">
-      <p class="ask__q">{{ c.title }} · {{ c.label }}, 자료마다 달라요</p>
-      <div class="ask__opts"><span class="opt"><strong>{{ c.old_value }}</strong><small>지금 장부</small></span>
-        <span class="opt"><strong>{{ c.new_value }}</strong><small>새 자료</small></span></div>
+    {% if checks.exp_conflicts %}
+    <a class="ask ask--link" href="/experiences">
+      <p class="ask__q">경험 카드에 자료마다 다른 값이 {{ checks.exp_conflicts|length }}개 있어요</p>
+      <p class="ask__hint">「내 경험」에서 경험을 눌러 맞는 쪽을 골라 주세요.</p>
     </a>
-    {% endfor %}
+    {% endif %}
 
     {% if checks.unclassified %}
     <div class="ask">
@@ -207,41 +206,14 @@
   </section>
 
   <div class="cols__main">
-    {# 4. 오른쪽: 내 경험 (피그마 T-01) + 내 자료 목록 #}
-    <section class="card">
+    {# 4. 오른쪽: 내 경험 요약(자세한 건 「내 경험」 메뉴) + 내 자료 목록 #}
+    <a class="card card--link" href="/experiences">
       <div class="card__head">
         <h2 class="card__title">내 경험 {{ ledger.experiences|length }}개</h2>
-        <span class="actions">
-          <form method="post" action="/experiences/refresh"><button class="btn btn--ghost" type="submit">경험 장부 갱신</button></form>
-          {% if ledger.experiences %}<form method="post" action="/experiences/export-notion"><button class="btn btn--ghost" type="submit">노션으로 내보내기</button></form>{% endif %}
-        </span>
+        <span class="item__chev">›</span>
       </div>
-      {% if open_questions %}<p class="muted">경험 카드에 빈 칸이 있어요. <a href="/questions">질문 {{ open_questions }}개에 답하러 가기</a></p>{% endif %}
-      {% if notion.page_url %}<p class="muted">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
-      {% if not ledger.experiences %}
-      <p class="muted">{% if ledger.pending %}문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리할 차례예요. 「경험 장부 갱신」을 누르면 AI를 {{ ledger.pending_calls }}번쯤 불러요.{% else %}아직 정리된 경험이 없어요.{% endif %}</p>
-      {% endif %}
-      <ul class="rows{% if ledger.experiences|length > 6 %} is-collapsed{% endif %}" id="exps">
-        {% for e in ledger.experiences %}
-        <li>
-          <a class="item" href="/experiences/{{ e.id }}">
-            <span class="item__avatar">{{ e.initial }}</span>
-            <span class="item__body">
-              <strong>{{ e.title }}</strong>
-              <small>{{ [e.role, e.metrics or e.result]|select|join(" · ") or "근거 문단 " ~ e.sources ~ "개" }}</small>
-              {% if e.status == "orphan" %}<span class="item__note is-gray">근거 파일이 폴더에서 사라졌어요</span>
-              {% elif e.open_conflicts %}<span class="item__note is-warn">자료마다 다른 값이 있어요</span>
-              {% elif e.missing %}<span class="item__note is-warn">{{ e.missing[0] }}{% if e.missing|length > 1 %} (외 {{ e.missing|length - 1 }}개){% endif %}</span>
-              {% else %}<span class="item__note is-ok">다 채워졌어요</span>{% endif %}
-            </span>
-            <span class="item__tags">{% for t in e.tags[:2] %}<span class="chip">{{ t }}</span>{% endfor %}</span>
-            <span class="item__chev">›</span>
-          </a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% if ledger.experiences|length > 6 %}<button class="more" type="button" data-toggle="exps">{{ ledger.experiences|length }}개 모두 보기</button>{% endif %}
-    </section>
+      <p class="muted">{% if ledger.experiences %}경험 카드와 관심 직무에 더 필요한 경험은 「내 경험」에서 볼 수 있어요.{% if open_questions %} 빈 칸 질문 {{ open_questions }}개가 있어요.{% endif %}{% elif ledger.pending %}문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리할 차례예요. AI를 {{ ledger.pending_calls }}번쯤 불러요.{% else %}아직 정리된 경험이 없어요.{% endif %}</p>
+    </a>
 
     <section class="card">
       <div class="card__head">

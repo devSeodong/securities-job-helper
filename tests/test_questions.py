@@ -110,8 +110,10 @@ def test_materials_page_links_to_questions(client, tmp_path):
     read_folder(db, folder)
     set_setting(db, "materials.folder", str(folder))
     add_exp(db)
-    r = client.get("/materials")
-    assert "질문 2개에 답하러 가기" in r.text
+    assert "빈 칸 질문 2개" in client.get("/materials").text
+    assert "질문 2개에 답하러 가기" in client.get("/experiences").text
+
+
 
 
 def test_reason_particle():

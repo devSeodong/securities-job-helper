@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}내 경험 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+{% set exps = ledger.experiences %}
+<div class="pagehead">
+  <div class="pagehead__text">
+    {% if exps %}
+    <h1 class="headline">경험 <em class="num">{{ exps|length }}개</em>를 정리했어요</h1>
+    <p class="sub">{% if watch.ledger == "running" %}경험 장부를 정리하고 있어요. 끝나면 새로 고쳐 주세요.{% else %}근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요{% endif %}</p>
+    {% elif ledger.pending %}
+    <h1 class="headline">경험 장부를 만들 차례예요</h1>
+    <p class="sub">문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리해요. AI를 {{ ledger.pending_calls }}번쯤 불러요.</p>
+    {% else %}
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">「내 자료」에서 취업 폴더를 먼저 연결해 주세요.</p>
+    {% endif %}
+  </div>
+  <div class="pagehead__actions">
+    <form method="post" action="/experiences/refresh"><button class="btn btn--white" type="submit">경험 장부 갱신</button></form>
+    {% if exps %}<form method="post" action="/experiences/export-notion"><button class="btn btn--white" type="submit">노션으로 내보내기</button></form>{% endif %}
+  </div>
+</div>
+
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+<div class="cols">
+  <div class="cols__main">
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">경험 카드</h2></div>
+      {% if open_questions %}<p class="muted">경험 카드에 빈 칸이 있어요. <a href="/questions">질문 {{ open_questions }}개에 답하러 가기</a></p>{% endif %}
+      {% if notion.page_url %}<p class="muted">{{ notion.last_export }}에 <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a>으로 내보냈어요.</p>{% endif %}
+      {% if not exps %}<p class="muted">아직 정리된 경험이 없어요.</p>{% endif %}
+      <ul class="rows">
+        {% for e in exps %}
+        <li>
+          <a class="item" href="/experiences/{{ e.id }}">
+            <span class="item__avatar">{{ e.initial }}</span>
+            <span class="item__body">
+              <strong>{{ e.title }}</strong>
+              <small>{{ [e.period, e.metrics or e.result]|select|join(" · ") or "근거 문단 " ~ e.sources ~ "개" }}</small>
+              {% if e.status == "orphan" %}<span class="item__note is-gray">근거 파일이 폴더에서 사라졌어요</span>
+              {% elif e.open_conflicts %}<span class="item__note is-warn">자료마다 다른 값이 {{ e.open_conflicts }}개 있어요</span>
+              {% elif e.missing %}<span class="item__note is-warn">{{ e.missing[0] }}{% if e.missing|length > 1 %} (외 {{ e.missing|length - 1 }}개){% endif %}</span>
+              {% else %}<span class="item__note is-ok">다 채워졌어요</span>{% endif %}
+            </span>
+            <span class="item__tags">{% for t in e.tags[:2] %}<span class="chip">{{ t }}</span>{% endfor %}</span>
+            <span class="item__chev">›</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  <div class="cols__side">
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">관심 직무에 더 필요한 경험</h2></div>
+      <p class="muted">설정의 관심 직무마다 경험 카드를 살펴봐요. 직무 하나에 AI를 1번 불러요. 원문과 연락처는 보내지 않아요.</p>
+      {% for g in gaps %}
+      <div class="ask gap" id="gap-{{ g.job }}">
+        <div class="gap__head">
+          <p class="ask__q">{{ g.job }}</p>
+          {% if exps %}
+          <form method="post" action="/experiences/gaps/{{ g.job }}">
+            <button class="btn btn--weak btn--sm" type="submit">{{ "다시 살펴보기" if g.result else "살펴보기" }}</button>
+          </form>
+          {% endif %}
+        </div>
+        {% if g.result %}
+        {% if g.stale %}<p class="ask__hint is-warn">그 뒤로 경험 카드가 바뀌었어요. 다시 살펴보면 반영돼요.</p>{% endif %}
+        {% if g.result.summary %}<div class="ask__hint md">{{ g.result.summary|md }}</div>{% endif %}
+        {% if g.result.strengths %}
+        <h3 class="subhead">이미 있는 강점</h3>
+        <ul class="plain gap__list">
+          {% for s in g.result.strengths %}
+          <li>{{ s.point }}{% for x in s.exps %} <a class="chip" href="/experiences/{{ x.id }}" title="{{ x.title }}">{{ x.title|truncate(14, True, "…") }}</a>{% endfor %}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if g.result.gaps %}
+        <h3 class="subhead">더 있으면 좋은 경험</h3>
+        <ul class="plain gap__list">
+          {% for x in g.result.gaps %}
+          <li><strong>{{ x.need }}</strong>
+            {% if x.why %}<p class="muted small">{{ x.why }}</p>{% endif %}
+            {% if x.how %}<p class="small">지금 할 수 있는 것: {{ x.how }}</p>{% endif %}
+            {% for e in x.exps %}<a class="chip" href="/experiences/{{ e.id }}" title="{{ e.title }}">{{ e.title|truncate(14, True, "…") }}</a> {% endfor %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <p class="muted small">{{ g.at }} 기준</p>
+        {% else %}
+        <p class="ask__hint">{{ g.hint }}</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <p class="muted small">관심 직무는 <a href="/settings">설정</a>에서 바꿀 수 있어요.</p>
+    </section>
+  </div>
+</div>
+{% endblock %}
