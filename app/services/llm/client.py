@@ -63,10 +63,12 @@ def extract_json(text: str):
 
 def complete_json(conn: sqlite3.Connection, provider: Provider, purpose: str, version: str, prompt: str):
     """JSON 답을 돌려준다. 캐시에 있으면 AI 를 부르지 않는다."""
+    from app.services.llm import usage
     key = cache_key(provider, version, prompt)
-    row = conn.execute("SELECT response_json FROM llm_cache WHERE cache_key = ?", (key,)).fetchone()
+    row = conn.execute("SELECT response_json FROM llm_cache WHERE cache_key = ?", (key,)).fetchone() if usage.reuse(conn) else None
     if row:
         return json.loads(row[0])
+    usage.check(conn)
 
     reply = provider.run(prompt)
     _record(conn, purpose, provider, reply, key)

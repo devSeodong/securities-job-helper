@@ -15,7 +15,7 @@
         <a href="{{ item.path }}" class="nav__tab{% if item.path == page.path %} is-active{% endif %}">{{ item.label }}</a>
         {% endfor %}
       </nav>
-      <span class="nav__usage">{{ usage_text or "AI 연결 전이에요" }}</span>
+      <span class="nav__usage">{{ ai_usage(request) or "AI 연결 전이에요" }}</span>
     </div>
   </header>
   <main class="page">

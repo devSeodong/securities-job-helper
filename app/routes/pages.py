@@ -13,6 +13,18 @@ templates = Jinja2Templates(directory=resource_dir() / "templates")
 from app.routes.markdown import md  # noqa: E402
 templates.env.filters["md"] = md
 
+
+def ai_usage(request) -> str:
+    """상단 오른쪽 「이번 달 AI N번 / 한도」(F-19)."""
+    try:
+        from app.services.llm import usage
+        return usage.nav_text(request.app.state.db)
+    except Exception:      # 화면은 사용량 때문에 깨지지 않는다
+        return ""
+
+
+templates.env.globals["ai_usage"] = ai_usage
+
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},
@@ -35,7 +47,4 @@ def _render(request: Request, path: str) -> HTMLResponse:
     )
 
 
-@router.get("/applications", response_class=HTMLResponse)
-def applications(request: Request):
-    return _render(request, "/applications")
 
