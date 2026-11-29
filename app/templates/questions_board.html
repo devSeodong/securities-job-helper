@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}답변할 질문 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="pagehead__text"><h1 class="headline">{{ page.headline }}</h1>
+  {% if b.cards or b.essay %}<p class="sub">경험을 하나 눌러서 아는 칸만 채워 주세요. 모르는 칸은 「몰라요」로 닫으면 다시 묻지 않아요.</p>{% endif %}
+</div></div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+{% if b.cards or b.essay %}
+<section class="xsum">
+  <div class="xsum__stats">
+    {% if b.essay %}<a class="xstat is-warn" href="/questions?q={{ b.essay[0].id }}"><span>자소서 빈 자리</span><b>{{ b.essay|length }}<small>개</small></b><em>먼저 답하기 ›</em></a>{% endif %}
+    <div class="xstat"><span>채울 경험</span><b>{{ b.cards|length }}<small>개</small></b></div>
+    <div class="xstat"><span>채울 칸</span><b>{{ b.open }}<small>개</small></b></div>
+    <div class="xstat"><span>끝낸 칸</span><b>{{ b.done }}<small>개</small></b></div>
+  </div>
+</section>
+
+{% if b.essay %}
+<section class="card qessay">
+  <div class="card__head"><h2 class="card__title">자소서 초안 빈 자리</h2><span class="tag tag--orange">마감 가까운 순</span></div>
+  <ul class="rows">
+    {% for q in b.essay[:5] %}
+    <li><a class="item" href="/questions?q={{ q.id }}"><span class="item__body"><strong>{{ q.text }}</strong><small>{{ q.essay_label }} 초안{% if q.exp_title %} · {{ q.exp_title }}{% endif %}</small></span><span class="item__chev">›</span></a></li>
+    {% endfor %}
+  </ul>
+  {% if b.essay|length > 5 %}<p class="muted small">그 밖에 {{ b.essay|length - 5 }}개는 앞의 것을 답하면 이어서 나와요.</p>{% endif %}
+</section>
+{% endif %}
+
+{% if b.cards %}
+<div class="xgrid qgrid">
+  {% for g in b.cards %}
+  <a class="xcard{% if g.all_later %} is-later{% endif %}" href="/questions/exp/{{ g.id }}" data-c="{{ g.category }}" title="{{ g.category }}">
+    <span class="xcard__top">
+      <span class="xcard__period">{{ g.period|short_period or g.category }}</span>
+      <span class="qcount">{{ g.count }}칸</span>
+    </span>
+    <strong class="xcard__title">{{ g.title }}</strong>
+    <span class="xcard__tags">{% for c in g.chips[:4] %}<span class="chip">{{ c }}</span>{% endfor %}{% if g.chips|length > 4 %}<span class="chip is-gray">+{{ g.chips|length - 4 }}</span>{% endif %}</span>
+    {% if g.all_later %}<span class="xcard__foot muted">미뤄 둔 경험</span>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% else %}
+<section class="card">
+  {% if b.done %}
+  <p class="muted">경험 카드의 빈 칸을 모두 채웠거나 비워 두기로 했어요. 자료가 늘어나면 새 질문이 생겨요.</p>
+  {% else %}
+  <p class="muted">내 자료에서 경험 장부를 만들면, 카드에 빈 칸이 있을 때 여기서 물어봐요.</p>
+  {% endif %}
+  <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
+</section>
+{% endif %}
+{% endblock %}

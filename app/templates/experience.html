@@ -71,7 +71,7 @@
   <div class="nums">
     {% for n in numbers %}
     {% if n.cmp %}
-    <div class="num num--cmp">
+    <div class="nbox nbox--cmp">
       <span class="num__label">{{ n.label }}</span>
       <div class="num__bars">
         <div class="num__row"><span>전</span><i style="width: {{ n.cmp.a }}%"></i><b>{{ n.before }}</b></div>
@@ -80,12 +80,12 @@
       <span class="num__chg">{{ "%+d"|format(n.cmp.change) }}%</span>
     </div>
     {% elif n.before %}
-    <div class="num"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.before }} → {{ n.after }}</b></div>
+    <div class="nbox"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.before }} → {{ n.after }}</b></div>
     {% else %}
-    <div class="num"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.value }}</b></div>
+    <div class="nbox"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.value }}</b></div>
     {% endif %}
     {% endfor %}
-    {% for b in num_bits %}<div class="num"><b class="num__val">{{ b }}</b></div>{% endfor %}
+    {% for b in num_bits %}<div class="nbox"><b class="num__val">{{ b }}</b></div>{% endfor %}
   </div>
 </section>
 {% endif %}

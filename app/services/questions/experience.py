@@ -72,8 +72,8 @@ def sync(conn: sqlite3.Connection) -> int:
     for e in exps:
         for m in json.loads(e["missing_json"] or "[]"):
             if known := credentials.known_answer(conn, m, e["title"]):
-                # 자료에 이미 있는 어학 성적은 묻지 않고 카드에 채운다
-                _fill_extra(conn, e["id"], f"어학: {known}")
+                # 자료에 이미 있는 어학 성적·자격증 날짜는 묻지 않고 카드에 채운다
+                _fill_extra(conn, e["id"], known)
                 _close_missing(conn, e["id"], m)
                 _rebuild_card(conn, e["id"])
                 continue
@@ -230,3 +230,109 @@ def _answer_essay(conn, q, clean: str) -> int:
     conn.execute("UPDATE questions SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?", (clean, now, q["id"]))
     conn.commit()
     return g["experience_id"] or 0
+
+
+# ── 한눈에 보기: 경험 카드별로 묶어서 한 번에 답한다 ──────────────────────────────
+# 질문을 하나씩 넘기면 수십 개가 끝없이 이어져서, 경험 카드 하나를 열면 그 카드의 빈 칸을
+# 한 화면에서 아는 것만 채우게 한다. 자소서에 많이 쓰는 분류를 먼저 보여 준다.
+CAT_ORDER = ["경력·인턴", "공모전·수상", "개인 프로젝트", "동아리·대외활동", "학교·학회",
+             "아르바이트", "자격·어학·교육", "기타"]
+
+
+def chip_label(q: dict) -> str:
+    """질문을 칩 한 개 이름으로: 칸 이름(결과·숫자·역할…) 또는 질문 앞부분."""
+    from app.services.ledger.gaps import short_key
+    if q["field"] in STEP_OF_FIELD:
+        return "숫자" if q["field"] == "metrics" else field_label(q["field"]).removeprefix("내 ")
+    if q["step"] == "why":
+        return "이유"
+    if q["step"] == "evidence":
+        return "증빙"
+    return short_key(q["text"] or q["missing"] or "", 10)
+
+
+def _cat_rank(cat: str | None) -> int:
+    return CAT_ORDER.index(cat) if cat in CAT_ORDER else len(CAT_ORDER)
+
+
+def board(conn: sqlite3.Connection) -> dict:
+    sync(conn)
+    qs = _ordered(conn, ("open", "later"))
+    essay = [q for q in qs if q["origin"] == "essay"]
+    groups: dict[int, dict] = {}
+    exps = {r["id"]: r for r in conn.execute("SELECT id, title, category, period FROM experiences")}
+    for q in qs:
+        if q["origin"] != "experience":
+            continue
+        e = exps.get(q["exp_id"])
+        if e is None:
+            continue
+        g = groups.setdefault(e["id"], {"id": e["id"], "title": e["title"], "category": e["category"] or "아직 안 나눔",
+                                        "period": e["period"], "qs": [], "later": 0})
+        g["qs"].append(q)
+        g["later"] += q["status"] == "later"
+    for g in groups.values():
+        seen: list[str] = []
+        for q in g["qs"]:
+            if (c := chip_label(q)) not in seen:
+                seen.append(c)
+        g["chips"] = seen
+        g["count"] = len(g["qs"])
+        g["all_later"] = g["later"] == g["count"]
+    cards = sorted(groups.values(), key=lambda g: (g["all_later"], _cat_rank(g["category"]), -g["count"], g["id"]))
+    done = conn.execute(
+        "SELECT COUNT(*) FROM questions WHERE origin IN ('experience', 'essay') AND status IN ('answered', 'unknown')"
+    ).fetchone()[0]
+    return {"essay": essay, "cards": cards, "open": sum(g["count"] for g in cards), "done": done}
+
+
+def card_form(conn: sqlite3.Connection, exp_id: int) -> dict | None:
+    sync(conn)
+    e = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
+    if e is None:
+        return None
+    qs = [q for q in _ordered(conn, ("open", "later")) if q["origin"] == "experience" and q["exp_id"] == exp_id]
+    qs.sort(key=lambda q: (STEP_ORDER.get(q["step"], 9), q["id"]))
+    for q in qs:
+        q["chip"] = chip_label(q)
+        f = q["field"]
+        q["existing"] = e[f] if f in STEP_OF_FIELD else None
+    return {"exp": dict(e), "qs": qs}
+
+
+def answer_card(conn: sqlite3.Connection, exp_id: int, answers: dict[int, str], unknown: set[int]) -> tuple[int, int]:
+    """카드 한 장의 빈 칸을 한 번에. 적은 칸은 채우고, 「몰라요」는 닫고, 빈 칸은 그대로 둔다."""
+    mine = {r[0] for r in conn.execute(
+        "SELECT id FROM questions WHERE origin = 'experience' AND origin_id = ? AND status IN ('open', 'later')", (exp_id,))}
+    filled = skipped = 0
+    for qid in sorted(mine):
+        text = (answers.get(qid) or "").strip()
+        if text:
+            answer(conn, qid, text)
+            filled += 1
+        elif qid in unknown:
+            mark(conn, qid, "unknown")
+            skipped += 1
+    return filled, skipped
+
+
+def skip_card(conn: sqlite3.Connection, exp_id: int) -> int:
+    """「이 경험은 묻지 않기」: 그 카드의 남은 질문을 모두 「잘 모르겠어요」로."""
+    ids = [r[0] for r in conn.execute(
+        "SELECT id FROM questions WHERE origin = 'experience' AND origin_id = ? AND status IN ('open', 'later')", (exp_id,))]
+    for qid in ids:
+        mark(conn, qid, "unknown")
+    return len(ids)
+
+
+def card_order(conn: sqlite3.Connection) -> list[int]:
+    return [c["id"] for c in board(conn)["cards"]]
+
+
+def next_card(conn: sqlite3.Connection, order: list[int], current: int) -> int | None:
+    """저장한 다음 열 카드: 저장 전 순서에서 지금 카드 다음, 아직 물을 게 남은(미루지 않은) 카드."""
+    left = {c["id"] for c in board(conn)["cards"] if not c["all_later"]}
+    if current in order:
+        k = order.index(current)
+        order = order[k + 1:] + order[:k + 1]
+    return next((i for i in order if i in left), None)
