@@ -36,4 +36,4 @@ jobs:
       - name: Compare with kordoc
         env:
           SJH_REQUIRE_KORDOC: "1"
-        run: python -m pytest -q tests/test_kordoc_oracle.py
+        run: python -m pytest -q tests/test_kordoc_oracle.py tests/test_hwp_forms.py

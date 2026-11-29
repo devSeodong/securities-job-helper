@@ -33,6 +33,7 @@
     <section class="card callout">
       <h2 class="callout__title">이건 직접 해주세요</h2>
       <p>내 자료에 없는 칸과 마지막 제출은 직접 해 주세요. 도우미는 작성본을 새 파일로 만들 뿐 제출하지 않아요.</p>
+      {% if (v.form.name or "").lower().endswith(".hwp") %}<p class="muted small">HWP 양식은 서식 그대로 HWPX로 바꿔 채웠어요. 회사가 HWP 파일을 요구하면 한글에서 작성본을 열고 「다른 이름으로 저장 → HWP」로 저장해 주세요.</p>{% endif %}
     </section>
     {% if v.run %}
     <section class="card">
