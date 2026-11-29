@@ -1,4 +1,4 @@
-"""F-05·F-06 공고 자동 모으기: 고용24 API·증권사 채용 페이지(가짜 서버), robots.txt, 같은 주소 한 번만."""
+"""F-05·F-06 공고 자동 모으기: 사람인 API·증권사 채용 페이지(가짜 서버), robots.txt, 같은 주소 한 번만."""
 
 from datetime import date, datetime, timedelta
 
@@ -16,20 +16,22 @@ LIST_HTML = """<html><body>
   <li><a href="/recruit">채용 안내</a></li>
 </ul></body></html>"""
 
-FUTURE = (date.today() + timedelta(days=10)).strftime("%Y%m%d")
-WORK24_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
-<wantedRoot><total>2</total><startPage>1</startPage><display>100</display>
-<wanted><wantedAuthNo>K1</wantedAuthNo><company>가나증권</company><title>IB본부 신입 채용</title>
-  <region>서울 영등포구</region><career>신입</career><closeDt>{FUTURE}</closeDt>
-  <wantedInfoUrl>https://www.work24.go.kr/wanted/K1</wantedInfoUrl></wanted>
-<wanted><wantedAuthNo>K2</wantedAuthNo><company>다라투자증권</company><title>지점 영업 인턴</title>
-  <closeDt>20200101</closeDt><wantedInfoUrl>https://www.work24.go.kr/wanted/K2</wantedInfoUrl></wanted>
-</wantedRoot>"""
-DETAIL_XML = """<?xml version="1.0" encoding="UTF-8"?>
-<wantedDtl><corpInfo><corpNm>가나증권</corpNm></corpInfo><wantedInfo><jobsNm>투자은행 업무</jobsNm>
-<jobCont>기업공개(IPO) 실사 지원, 밸류에이션 모델 작성, 공모 구조 검토 보조 업무를 담당합니다.
-지원 자격: 학사 이상, 재무·회계 지식 보유자 우대. 전형: 서류 → 인적성 → 면접.</jobCont>
-<receiptCloseDt>2026-12-31</receiptCloseDt></wantedInfo></wantedDtl>"""
+FUTURE_TS = str(int((datetime.now() + timedelta(days=10)).timestamp()))
+PAST_TS = str(int(datetime(2020, 1, 1).timestamp()))
+SARAMIN = {"jobs": {"count": 3, "start": 0, "total": "3", "job": [
+    {"url": "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1", "active": 1, "id": "1",
+     "company": {"detail": {"name": "가나증권"}},
+     "position": {"title": "IB본부 신입 채용", "location": {"name": "서울 &gt; 영등포구"},
+                  "experience-level": {"code": 1, "name": "신입"}},
+     "close-type": {"code": "1", "name": "접수마감일"}, "expiration-timestamp": FUTURE_TS},
+    {"url": "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=2", "active": 1, "id": "2",
+     "company": {"detail": {"name": "다라투자증권"}}, "position": {"title": "지점 영업 인턴"},
+     "close-type": {"code": "1"}, "expiration-timestamp": PAST_TS},
+    {"url": "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=3", "active": 1, "id": "3",
+     "company": {"detail": {"name": "마바증권"}}, "position": {"title": "리스크관리 상시 채용"},
+     "close-type": {"code": "3", "name": "상시"}, "expiration-timestamp": PAST_TS},
+]}}
+POSTING_PAGE = "<html><body><h1>가나증권 IB본부 신입 채용</h1><p>" + "기업공개(IPO) 실사 지원과 밸류에이션 모델 작성 업무입니다. " * 6 + "</p></body></html>"
 
 
 def make_transport(robots="User-agent: *\nAllow: /\n", list_html=LIST_HTML, calls=None):
@@ -39,11 +41,11 @@ def make_transport(robots="User-agent: *\nAllow: /\n", list_html=LIST_HTML, call
         path = req.url.path
         if path == "/robots.txt":
             return httpx.Response(200, text=robots) if robots is not None else httpx.Response(404)
-        if req.url.host == "www.work24.go.kr" and "210L01" in path:
-            assert req.url.params["authKey"] == "test-key"
-            return httpx.Response(200, content=WORK24_XML.encode(), headers={"content-type": "text/xml"})
-        if req.url.host == "www.work24.go.kr" and "210D01" in path:
-            return httpx.Response(200, content=DETAIL_XML.encode(), headers={"content-type": "text/xml"})
+        if req.url.host == "oapi.saramin.co.kr":
+            assert req.url.params["access-key"] == "test-key"
+            return httpx.Response(200, json=SARAMIN)
+        if req.url.host == "www.saramin.co.kr":
+            return httpx.Response(200, text=POSTING_PAGE, headers={"content-type": "text/html; charset=utf-8"})
         if path == "/recruit/list":
             return httpx.Response(200, text=list_html, headers={"content-type": "text/html; charset=utf-8"})
         return httpx.Response(404)
@@ -56,16 +58,17 @@ def test_links_from_list_page_skip_menus():
     assert got[0][0] == "https://recruit.example.com/recruit/view?id=11"
 
 
-def test_run_pages_and_work24_once(db):
+def test_run_pages_and_saramin_once(db):
     collect.add_page(db, "가나증권", "https://recruit.example.com/recruit/list")
     collect.set_api(db, "test-key", "증권, 투자증권")
     msg = collect.run(db, transport=make_transport(), render=None)
-    rows = {r["url"]: r for r in db.execute("SELECT * FROM found_postings")}
+    rows = {r["ext_id"] or r["url"]: r for r in db.execute("SELECT * FROM found_postings")}
     assert "https://recruit.example.com/recruit/view?id=12" in rows
-    assert rows["https://www.work24.go.kr/wanted/K1"]["company"] == "가나증권"
-    assert rows["https://www.work24.go.kr/wanted/K1"]["meta"] == "서울 영등포구 · 신입"
-    # 두 낱말에서 같은 공고가 와도 한 번만. 공고 페이지 2 + 고용24 2
-    assert len(rows) == 4 and "새 공고 3개" in msg       # 마감 지난 K2 는 안 셈
+    assert rows["1"]["company"] == "가나증권" and rows["1"]["source_name"] == "사람인"
+    assert rows["1"]["meta"] == "서울 > 영등포구 · 신입"
+    assert rows["3"]["deadline"] is None                 # 상시 채용은 마감 미정
+    # 두 낱말에서 같은 공고가 와도 한 번만. 공고 페이지 2 + 사람인 3, 마감 지난 2번은 안 셈
+    assert len(rows) == 5 and "새 공고 4개" in msg
     assert collect.run(db, transport=make_transport(), render=None) == "새로 올라온 공고는 없어요."
     v = collect.view(db)
     assert [i["title"] for i in v["items"]].count("지점 영업 인턴") == 0     # 마감 지난 건 안 띄움
@@ -94,29 +97,26 @@ def test_script_page_uses_render(db):
     assert rendered and db.execute("SELECT COUNT(*) FROM found_postings").fetchone()[0] == 2
 
 
-def test_work24_error_message(db):
-    collect.set_api(db, "test-key", "증권")
+def test_saramin_error_message(db):
+    collect.set_api(db, "bad-key", "증권")
 
     def handler(req):
-        if req.url.path == "/robots.txt":
-            return httpx.Response(404)
-        return httpx.Response(200, content="<wantedRoot><messageCd>006</messageCd><message>인증키가 유효하지 않습니다</message></wantedRoot>".encode())
+        return httpx.Response(400, json={"code": 3, "message": "invalid access key"})
 
     collect.run(db, transport=httpx.MockTransport(handler), render=None)
-    assert "인증키가 유효하지 않습니다" in get_setting(db, collect.LAST)["errors"][0]
+    assert "access-key 가 맞지 않아요" in get_setting(db, collect.LAST)["errors"][0]
 
 
-def test_save_work24_uses_detail_and_hide(db):
+def test_save_reads_posting_page_and_hide(db):
     collect.set_api(db, "test-key", "증권")
     t = make_transport()
     collect.run(db, transport=t, render=None)
-    k1 = db.execute("SELECT id FROM found_postings WHERE ext_id='K1'").fetchone()["id"]
+    k1 = db.execute("SELECT id FROM found_postings WHERE ext_id='1'").fetchone()["id"]
     pid, _ = collect.save(db, k1, transport=t)
     p = db.execute("SELECT * FROM postings WHERE id=?", (pid,)).fetchone()
     assert p["company"] == "가나증권" and "밸류에이션 모델" in p["body_text"]
-    assert p["canonical_url"] == "https://www.work24.go.kr/wanted/K1"
     assert all(i["id"] != k1 for i in collect.view(db)["items"])
-    k2 = db.execute("SELECT id FROM found_postings WHERE ext_id='K2'").fetchone()["id"]
+    k2 = db.execute("SELECT id FROM found_postings WHERE ext_id='2'").fetchone()["id"]
     collect.hide(db, k2)
     assert db.execute("SELECT status FROM found_postings WHERE id=?", (k2,)).fetchone()[0] == "hidden"
 
@@ -146,7 +146,7 @@ def test_pages(client, monkeypatch):
     assert "새 공고 2개를 찾았어요" in r.text and "체험형 인턴" in r.text
     assert "새로 찾은 공고가 있어요" in client.get("/").text
     r = client.post("/postings/found/api", data={"key": "test-key", "keywords": "증권"}, follow_redirects=True)
-    assert "인증키 있음" in r.text and "test-key" not in r.text      # 인증키는 화면에 다시 안 보인다
+    assert "access-key 있음" in r.text and "test-key" not in r.text      # 키는 화면에 다시 안 보인다
     r = client.post("/postings/found/pages/remove", data={"url": "https://recruit.example.com/recruit/list"},
                     follow_redirects=True)
     assert "채용 페이지를 뺐어요" in r.text
