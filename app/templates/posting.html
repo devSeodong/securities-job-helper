@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ p.company or "공고" }} · {{ p.title }}{% endblock %}
+{% block content %}
+<a class="back" href="/">‹ 오늘의 공고</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">{{ p.title }} · {{ p.dday }}{% if p.deadline_at %} ({{ p.deadline_at }}){% endif %}</p>
+  </div>
+  <div class="pagehead__actions">
+    <form method="post" action="/postings/{{ p.id }}/refresh"><button class="btn btn--white" type="submit">{{ "공고 다시 확인" if p.canonical_url else "요건 카드 다시 만들기" }}</button></form>
+    {% if p.canonical_url %}<a class="btn btn--weak" href="{{ p.canonical_url }}" target="_blank" rel="noopener">원문 보기</a>{% endif %}
+  </div>
+</div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+{% if p.changed_at %}<p class="toast toast--error">공고 내용이 {{ p.changed_at[:10] }}에 바뀌었어요. 요건 카드와 문항을 다시 확인해 주세요.</p>{% endif %}
+
+<div class="qlayout">
+  <div>
+  {% set c = p.card %}
+  {% if c %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">요건 카드</h2>
+      <span>{% for t in c.keywords %}<span class="chip">{{ t }}</span> {% endfor %}</span></div>
+    {% if c.summary %}<p>{{ c.summary }}</p>{% endif %}
+    <dl class="kv">
+      <div class="kv__row"><dt>직무</dt><dd>{{ p.job_family or "—" }}</dd></div>
+      <div class="kv__row"><dt>채용 형태</dt><dd>{{ p.employment_type or "—" }}</dd></div>
+      <div class="kv__row"><dt>제출 방식</dt><dd>{{ p.submit_label or "—" }}</dd></div>
+    </dl>
+    {% for key, label in [("duties", "하는 일"), ("qualifications", "지원 자격"), ("preferred", "우대 사항"), ("process", "전형 절차"), ("documents", "제출 서류")] %}
+    {% if c[key] %}<h3 class="card__sub">{{ label }}</h3>
+    <ul class="bullets">{% for x in c[key] %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+    {% endfor %}
+  </section>
+  {% else %}
+  <section class="card">
+    <p class="muted">{{ p.card_error or "요건 카드를 만들려면 AI 연결이 필요해요." }}</p>
+    <a class="btn btn--weak" href="/settings">설정에서 AI 연결하기</a>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2></div>
+    {% if p.essays %}
+    <ol class="rows">
+      {% for q in p.essays %}
+      <li class="item"><span class="item__avatar">{{ q.no }}</span>
+        <span class="item__body"><span>{{ q.text }}</span>
+          <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}{% if q.source == "paste" %} · 직접 넣은 문항{% endif %}</small></span>
+        <form method="post" action="/postings/{{ p.id }}/essays/{{ q.id }}/delete"><button class="btn btn--ghost btn--sm" type="submit">지우기</button></form></li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="muted">공고에 자기소개서 문항이 없어요. 문항은 지원 사이트에 로그인해야 보이는 경우가 많아요.</p>
+    {% endif %}
+    <details class="paste"{% if not p.essays %} open{% endif %}>
+      <summary>지원서 화면의 문항 붙여 넣기</summary>
+      <form method="post" action="/postings/{{ p.id }}/essays" class="memo">
+        <textarea class="input textarea" name="text" rows="5" placeholder="1. 지원 동기를 적어 주세요. (1,000자 이내)&#10;2. 숫자로 성과를 낸 경험을 적어 주세요. (800자)"></textarea>
+        <div class="actions"><button class="btn btn--weak" type="submit">문항 넣기</button></div>
+      </form>
+      <p class="muted">번호나 빈 줄로 문항을 나누고, 글자 수는 문항 끝의 「1,000자」 같은 표시에서 읽어요.</p>
+    </details>
+  </section>
+  </div>
+
+  <div>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">진행 상태</h2></div>
+    <form method="post" action="/postings/{{ p.id }}/status" class="actions">
+      {% for key, label in p.statuses %}
+      <button class="btn {{ 'btn--primary' if key == p.status else 'btn--ghost' }}" name="status" value="{{ key }}" type="submit">{{ label }}</button>
+      {% endfor %}
+    </form>
+  </section>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">공고 정보</h2></div>
+    <dl class="kv">
+      <div class="kv__row"><dt>넣은 방법</dt><dd>{{ "주소" if p.added_by == "url" else "본문 붙여 넣기" }}{% if p.ocr_used %} · 글자 인식{% endif %}</dd></div>
+      <div class="kv__row"><dt>마지막 확인</dt><dd>{{ (p.fetched_at or "")[:16].replace("T", " ") }}</dd></div>
+      {% if p.exp_links %}<div class="kv__row"><dt>맞는 경험</dt><dd>{{ p.exp_links }}개</dd></div>{% endif %}
+    </dl>
+    <form method="post" action="/postings/{{ p.id }}/delete"><button class="btn btn--ghost" type="submit">목록에서 지우기</button></form>
+  </section>
+  </div>
+</div>
+{% endblock %}

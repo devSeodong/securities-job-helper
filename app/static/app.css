@@ -208,3 +208,14 @@ summary { cursor: pointer; }
 .qsteps li.is-on { background: var(--t-blue-weak); color: var(--t-blue); font-weight: 700; }
 .qlayout { display: grid; grid-template-columns: 1fr 340px; gap: 20px; margin-top: 20px; align-items: start; }
 @media (max-width: 900px) { .qlayout { grid-template-columns: 1fr; } }
+
+/* T-02·T-03 공고 */
+.dday { flex-shrink: 0; min-width: 64px; text-align: center; font-weight: 700; font-size: 14px; padding: 6px 8px; border-radius: 10px;
+  background: var(--t-gray100); color: var(--t-gray700); }
+.dday.is-urgent { background: var(--t-red-weak); color: var(--t-red); }
+.dday.is-closed { color: var(--t-gray500); }
+.card__sub { font-size: 15px; font-weight: 700; margin: 18px 0 6px; }
+.bullets { margin: 0; padding-left: 18px; line-height: 1.7; }
+.qlayout > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.qlayout > .card + .card, .qlayout > div > .card + .card { margin-top: 0; }
+.paste { margin-top: 12px; } .paste summary { cursor: pointer; font-weight: 600; color: var(--t-blue); }

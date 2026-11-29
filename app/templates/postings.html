@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}오늘의 공고 · 증권사 취업 도우미{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="pagehead__text">
+  <h1 class="headline">{{ page.headline }}</h1>
+  {% if page.sub %}<p class="sub">{{ page.sub }}</p>{% endif %}
+</div></div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
+
+{% if v.postings %}
+<section class="card stats">
+  <div><span class="stat__label">새 공고</span><span class="stat__value">{{ v.new }}</span></div>
+  <div><span class="stat__label">일주일 안 마감</span><span class="stat__value">{{ v.urgent }}</span></div>
+  <div><span class="stat__label">쓰는 중</span><span class="stat__value">{{ v.writing }}</span></div>
+  <div><span class="stat__label">제출</span><span class="stat__value">{{ v.submitted }}</span></div>
+</section>
+{% endif %}
+
+<div class="qlayout">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">공고</h2></div>
+    {% if v.postings %}
+    <ul class="rows">
+      {% for p in v.postings %}
+      <li><a class="item" href="/postings/{{ p.id }}">
+        <span class="dday {{ 'is-urgent' if p.dday_n is not none and 0 <= p.dday_n <= 3 }}{{ ' is-closed' if p.dday_n is not none and p.dday_n < 0 }}">{{ p.dday }}</span>
+        <span class="item__body"><strong>{{ p.company or "회사 미정" }} · {{ p.title }}</strong>
+          <small>{% if p.job_family %}{{ p.job_family }} · {% endif %}{% if p.employment_type %}{{ p.employment_type }} · {% endif %}{% if p.card %}자소서 문항 {{ p.essay_count }}개{% if p.exp_links %} · 맞는 경험 {{ p.exp_links }}개{% endif %}{% else %}요건 카드 아직 없음{% endif %}</small></span>
+        <span class="item__tags">
+          {% if p.submit_label %}<span class="tag tag--gray">{{ p.submit_label }}</span>{% endif %}
+          {% if p.changed_at %}<span class="tag tag--orange">내용 바뀜</span>{% endif %}
+          <span class="tag {{ 'tag--blue' if p.status == 'new' else 'tag--green' if p.status in ('submitted', 'result') else 'tag--gray' }}">{{ p.status_label }}</span>
+        </span>
+        <span class="item__chev">›</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">아직 넣은 공고가 없어요. 옆에서 공고 주소나 본문을 넣어 주세요.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">공고 넣기</h2></div>
+    <form method="post" action="/postings" class="memo">
+      <label class="stat__label" for="url">공고 주소</label>
+      <input class="input" id="url" name="url" type="url" placeholder="https://">
+      <label class="stat__label" for="text">또는 공고 본문 붙여 넣기</label>
+      <textarea class="input textarea" id="text" name="text" rows="6" placeholder="로그인해야 보이는 공고는 본문을 복사해서 붙여 넣어 주세요."></textarea>
+      <div class="actions"><button class="btn btn--primary" type="submit">요건 카드 만들기</button></div>
+    </form>
+    <p class="muted">이미지로만 된 공고는 글자 인식으로 읽어요. 같은 공고를 두 번 넣으면 하나로 묶어요.</p>
+  </section>
+</div>
+{% endblock %}

@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import open_db
-from app.routes import experiences, materials, pages, questions, settings
+from app.routes import experiences, materials, pages, postings, questions, settings
 from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
@@ -53,6 +53,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(experiences.router)
     app.include_router(settings.router)
     app.include_router(questions.router)
+    app.include_router(postings.router)
     app.include_router(pages.router)
 
     @app.get(HEALTH_PATH)
