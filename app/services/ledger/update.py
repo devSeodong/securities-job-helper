@@ -23,7 +23,9 @@ from app.services.ledger.prompt import FIELDS, VERSION, build_prompt
 from app.services.profile import store as profile_store
 from app.services.refine.mask import mask_text
 
-BATCH_TOKENS = 2500   # 한 번에 보내는 문단 분량(장부 요약 제외)
+# 한 번에 보내는 문단 분량(장부 요약 제외). 자료 120여 개(약 55만 토큰)면 2,500 으로는 200번 넘게 불러야 해서
+# 한 달 한도(기본 300번)를 장부 한 번에 다 쓴다. 12,000 이면 50번 안팎.
+BATCH_TOKENS = 12000
 MAX_TRIES = 2         # 답에서 빠진 문단을 다시 보내는 횟수
 CARD_FIELDS = list(FIELDS)
 
@@ -49,7 +51,7 @@ def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
              FROM chunks c JOIN source_files f ON f.id = c.file_id
              LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
             WHERE f.dup_of_id IS NULL
-              AND (c.excluded IS NULL OR c.excluded != 'user')
+              AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))  -- copy: 다른 파일을 찍은 사진
               AND (v.text_hash IS NULL OR (v.verdict = 'unclassified' AND v.tries < ?))
             ORDER BY f.path, c.para_idx""",
         (MAX_TRIES,),
@@ -303,7 +305,8 @@ def ledger_view(conn: sqlite3.Connection) -> dict:
         "unclassified": conn.execute(
             "SELECT COUNT(*) FROM para_verdicts WHERE verdict = 'unclassified' AND tries >= ?", (MAX_TRIES,)
         ).fetchone()[0],
-        "pending": len(pending_paragraphs(conn)),
+        "pending": len(pending := pending_paragraphs(conn)),
+        "pending_calls": len(batches(pending)),
         "conflicts": [dict(r) | {"label": field_label(r["field"])} for r in conn.execute(
             """SELECT c.id, c.field, c.old_value, c.new_value, e.title, e.id AS experience_id
                  FROM experience_conflicts c JOIN experiences e ON e.id = c.experience_id
