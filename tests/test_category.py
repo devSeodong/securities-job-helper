@@ -52,7 +52,7 @@ def test_page_groups_and_change(client, monkeypatch):
     monkeypatch.setattr(category, "pick_provider", lambda conn, purpose: FakeCatLLM())
     r = client.post("/experiences/categorize", follow_redirects=True)
     assert "경험 2개를 분류했어요" in r.text
-    assert r.text.index("아르바이트 <span") < r.text.index("동아리·대외활동 <span")   # 정한 순서대로 묶음
+    assert r.text.index("</i>아르바이트</span>") < r.text.index("</i>동아리·대외활동</span>")   # 정한 순서대로
     assert "AI로 분류하기" not in r.text
     eid = db.execute("SELECT id FROM experiences WHERE title = '카페 아르바이트'").fetchone()[0]
     r = client.post(f"/experiences/{eid}/category", data={"category": "경력·인턴"}, follow_redirects=True)
