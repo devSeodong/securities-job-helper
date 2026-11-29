@@ -95,7 +95,7 @@ def _public(r: dict) -> dict:
     return {"sjh": f["sjh"], "label": f["label"], "type": f["type"], "tag": f["tag"], "kind": f["kind"],
             "section": f["section"], "row_no": f["row_no"], "required": f["required"],
             "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
-            "value": r["value"] if r["status"] == "ready" else ""}
+            "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or ""}
 
 
 @router.post("/plan")

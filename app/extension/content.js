@@ -6,6 +6,20 @@ if (window.__sjh) return;
 const S = (window.__sjh = {});
 const BLUE = "#3182f6", ORANGE = "#ff8a00";
 
+// 검색 버튼: 칸 가까이(같은 부모~2단계 위)에 「검색·찾기·조회」 글이 있는 버튼
+const SEARCH_RE = /검색|찾기|조회|search|find/i;
+const btnText = (b) => ((b.innerText || b.value || b.title || b.getAttribute("aria-label") || "") + "").replace(/\s+/g, " ").trim();
+const searchBtn = (el) => {
+  let node = el.parentElement;
+  for (let i = 0; i < 3 && node; i++, node = node.parentElement) {
+    const bs = [...node.querySelectorAll("button, a, input[type=button], [role=button]")].filter((b) => SEARCH_RE.test(btnText(b)));
+    if (bs.length === 1) return bs[0];
+    if (bs.length > 1) return bs.sort((a, b) => dist(el, a) - dist(el, b))[0];
+  }
+  return null;
+};
+const dist = (a, b) => { const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return Math.abs(r.top - q.top) * 3 + Math.abs(r.right - q.left); };
+
 S.scan = (base) => {
   const prefix = base + Math.random().toString(36).slice(2, 6) + "_";
 
@@ -82,7 +96,9 @@ S.scan = (base) => {
     const type = (el.tagName === "INPUT" ? (el.type || "text") : el.tagName).toLowerCase();
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
     // 비밀번호 칸은 「직접 입력」으로 보여 주려고 자리만 센다. 값은 읽지 않는다.
-    if (el.disabled || el.readOnly) continue;
+    // 읽기 전용 칸은 건너뛰되, 옆에 「학교검색」「자격증검색」 같은 검색 버튼이 있으면 검색으로 고르는 칸으로 읽는다
+    const sbtn = el.readOnly && !el.disabled && type !== "password" ? searchBtn(el) : null;
+    if (el.disabled || (el.readOnly && !sbtn)) continue;
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
     if (type === "radio" && el.name && radios[el.name]) {
       radios[el.name].options.push(own(el) || el.value);
@@ -106,6 +122,7 @@ S.scan = (base) => {
       f.value = sel && sel.index > 0 ? txt(sel.text) : "";
     }
     if (type === "radio") { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
+    if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
     out.push(f);
   }
   return out;
@@ -179,8 +196,13 @@ const place = () => {
   const r = (target.type === "checkbox" || target.type === "radio") && target.closest("label")
     ? target.closest("label").getBoundingClientRect() : target.getBoundingClientRect();
   Object.assign(ring.style, { left: r.left - 6 + "px", top: r.top - 6 + "px", width: r.width + 12 + "px", height: r.height + 12 + "px" });
-  const below = r.bottom + 70 < innerHeight;
-  Object.assign(bubble.style, { left: Math.max(8, Math.min(r.left, innerWidth - 300)) + "px", top: (below ? r.bottom + 12 : Math.max(8, r.top - 64)) + "px" });
+  // 말풍선은 칸을 가리지 않게: 위 → 오른쪽 → 아래 순으로 빈자리에. 칸을 누르면 숨는다(달력·목록이 펼쳐질 자리)
+  const bh = bubble.offsetHeight || 48, bw = bubble.offsetWidth || 280;
+  let left, top;
+  if (r.top - bh - 14 > 4) { left = r.left; top = r.top - bh - 14; }
+  else if (r.right + bw + 18 < innerWidth) { left = r.right + 18; top = r.top; }
+  else { left = r.left; top = r.bottom + 14; }
+  Object.assign(bubble.style, { left: Math.max(8, Math.min(left, innerWidth - bw - 8)) + "px", top: Math.max(4, top) + "px" });
   raf = requestAnimationFrame(place);
 };
 
@@ -233,6 +255,9 @@ S.point = (sjh, msg, step, remember) => {
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(place);
   setTimeout(() => moveCursor(el), 350);
+  // 칸을 누르면 말풍선·커서를 치운다(달력·검색 창이 그 자리에 뜬다)
+  const hide = () => { bubble.style.display = "none"; cursor.style.left = "-40px"; cursor.style.top = "-40px"; };
+  for (const g of group) { g.addEventListener("focus", hide, { once: true }); g.addEventListener("mousedown", hide, { once: true }); }
   const type = (el.type || "").toLowerCase();
   const done = () => {
     if (type === "checkbox") return el.checked;
@@ -269,10 +294,71 @@ S.fillSteps = async (items) => {
     if (!el) continue;
     el.scrollIntoView({ block: "center" });
     await moveCursor(el);
-    Object.assign(res, S.fill([it]));
-    S.mark([[it.sjh, "app"]]);
+    if (el.hasAttribute("data-sjh-search")) res[it.sjh] = await S.pick(it.sjh, it.value);
+    else Object.assign(res, S.fill([it]));
+    S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
   return res;
+};
+
+// 검색 창으로 고르는 칸(학교·자격증 …): 검색 버튼을 누르고, 뜬 창의 검색 칸에 이름을 넣어 검색한 뒤
+// 이름이 똑같은 결과가 하나면 그걸 고른다. 여러 개·없음·창이 안 뜸이면 고르지 않고 알려 준다.
+// 같은 화면 안에 뜨는 창만 다룬다(새 창으로 열리면 직접).
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const visible = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+const nq = (s) => (s || "").replace(/[\s()（）·.\-]/g, "").replace(/선택$/, "").toLowerCase();
+const until = async (fn, ms = 4000) => { for (let t = 0; t < ms; t += 200) { const v = fn(); if (v) return v; await sleep(200); } return null; };
+const setVal = (el, v) => {
+  const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  el.focus();
+  Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+};
+const POP = "[role=dialog],[aria-modal=true],.modal,.popup,.layer,[class*=modal],[class*=popup],[class*=Popup],[class*=layer],[class*=dialog]";
+
+S.pick = async (sjh, query) => {
+  const el = els(sjh)[0];
+  if (!el || !query) return "none";
+  const btn = searchBtn(el);
+  if (!btn) return "nopopup";
+  const before = new Set([...document.querySelectorAll("input")].filter(visible));
+  btn.click();
+  const box = await until(() => [...document.querySelectorAll("input[type=text], input[type=search], input:not([type])")]
+    .find((i) => visible(i) && !before.has(i) && !i.readOnly && !i.disabled));
+  if (!box) return "nopopup";
+  const pop = box.closest(POP) || box.parentElement.parentElement.parentElement || document.body;
+  setVal(box, query);
+  const go = [...pop.querySelectorAll("button, a, input[type=button], input[type=submit], [role=button]")]
+    .find((b) => b !== btn && visible(b) && /검색|조회|search/i.test(btnText(b)));
+  if (go) go.click();
+  else for (const t of ["keydown", "keypress", "keyup"]) box.dispatchEvent(new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+  const q = nq(query);
+  const cands = () => {
+    const seen = new Set(), out = [];
+    for (const c of pop.querySelectorAll("tr, li, a, button, [onclick], [role=option]")) {
+      if (c === go || c === btn || c.contains(box) || !visible(c)) continue;
+      const row = c.closest("tr, li, [role=option]") || c;
+      if (seen.has(row)) continue;
+      const cells = row.tagName === "TR" ? [...row.cells].map((x) => nq(x.innerText)) : [nq(row.innerText)];
+      if (!cells.some((x) => x.includes(q))) continue;
+      seen.add(row);
+      out.push({ row, exact: cells.some((x) => x === q) });
+    }
+    return out.length ? out : null;
+  };
+  const found = await until(cands, 5000);
+  if (!found) return "none";
+  const exact = found.filter((x) => x.exact);
+  const one = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  if (!one) return "many";
+  const hit = [...one.row.querySelectorAll("a, button, input[type=button], [onclick]")].find((b) => /선택|확인/.test(btnText(b)))
+    || one.row.querySelector("a, button, [onclick]") || one.row;
+  hit.click();
+  await sleep(500);
+  const ok = [...pop.querySelectorAll("button, a, input[type=button]")].find((b) => visible(b) && /^(확인|선택|적용)$/.test(btnText(b)));
+  if (ok && !(el.value || "").trim()) { ok.click(); await sleep(400); }
+  return (el.value || "").trim() ? "ok" : "picked";
 };
 
 S.text = () => [document.title || "", document.body ? document.body.innerText : ""];

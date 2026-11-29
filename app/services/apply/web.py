@@ -38,6 +38,7 @@ class WebField:
     options: list[str] = field(default_factory=list)
     ph: str = ""              # 칸 안 안내 글
     fmt: str = ""             # 달력 칸 날짜 모양(YM·YMD)
+    search: str = ""          # 검색 창으로 고르는 칸이면 그 버튼 글(학교검색 …)
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
@@ -91,6 +92,7 @@ def fields_from(raw: list[dict]) -> list[WebField]:
         # 「재학기간 [입학일] ~ [졸업일]」처럼 이름표는 묶음 이름이고 칸 안 안내 글이 진짜 이름인 경우
         ph = d["ph"] = str(r.get("ph") or "").strip()[:60]
         d["fmt"] = str(r.get("fmt") or "")[:4]
+        d["search"] = str(r.get("search") or "")[:30]
         d["section"] = str(d.get("section") or "")[:100]
         if ph and mapping._lookup(mapping.RULES, ph) and not mapping._lookup(mapping.RULES, d["label"]):
             d["label"] = ph
@@ -149,10 +151,12 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         if m:
             y, mo, d = m.group(1), int(m.group(2)), int(m.group(3) or 1)
             return f"{y}-{mo:02d}" if f.type == "month" else f"{y}-{mo:02d}-{d:02d}"
-    if (key in DATE_KEYS or f.fmt) and (m := YM_RE.match(value.strip())):
+    if (key in DATE_KEYS or f.fmt or ((key or "").startswith("r.") and key.endswith((".start", ".end", ".date")))) and (m := YM_RE.match(value.strip())):
         y, mo, d = m.groups()
         if f.fmt == "YM":
             return f"{y}.{mo}"
+        if f.fmt == "YMD":
+            return f"{y}.{mo}.{d or '01'}"
         return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
@@ -178,14 +182,30 @@ def _name_hint(f: WebField) -> str | None:
 
 
 def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
+    from app.services.profile import resume
     ff = _form_fields(fields)
+    # 1) 칸 name 이 뜻을 담고 있으면(highschool.entranceDate …) 그걸로
     known = {f.sjh: k for f in fields if f.kind != "skip" and (k := _name_hint(f))}
+    # 2) 이력서 항목(경력·프로젝트·어학·수상·교육 …): name 이나 「묶음 제목 + 이름표」로. 같은 이름표가 또 나오면 다음 줄
+    seen: dict[tuple[str, str], int] = {}
+    for f in fields:
+        if f.kind == "skip" or f.sjh in known:
+            continue
+        k = (f.section, norm_label(f.label))
+        seen[k] = seen.get(k, 0) + 1
+        if rk := resume.key_for(f.name, f.label, f.section, seen[k]):
+            known[f.sjh] = rk
+    # 3) 나머지는 양식 채우기 규칙 → 자소서 → 이름표만 AI
     known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
     if use_ai:
         known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 이미 맞춘 칸은 빼고 보낸다
     prof = mapping._profile(conn)
+    if any(k.startswith("r.") for k in known.values()):
+        resume.refresh_auto(conn)
+    res_items = resume.items(conn)
     answers = get_setting(conn, ANSWERS) or {}
     labels = dict(mapping.catalog(conn, pid)) | {"gpa.score": "학점", "gpa.max": "학점 만점"}
+    labels |= {k: resume.key_label(k) for k in known.values() if k.startswith("r.")}
     rows = []
     for f in fields:
         row = {"f": f.to_dict(), "key": None, "key_label": "", "value": "", "status": "skip", "why": f.skip}
@@ -197,7 +217,10 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         key = known.get(f.sjh)
-        v = value_of(conn, key, prof) if key else None
+        if key and key.startswith("r."):
+            v = resume.value(res_items, key)
+        else:
+            v = value_of(conn, key, prof) if key else None
         mine = answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))
@@ -208,9 +231,13 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         else:
             if f.kind == "essay":
                 why = "이 문항 답을 아직 안 썼어요" if key else "맞는 자소서 문항이 없어요"
+            elif key and key.startswith("r."):
+                why = f"이력서 항목에 「{labels[key]}」이 없어요. 적어 주면 기억해 둘게요"
             else:
                 why = "내 자료에 없어요. 적어 주면 기억해 둘게요"
             row.update(status="ask", why=why)
+        if f.search and row["status"] == "ready":
+            row["why"] = f"「{f.search}」 창에서 찾아 골라요"
         rows.append(row)
     return rows
 

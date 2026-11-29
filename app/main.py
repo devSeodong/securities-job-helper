@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import open_db
-from app.routes import applications, apply, collect, ext, experiences, forms, materials, pages, postings, questions, reviews, settings
+from app.routes import applications, apply, collect, ext, experiences, forms, materials, pages, postings, questions, resume, reviews, settings
 from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
@@ -64,6 +64,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.mount("/static", StaticFiles(directory=resource_dir() / "static"), name="static")
     app.include_router(materials.router)
     app.include_router(experiences.router)
+    app.include_router(resume.router)
     app.include_router(settings.router)
     app.include_router(questions.router)
     app.include_router(collect.router)   # /postings/found 가 /postings/{pid} 보다 먼저

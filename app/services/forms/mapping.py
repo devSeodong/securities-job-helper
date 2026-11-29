@@ -15,6 +15,7 @@ import sqlite3
 from app.services.forms.doc import FormField
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.profile.extract import LABELS, SINGLE_KEYS, display_value
+from app.services.profile import resume
 
 VERSION = "form-map-v1"
 MAX_ROWS = 5   # 자격·어학 반복 줄
@@ -102,11 +103,15 @@ def rule_map(conn: sqlite3.Connection, pid: int, fields: list[FormField]) -> dic
                 m[f.id] = f"cert.{f.row_no}.{col}"
             elif col := _lookup(LANG_COLS, base):
                 m[f.id] = f"lang.{f.row_no}.{col}"
+            elif rk := resume.key_for("", base, f.header, f.row_no):
+                m[f.id] = rk
             continue
         if key := _lookup(RULES, base):
             if "대학원" in (f.header or "") and key in SCHOOL_KEYS:
                 continue   # 대학원 칸에 대학교 값을 넣지 않는다
             m[f.id] = HIGH_SCHOOL_KEYS.get(key, key) if _is_high_school(f.header) else key
+        elif rk := resume.key_for("", base, f.header, 1):   # 경력·수상·교육 … 은 이력서 항목에서
+            m[f.id] = rk
     return m
 
 
@@ -173,6 +178,9 @@ def value_for(conn: sqlite3.Connection, key: str, prof: dict | None = None) -> s
         row = conn.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1",
                            (int(key.split(".")[1]),)).fetchone()
         return row[0] if row and row[0].strip() else None
+    if key.startswith("r."):
+        resume.refresh_auto(conn)
+        return resume.value(resume.items(conn), key)
     if key.startswith(("cert.", "lang.")):
         kind, n, col = key.split(".")
         items = prof.get(kind, [])
