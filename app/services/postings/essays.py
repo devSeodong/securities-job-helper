@@ -1,0 +1,124 @@
+"""F-10 자소서 작성: 문항별 답을 버전으로 쌓고, 경험 카드를 연결한다. AI 호출 없음."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+
+STOP = {"적어", "주세요", "기술", "서술", "경험", "본인", "자신", "무엇", "어떻게", "있다면", "있는지", "그리고", "대해", "통해",
+        "이내", "구체적", "구체적으로", "내용", "사례", "하시오", "바랍니다"}
+
+
+def counts(text: str) -> dict:
+    """채용 사이트마다 세는 법이 달라 셋 다 보여 준다. 줄바꿈은 1자로 센다."""
+    t = (text or "").replace("\r\n", "\n")
+    return {"with_spaces": len(t), "no_spaces": len(re.sub(r"\s", "", t)),
+            "bytes": sum(2 if ord(c) > 127 else 1 for c in t)}
+
+
+def _question(conn, pid: int, qid: int):
+    q = conn.execute("SELECT * FROM essay_questions WHERE id = ? AND posting_id = ?", (qid, pid)).fetchone()
+    if q is None:
+        raise KeyError(qid)
+    return q
+
+
+def versions(conn, qid: int) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (qid,)):
+        d = dict(r)
+        d["experience_ids"] = json.loads(d["experience_ids_json"] or "[]")
+        out.append(d)
+    return out
+
+
+def save(conn: sqlite3.Connection, pid: int, qid: int, text: str, experience_ids: list[int]) -> tuple[int, bool]:
+    """(버전, 새로 저장했는지). 글과 연결이 그대로면 새 버전을 만들지 않는다."""
+    _question(conn, pid, qid)
+    text = (text or "").replace("\r\n", "\n").strip()
+    ids = sorted({int(i) for i in experience_ids})
+    last = conn.execute("SELECT version, text, experience_ids_json FROM essay_answers WHERE essay_question_id = ? "
+                        "ORDER BY version DESC LIMIT 1", (qid,)).fetchone()
+    if last and last["text"] == text and json.loads(last["experience_ids_json"] or "[]") == ids:
+        return last["version"], False
+    if not text and not last:
+        raise ValueError("답을 조금이라도 적어 주세요.")
+    v = (last["version"] if last else 0) + 1
+    conn.execute("INSERT INTO essay_answers(essay_question_id, version, text, char_count, experience_ids_json) VALUES (?, ?, ?, ?, ?)",
+                 (qid, v, text, counts(text)["with_spaces"], json.dumps(ids)))
+    conn.execute("UPDATE postings SET status = 'writing' WHERE id = ? AND status IN ('new', 'interest')", (pid,))
+    conn.commit()
+    return v, True
+
+
+def restore(conn: sqlite3.Connection, pid: int, qid: int, version: int) -> int:
+    """옛 버전을 새 버전으로 다시 쌓는다(기록은 지우지 않는다)."""
+    _question(conn, pid, qid)
+    r = conn.execute("SELECT text, experience_ids_json FROM essay_answers WHERE essay_question_id = ? AND version = ?",
+                     (qid, version)).fetchone()
+    if r is None:
+        raise KeyError(version)
+    v, _ = save(conn, pid, qid, r["text"], json.loads(r["experience_ids_json"] or "[]"))
+    return v
+
+
+def _grams(text: str) -> set[str]:
+    words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", (text or "").lower()) if w not in STOP]
+    out = set()
+    for w in words:
+        if re.fullmatch(r"[a-z0-9]+", w):
+            if len(w) >= 2:
+                out.add(w)
+            continue
+        out |= {w[i:i + 2] for i in range(len(w) - 1)} if len(w) > 1 else set()
+    return out
+
+
+def suggest(conn: sqlite3.Connection, question: str, keywords: list[str], limit: int = 3) -> list[dict]:
+    """문항 글과 공고 핵심 낱말이 겹치는 경험 카드를 고른다(한글 두 글자 조각 기준)."""
+    q = _grams(question) | {g for k in keywords for g in _grams(k)}
+    kw = {g for k in keywords for g in _grams(k)}
+    scored = []
+    for r in conn.execute("SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed'"):
+        tags = json.loads(r["tags_json"] or "[]")
+        hay = _grams(" ".join([r["title"] or "", r["card_text"] or "", " ".join(tags)]))
+        s = len(q & hay) + len(kw & hay)
+        if s:
+            scored.append((s, r["id"], r["title"]))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [{"id": i, "title": t, "score": s} for s, i, t in scored[:limit]]
+
+
+def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
+    q = dict(_question(conn, pid, qid))
+    p = conn.execute("SELECT id, company, title, status FROM postings WHERE id = ?", (pid,)).fetchone()
+    card = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
+    keywords = json.loads(card[0]).get("keywords", []) if card else []
+    vs = versions(conn, qid)
+    current = vs[0] if vs else None
+    linked = set(current["experience_ids"]) if current else set()
+    exps = [dict(r) for r in conn.execute(
+        "SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed' ORDER BY id")]
+    sug = {s["id"] for s in suggest(conn, q["text"], keywords)}
+    for e in exps:
+        e["tags"] = json.loads(e.pop("tags_json") or "[]")
+        e["linked"] = e["id"] in linked
+        e["suggested"] = e["id"] in sug
+    exps.sort(key=lambda e: (not e["linked"], not e["suggested"], e["id"]))
+    others = [dict(r) for r in conn.execute(
+        "SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
+    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs,
+            "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others}
+
+
+def progress(conn: sqlite3.Connection, qid: int, limit: int | None) -> dict:
+    r = conn.execute("SELECT version, char_count FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1",
+                     (qid,)).fetchone()
+    if not r:
+        return {"state": "empty", "label": "아직 안 씀"}
+    n = r["char_count"]
+    if limit and n > limit:
+        return {"state": "over", "label": f"{n:,}자 · {n - limit:,}자 넘음", "version": r["version"]}
+    return {"state": "draft", "label": f"{n:,}자" + (f" / {limit:,}자" if limit else "") + f" · {r['version']}번째 버전",
+            "version": r["version"]}

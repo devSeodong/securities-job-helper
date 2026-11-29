@@ -219,3 +219,12 @@ summary { cursor: pointer; }
 .qlayout > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .qlayout > .card + .card, .qlayout > div > .card + .card { margin-top: 0; }
 .paste { margin-top: 12px; } .paste summary { cursor: pointer; font-weight: 600; color: var(--t-blue); }
+/* F-10 자소서 편집기 */
+.essay-text { min-height: 420px; line-height: 1.8; font-size: 16px; resize: vertical; }
+.counter { text-align: right; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.counter small { color: var(--t-gray500); font-size: 12px; }
+.counter.is-over strong { color: var(--t-red); }
+.essay-link { color: inherit; text-decoration: none; }
+.exp-pick .item { cursor: pointer; align-items: flex-start; }
+.exp-pick input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--t-blue); }
+.exp-pick__card { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }

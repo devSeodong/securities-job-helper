@@ -1,0 +1,72 @@
+"""F-10 자소서 편집기. 가짜 공고·가짜 경험만 쓴다."""
+
+import json
+
+import pytest
+
+from app.services.postings import essays, store
+from tests.test_postings import CARD, CardLLM
+
+
+@pytest.fixture
+def posting(db):
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 채용 " * 10, provider=CardLLM(dict(CARD, keywords=["밸류에이션", "IPO"])))
+    qid = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+    for title, card, tags in [("투자동아리 기업분석", "상장 예정 기업 밸류에이션 보고서 작성, 목표주가 산정", ["밸류에이션"]),
+                              ("카페 아르바이트 재고 관리", "발주표 엑셀 정리로 폐기율 감소", ["엑셀"]),
+                              ("교내 축제 기획", "부스 운영 일정 조율", ["협업"])]:
+        db.execute("INSERT INTO experiences(title, card_text, tags_json) VALUES (?, ?, ?)", (title, card, json.dumps(tags, ensure_ascii=False)))
+    db.commit()
+    return pid, qid
+
+
+def test_counts():
+    c = essays.counts("가나 다\nab")
+    assert c == {"with_spaces": 7, "no_spaces": 5, "bytes": 10}
+
+
+def test_versions_and_restore(db, posting):
+    pid, qid = posting
+    assert essays.save(db, pid, qid, "첫 초안", [1]) == (1, True)
+    assert essays.save(db, pid, qid, "첫 초안\r\n", [1]) == (1, False)   # 같은 내용이면 버전 안 늘림
+    assert essays.save(db, pid, qid, "고친 초안", [1, 2]) == (2, True)
+    assert essays.restore(db, pid, qid, 1) == 3
+    vs = essays.versions(db, qid)
+    assert [v["version"] for v in vs] == [3, 2, 1] and vs[0]["text"] == "첫 초안" and vs[0]["experience_ids"] == [1]
+    assert db.execute("SELECT status FROM postings WHERE id = ?", (pid,)).fetchone()[0] == "writing"
+    with pytest.raises(KeyError):
+        essays.save(db, pid + 99, qid, "x", [])
+
+
+def test_suggest_matches_question_and_keywords(db, posting):
+    pid, qid = posting
+    s = essays.suggest(db, "숫자로 성과를 낸 경험과 밸류에이션 역량", ["밸류에이션", "IPO"])
+    assert s[0]["title"] == "투자동아리 기업분석"
+    assert all(x["title"] != "교내 축제 기획" for x in s)
+
+
+def test_progress_over_limit(db, posting):
+    pid, qid = posting   # 2번 문항 800자 제한
+    assert essays.progress(db, qid, 800)["state"] == "empty"
+    essays.save(db, pid, qid, "가" * 801, [])
+    p = essays.progress(db, qid, 800)
+    assert p["state"] == "over" and "1자 넘음" in p["label"]
+
+
+def test_editor_pages(client, monkeypatch):
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    pid = r.url.path.rsplit("/", 1)[1]
+    db = client.app.state.db
+    db.execute("INSERT INTO experiences(title, card_text) VALUES ('투자동아리 기업분석', '밸류에이션 보고서')")
+    db.commit()
+    qid = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    r = client.get(f"/postings/{pid}/essays/{qid}")
+    assert "쓰기 시작해요" in r.text and "1,000자" in r.text and "투자동아리 기업분석" in r.text
+    r = client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "지원 동기 초안", "exp": ["1"]})
+    assert "1번째 버전으로 저장했어요" in r.text and "checked" in r.text
+    client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "지원 동기 두 번째"})
+    r = client.post(f"/postings/{pid}/essays/{qid}/restore", data={"version": "1"})
+    assert "3번째 버전으로 다시 불러왔어요" in r.text and "지원 동기 초안</textarea>" in r.text
+    r = client.get(f"/postings/{pid}")
+    assert "이어 쓰기" in r.text and "3번째 버전" in r.text

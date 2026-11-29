@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
-from app.services.postings import store
+from app.services.postings import essays, store
 from app.services.postings.fetch import FetchError
 
 router = APIRouter()
@@ -114,3 +114,40 @@ def delete_essay(request: Request, pid: int, qid: int):
     ok = store.remove_essay(request.app.state.db, pid, qid)
     request.app.state.flash = "문항을 지웠어요." if ok else "답을 쓰기 시작한 문항이라 지우지 않았어요."
     return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.get("/postings/{pid}/essays/{qid}", response_class=HTMLResponse)
+def essay_page(request: Request, pid: int, qid: int):
+    try:
+        v = essays.editor(request.app.state.db, pid, qid)
+    except KeyError:
+        return RedirectResponse(f"/postings/{pid}", status_code=303)
+    page = dict(nav_page("/"))
+    page["headline"] = (f"{v['q']['no']}번 문항을 {v['current']['version']}번째 버전까지 썼어요" if v["current"]
+                        else f"{v['q']['no']}번 문항을 쓰기 시작해요")
+    return templates.TemplateResponse(request, "essay.html",
+                                      {"nav": NAV, "page": page, "v": v, "message": _flash(request)})
+
+
+@router.post("/postings/{pid}/essays/{qid}/save")
+async def essay_save(request: Request, pid: int, qid: int):
+    form = await request.form()
+    ids = [int(x) for x in form.getlist("exp") if str(x).isdigit()]
+    try:
+        ver, new = essays.save(request.app.state.db, pid, qid, str(form.get("text", "")), ids)
+        request.app.state.flash = f"{ver}번째 버전으로 저장했어요." if new else "바뀐 내용이 없어서 그대로 뒀어요."
+    except KeyError:
+        return RedirectResponse(f"/postings/{pid}", status_code=303)
+    except ValueError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/restore")
+def essay_restore(request: Request, pid: int, qid: int, version: int = Form(...)):
+    try:
+        ver = essays.restore(request.app.state.db, pid, qid, version)
+        request.app.state.flash = f"{version}번째 버전을 {ver}번째 버전으로 다시 불러왔어요."
+    except KeyError:
+        pass
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
