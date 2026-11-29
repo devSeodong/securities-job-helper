@@ -60,44 +60,30 @@
 </section>
 {% else %}
 
-{# 2. AI에 보내는 양 + 정제 5단계 #}
+{# 2. 한눈에: 숫자 칸 몇 개. 단계·토큰 같은 속 사정은 접어 둔다 #}
 {% set ls = o.last_scan or {} %}
 {% set fresh = (ls.added or 0) + (ls.changed or 0) %}
-<section class="card summary">
-  <div class="summary__amount">
-    <span class="label">AI에 보내는 양</span>
-    <strong class="amount">{{ "{:,}".format(o.all_tokens) }} → <span class="nowrap"><em>{{ "{:,}".format(o.tokens) }}</em> 토큰</span></strong>
-    <span class="good">{% if o.saved_pct %}{{ o.saved_pct }}% 줄였어요 · {% endif %}1~3단계는 AI 없이 PC에서 처리</span>
+{% set n_exp = ledger.experiences|length %}
+<section class="xsum">
+  <div class="xsum__stats">
+    <a class="xstat" href="#files"><span>읽은 자료</span><b>{{ o.read }}<small>개</small></b>
+      <em class="xstat__note">{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% elif not ls %}아직 안 읽음{% elif fresh %}{{ fresh }}개 새로 읽음{% else %}바뀐 파일 없음{% endif %}</em></a>
+    <a class="xstat{% if watch.ledger_error %} is-warn{% endif %}" href="/experiences"><span>경험 카드</span><b>{{ n_exp }}<small>개</small></b>
+      <em class="xstat__note">{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif ledger.last_run %}{{ ledger.last_run.when }} 갱신{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</em></a>
+    <a class="xstat{% if open_questions %} is-warn{% endif %}" href="/questions"><span>채울 칸</span><b>{{ open_questions or 0 }}<small>개</small></b>
+      <em class="xstat__note">{{ "답하러 가기 ›" if open_questions else "다 채웠어요" }}</em></a>
+    <a class="xstat{% if checks.count %} is-warn{% endif %}" href="#check"><span>확인할 것</span><b>{{ checks.count }}<small>개</small></b>
+      <em class="xstat__note">{{ "아래에서 골라 주세요" if checks.count else "없어요" }}</em></a>
   </div>
-  <ol class="steps">
-    <li class="step">
-      <span class="step__no">1</span><strong>바뀐 파일만 읽기</strong>
-      <small>{% if not ls %}아직 안 읽음{% elif fresh %}{{ fresh }}개만 새로 읽음{% else %}바뀐 파일 없음{% endif %}</small>
-    </li>
-    {% set attention = o.ocr_check + o.errors %}
-    <li class="step{% if attention %} step--warn{% endif %}">
-      <span class="step__no">2</span><strong>글자 뽑기</strong>
-      <small>{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% elif o.ocr_read %}{{ o.read }}개 읽음 · 사진 {{ o.ocr_read }}개 포함{% else %}{{ o.read }}개 모두 읽음{% endif %}</small>
-    </li>
-    <li class="step">
-      <span class="step__no">3</span><strong>정리하기</strong>
-      <small>중복 {{ o.duplicates }}개 · 안내문 {{ o.boilerplate }}개</small>
-    </li>
-    {% set n_exp = ledger.experiences|length %}
-    <li class="step{% if watch.ledger_error or ledger.unclassified %} step--warn{% elif not n_exp and not ledger.evidence %} step--todo{% endif %}">
-      <span class="step__no">4</span><strong>경험 카드</strong>
-      <small>{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif n_exp %}{{ n_exp }}개{% if ledger.last_run %} · {{ ledger.last_run.when }} 갱신{% else %} · 문단 {{ ledger.evidence + ledger.none }}개 분류{% endif %}{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</small>
-    </li>
-    <li class="step step--todo">
-      <span class="step__no">5</span><strong>찾기 색인</strong>
-      <small>경험 카드 다음</small>
-    </li>
-  </ol>
+  <details class="xsum__more">
+    <summary>AI에 보내는 양 · {% if o.saved_pct %}원래보다 {{ o.saved_pct }}% 줄였어요{% else %}{{ "{:,}".format(o.tokens) }} 토큰{% endif %}</summary>
+    <p class="muted small">원래 {{ "{:,}".format(o.all_tokens) }} 토큰 → {{ "{:,}".format(o.tokens) }} 토큰. 중복 {{ o.duplicates }}개·안내문 {{ o.boilerplate }}개를 PC에서 먼저 걸러서 AI에 덜 보내요. 바뀐 파일만 다시 읽어요.</p>
+  </details>
 </section>
 
 <div class="cols">
   {# 3. 왼쪽: 확인이 필요해요 + 확인된 정보 #}
-  <section class="card cols__side">
+  <section class="card cols__side" id="check">
     <div class="card__head">
       <h2 class="card__title">확인이 필요해요</h2>
       {% if checks.count %}<span class="tag tag--orange">{{ checks.count }}개</span>{% endif %}
@@ -248,13 +234,6 @@
 
   <div class="cols__main">
     {# 4. 오른쪽: 내 경험 요약(자세한 건 「내 경험」 메뉴) + 내 자료 목록 #}
-    <a class="card card--link" href="/experiences">
-      <div class="card__head">
-        <h2 class="card__title">내 경험 {{ ledger.experiences|length }}개</h2>
-        <span class="item__chev">›</span>
-      </div>
-      <p class="muted">{% if ledger.experiences %}경험 카드와 관심 직무에 더 필요한 경험은 「내 경험」에서 볼 수 있어요.{% if open_questions %} 빈 칸 질문 {{ open_questions }}개가 있어요.{% endif %}{% elif ledger.pending %}문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리할 차례예요. AI를 {{ ledger.pending_calls }}번쯤 불러요.{% else %}아직 정리된 경험이 없어요.{% endif %}</p>
-    </a>
 
     <section class="card">
       <div class="card__head">

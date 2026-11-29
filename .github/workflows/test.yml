@@ -1,16 +1,23 @@
 name: test
 
+# 자동으로 돌리지 않는다(Actions 무료 시간 아끼기). 테스트는 PR 올리기 전에 매번 직접 돌리고,
+# Windows 확인이 필요할 때(exe 만들기 전 등) Actions 탭에서 「Run workflow」로 돌린다.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+
+# 같은 PR 에 새로 올리면 앞에 돌던 검사는 멈춘다(Actions 시간 아끼기)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pytest:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # 비공개 저장소는 macOS 1분이 10분, Windows 1분이 2분으로 셈한다. 앱은 동생 Windows PC 용이라
+        # macOS 는 빼고(맥에서는 로컬로 돌림) Windows·Ubuntu 만 돈다
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,4 +43,4 @@ jobs:
       - name: Compare with kordoc
         env:
           SJH_REQUIRE_KORDOC: "1"
-        run: python -m pytest -q tests/test_kordoc_oracle.py
+        run: python -m pytest -q tests/test_kordoc_oracle.py tests/test_hwp_forms.py

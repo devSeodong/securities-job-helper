@@ -113,8 +113,9 @@ def test_hwpx_write_keeps_styles(tmp_path):
 
 
 def test_hwp_and_junk_rejected(tmp_path):
+    assert doc.detect_format(tmp_path / "a.hwp") == "hwp"      # 올릴 때 HWPX 로 바꾼다(test_hwp_forms)
     with pytest.raises(FormError, match="HWPX"):
-        doc.detect_format(tmp_path / "a.hwp")
+        doc.read_fields(tmp_path / "a.hwp")
     bad = tmp_path / "bad.docx"
     bad.write_bytes(b"not a zip")
     with pytest.raises(FormError):
