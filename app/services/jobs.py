@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}
 _lock = threading.Lock()
 KEEP_DONE = 60   # 끝난 일은 1분 동안 「끝났어요」로 남긴다
+SYNC = False     # 테스트: 뒤에서 돌리지 않고 그 자리에서 끝낸다
 
 
 def running(key: str) -> bool:
@@ -39,7 +40,9 @@ def start(key: str, label: str, db_path: Path, fn: Callable, hint: str = "") -> 
         conn = connect(db_path)
         try:
             JOBS[key]["message"] = fn(conn)
-        except Exception as e:   # LLMError·ValueError 는 화면에 보여 줄 문장
+        except KeyError:
+            JOBS[key]["error"] = "대상을 찾지 못했어요. 지웠거나 바뀌었는지 화면을 다시 확인해 주세요."
+        except Exception as e:   # LLMError·ValueError·FetchError 는 화면에 보여 줄 문장
             log.exception("뒤에서 돌던 작업 실패: %s", key)
             JOBS[key]["error"] = str(e)
         finally:
@@ -47,7 +50,10 @@ def start(key: str, label: str, db_path: Path, fn: Callable, hint: str = "") -> 
             JOBS[key]["done"] = True
             JOBS[key]["finished"] = time.time()
 
-    threading.Thread(target=work, name=f"job-{key}", daemon=True).start()
+    if SYNC:
+        work()
+    else:
+        threading.Thread(target=work, name=f"job-{key}", daemon=True).start()
     return True
 
 
@@ -58,3 +64,14 @@ def visible() -> list[dict]:
         if j["done"] and now - j["finished"] > KEEP_DONE:
             JOBS.pop(k, None)
     return [dict(j) for j in JOBS.values()]
+
+
+def start_for(request, key: str, label: str, fn: Callable, hint: str = "보통 30초~1분 걸려요") -> None:
+    """화면 버튼용. 시작했는지·이미 도는지를 알림 문구로 남긴다."""
+    started = start(key, label, request.app.state.paths.db_path, fn, hint=hint)
+    if SYNC:
+        j = JOBS.pop(key)
+        request.app.state.flash = j["error"] or j["message"]
+        return
+    request.app.state.flash = ("시작했어요. 다른 화면으로 가도 계속되고, 끝나면 알려 드려요." if started
+                               else "이미 하고 있어요. 끝나면 알려 드려요.")

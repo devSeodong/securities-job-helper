@@ -19,6 +19,9 @@ def db(paths):
 
 
 @pytest.fixture
-def client(paths):
+def client(paths, monkeypatch):
+    from app.services import jobs
+    monkeypatch.setattr(jobs, "SYNC", True)   # 화면 테스트는 AI 작업을 그 자리에서 끝낸다
     with TestClient(create_app(paths, watch=False)) as c:
         yield c
+    jobs.JOBS.clear()

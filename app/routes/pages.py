@@ -37,6 +37,14 @@ def _static_version() -> str:
 
 templates.env.globals["static_v"] = _static_version()
 
+
+def _busy(key: str) -> bool:
+    from app.services import jobs as bg
+    return bg.running(key)
+
+
+templates.env.globals["busy"] = _busy   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
+
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},

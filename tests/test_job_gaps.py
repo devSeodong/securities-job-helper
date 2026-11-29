@@ -52,6 +52,7 @@ def test_gaps_button_runs_in_background(client, monkeypatch):
     import time
 
     from app.services import jobs as bg
+    monkeypatch.setattr(bg, "SYNC", False)
     db = client.app.state.db
     _exp(db)
     gate = threading.Event()
@@ -65,10 +66,10 @@ def test_gaps_button_runs_in_background(client, monkeypatch):
     llm.run = slow_run
     monkeypatch.setattr(gaps, "pick_provider", lambda conn, purpose: llm)
     r = client.post("/experiences/gaps/리서치", follow_redirects=True)
-    assert "다른 화면으로 가도 계속돼요" in r.text and "살펴보는 중" in r.text   # 기다리지 않고 바로 돌아온다
+    assert "다른 화면으로 가도 계속되고" in r.text and "살펴보는 중" in r.text   # 기다리지 않고 바로 돌아온다
     assert any(j["kind"] == "job" for j in client.get("/progress").json()["jobs"])
     r = client.post("/experiences/gaps/리서치", follow_redirects=True)
-    assert "이미 살펴보고 있어요" in r.text                                      # 두 번 부르지 않는다
+    assert "이미 하고 있어요" in r.text                                      # 두 번 부르지 않는다
     gate.set()
     end = time.monotonic() + 5
     while bg.running("gaps:리서치") and time.monotonic() < end:

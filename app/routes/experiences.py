@@ -24,7 +24,7 @@ def experiences_page(request: Request):
     flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(request, "experiences.html", {
         "nav": NAV, "page": nav_page("/experiences"), "ledger": ledger_view(conn), "gaps": gaps.view(conn),
-        "watch": request.app.state.watcher.state(), "busy_jobs": _busy(), "open_questions": _eq_open(conn), "message": flash,
+        "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
     })
 
@@ -40,10 +40,7 @@ def job_gaps(request: Request, job: str):
         gaps.analyze(conn, job)
         return f"{job} 직무에 더 필요한 경험을 살펴봤어요."
 
-    started = bg.start(f"gaps:{job}", f"AI가 {job} 직무에 더 필요한 경험을 살펴보고 있어요",
-                       request.app.state.paths.db_path, work, hint="보통 30초~1분 걸려요")
-    request.app.state.flash = (f"{job} 직무를 살펴보기 시작했어요. 다른 화면으로 가도 계속돼요." if started
-                               else f"{job} 직무는 이미 살펴보고 있어요.")
+    bg.start_for(request, f"gaps:{job}", f"AI가 {job} 직무에 더 필요한 경험을 살펴보고 있어요", work)
     return RedirectResponse(f"/experiences#gap-{job}", status_code=303)
 
 
@@ -80,19 +77,22 @@ def resolve(request: Request, conflict_id: int, use_new: int = Form(...)):
 
 
 @router.post("/experiences/export-notion")
-async def export_notion(request: Request):
-    """F-28. 노션이 연결돼 있지 않아도 데이터 폴더 outputs/ 에 마크다운은 남긴다."""
+def export_notion(request: Request):
+    """F-28. 노션이 연결돼 있지 않아도 데이터 폴더 outputs/ 에 마크다운은 남긴다. 뒤에서 돌린다."""
     from app.routes.settings import refresher
+    from app.services import jobs as bg
     paths = request.app.state.paths
-    r = await run_in_threadpool(notion.export, request.app.state.db, paths.outputs_dir,
-                                refresher=refresher(paths.data_dir))
-    if r.notion_url:
-        request.app.state.flash = f"경험 {r.count}개를 노션에 올렸어요."
-    elif r.error == "노션이 아직 연결되지 않았어요.":
-        request.app.state.flash = (f"노션이 아직 연결되지 않아서 파일로만 저장했어요({r.markdown_path}). "
-                                   "설정에서 노션을 연결하면 바로 올릴 수 있어요.")
-    else:
-        request.app.state.flash = f"{r.error} 파일로는 저장해 뒀어요({r.markdown_path})."
+
+    def work(conn):
+        r = notion.export(conn, paths.outputs_dir, refresher=refresher(paths.data_dir))
+        if r.notion_url:
+            return f"경험 {r.count}개를 노션에 올렸어요."
+        if r.error == "노션이 아직 연결되지 않았어요.":
+            return (f"노션이 아직 연결되지 않아서 파일로만 저장했어요({r.markdown_path}). "
+                    "설정에서 노션을 연결하면 바로 올릴 수 있어요.")
+        return f"{r.error} 파일로는 저장해 뒀어요({r.markdown_path})."
+
+    bg.start_for(request, "notion", "노션에 경험 카드를 올리고 있어요", work, hint="보통 10~30초 걸려요")
     return RedirectResponse("/experiences", status_code=303)
 
 
@@ -100,7 +100,3 @@ def _eq_open(conn) -> int:
     from app.routes.materials import eq_open
     return eq_open(conn)
 
-
-def _busy() -> set[str]:
-    from app.services import jobs as bg
-    return {j["key"] for j in bg.visible() if not j["done"]}

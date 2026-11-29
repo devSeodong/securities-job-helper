@@ -8,7 +8,8 @@
     <p class="sub">{{ p.title }} · {{ p.dday }}{% if p.deadline_at %} ({{ p.deadline_at }}){% endif %}</p>
   </div>
   <div class="pagehead__actions">
-    <form method="post" action="/postings/{{ p.id }}/refresh"><button class="btn btn--white" type="submit">{{ "공고 다시 확인" if p.canonical_url else "요건 카드 다시 만들기" }}</button></form>
+    {% if busy("posting:" ~ p.id) %}<span class="btn btn--white is-busy" data-job="{{ "posting:" ~ p.id }}" aria-busy="true"><span class="spinner spinner--dark"></span>공고 확인하는 중</span>
+    {% else %}<form method="post" action="/postings/{{ p.id }}/refresh"><button class="btn btn--white" type="submit">{{ "공고 다시 확인" if p.canonical_url else "요건 카드 다시 만들기" }}</button></form>{% endif %}
     {% if p.canonical_url %}<a class="btn btn--weak" href="{{ p.canonical_url }}" target="_blank" rel="noopener">원문 보기</a>{% endif %}
   </div>
 </div>
@@ -43,7 +44,8 @@
   <section class="card">
     <div class="card__head"><h2 class="card__title">자기소개서 문항</h2>
       {% if p.essays %}<span class="actions">
-        <form method="post" action="/postings/{{ p.id }}/plan"><button class="btn btn--weak btn--sm" type="submit">AI로 문항별 경험 나누기</button></form>
+        {% if busy("plan:" ~ p.id) %}<span class="btn btn--weak btn--sm is-busy" data-job="{{ "plan:" ~ p.id }}" aria-busy="true"><span class="spinner spinner--dark"></span>경험 나누는 중</span>
+        {% else %}<form method="post" action="/postings/{{ p.id }}/plan"><button class="btn btn--weak btn--sm" type="submit">AI로 문항별 경험 나누기</button></form>{% endif %}
         <a class="btn btn--white btn--sm" href="/postings/{{ p.id }}/preview">전체 미리보기</a></span>{% endif %}</div>
     {% if p.essays %}
     <ol class="rows">

@@ -28,18 +28,31 @@
   // 뒤에서 돌던 AI 작업이 끝나면 어느 화면에 있든 한 번 알려 준다
   const seen = (() => { try { return JSON.parse(sessionStorage.getItem("jobs:seen") || "[]"); } catch (_) { return []; } })();
   let first = true;
+  function toastOf(f) {
+    const el = document.createElement("div");
+    el.className = "done-toast" + (f.ok ? "" : " is-error");
+    el.textContent = f.text;
+    el.addEventListener("click", () => el.remove());
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 8000);
+  }
+  try {
+    const kept = sessionStorage.getItem("jobs:toast");
+    if (kept) { sessionStorage.removeItem("jobs:toast"); toastOf(JSON.parse(kept)); }
+  } catch (_) { /* 없어도 된다 */ }
   function announce(list) {
     for (const f of list) {
       if (seen.includes(f.id)) continue;
       seen.push(f.id);
-      if (first) continue;   // 화면을 연 순간 이미 끝나 있던 일은 화면에 결과가 있으니 넘어간다
-      const el = document.createElement("div");
-      el.className = "done-toast" + (f.ok ? "" : " is-error");
-      el.textContent = f.text.replace(/[<>]/g, "");
-      el.addEventListener("click", () => el.remove());
-      document.body.appendChild(el);
-      setTimeout(() => el.remove(), 8000);
-      document.dispatchEvent(new CustomEvent("job:finished", { detail: f }));
+      // 그 작업의 「하는 중」이 떠 있는 화면이면 결과를 보이게 새로 고친다. 알림은 새로 고친 뒤에 보여 준다
+      if ([...document.querySelectorAll("[data-job]")].some(x => x.dataset.job === f.key)) {
+        try { sessionStorage.setItem("jobs:seen", JSON.stringify(seen.slice(-50)));
+              sessionStorage.setItem("jobs:toast", JSON.stringify(f)); } catch (_) { /* 없어도 된다 */ }
+        location.reload();
+        return;
+      }
+      if (first) continue;   // 화면을 연 순간 이미 끝나 있던 다른 일은 넘어간다
+      toastOf(f);
     }
     first = false;
     try { sessionStorage.setItem("jobs:seen", JSON.stringify(seen.slice(-50))); } catch (_) { /* 저장이 안 돼도 괜찮다 */ }
@@ -48,19 +61,15 @@
 
   // 2) 눌렀을 때 오래 걸리는 버튼. 주소 모양으로 무엇을 하는지, 얼마나 걸리는지 알려 준다
   const HINTS = [
-    [/\/essays\/\d+\/draft$/, "AI가 초안을 쓰고 있어요", "보통 30초~1분 걸려요"],
-    [/\/plan$/, "AI가 문항별 경험을 나누고 있어요", "보통 30초~1분 걸려요"],
-    [/\/essays\/\d+\/review$/, "AI가 자소서를 검토하고 있어요", "보통 30초~1분 걸려요"],
     [/\/panel$/, "15인 심사를 준비하고 있어요", "곧 실시간 화면으로 넘어가요"],
     [/\/issues\/\d+\/apply$/, "AI가 고친 문장을 쓰고 있어요", "보통 20~40초 걸려요"],
-    [/\/experiences\/gaps\//, "AI가 이 직무에 필요한 경험을 살펴보고 있어요", "보통 30초~1분 걸려요"],
     [/\/experiences\/refresh$/, "경험 장부를 정리하고 있어요", "AI를 여러 번 불러서 몇 분 걸릴 수 있어요"],
-    [/^\/postings$|\/postings\/\d+\/refresh$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
+    [/^\/postings$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
     [/\/forms\/\d+\/(fields|fill)$|\/postings\/\d+\/forms$/, "양식 칸을 찾고 채우고 있어요", "보통 10~40초 걸려요"],
     [/\/settings\/ai\/[^/]+\/install$/, "프로그램을 설치하고 있어요", "몇 분 걸릴 수 있어요. 창을 닫지 마세요"],
     [/\/materials\/(folder|rescan|pick)$/, "폴더를 확인하고 있어요", "파일이 많으면 조금 걸려요"],
     [/\/settings\/backup$/, "백업 파일을 만들고 있어요", "자료가 많으면 조금 걸려요"],
-    [/\/settings\/notion|export-notion$/, "노션에 올리고 있어요", "보통 10~30초 걸려요"],
+    [/\/settings\/notion/, "노션에 연결하고 있어요", "보통 10~30초 걸려요"],
   ];
   const toast = document.getElementById("busy");
   document.addEventListener("submit", e => {
