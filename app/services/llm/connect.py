@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import shlex
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.services.llm.cli_path import which
 
 INSTALL = {
     "claude": {
@@ -43,9 +44,9 @@ def status(name: str) -> AiStatus:
     label = LABEL[name]
     if name == "gpt":
         return AiStatus(name, label, False, False, "구독하면 연결할 수 있게 자리만 있어요.")
-    exe = shutil.which(name)
+    exe = which(name)
     if not exe:
-        need_node = name == "gemini" and not shutil.which("npm")
+        need_node = name == "gemini" and not which("npm")
         return AiStatus(name, label, False, False,
                         "Node.js를 먼저 설치해야 해요 (nodejs.org)." if need_node else "아직 설치되지 않았어요.")
     if name == "claude":
@@ -84,13 +85,13 @@ def open_install(name: str) -> None:
     cmd = INSTALL[name].get(sys.platform)
     if not cmd:
         raise RuntimeError("이 기능은 Windows와 macOS에서만 돼요.")
-    if name == "gemini" and not shutil.which("npm"):
+    if name == "gemini" and not which("npm"):
         raise RuntimeError("Gemini CLI는 Node.js가 있어야 설치돼요. nodejs.org에서 LTS 버전을 먼저 설치해 주세요.")
     open_terminal(cmd, f"{LABEL[name]} 설치")
 
 
 def open_login(name: str) -> None:
-    exe = shutil.which(name)
+    exe = which(name)
     if not exe:
         raise RuntimeError(f"{LABEL[name]}가 아직 설치되지 않았어요. 먼저 「설치하기」를 눌러 주세요.")
     parts = LOGIN[name].split(" ")
