@@ -22,7 +22,7 @@
   <section class="card">
     <div class="card__head"><h2 class="card__title">요건 카드</h2>
       <span>{% for t in c.keywords %}<span class="chip">{{ t }}</span> {% endfor %}</span></div>
-    {% if c.summary %}<p>{{ c.summary }}</p>{% endif %}
+    {% if c.summary %}<p>{{ c.summary|md }}</p>{% endif %}
     <dl class="kv">
       <div class="kv__row"><dt>직무</dt><dd>{{ p.job_family or "—" }}</dd></div>
       <div class="kv__row"><dt>채용 형태</dt><dd>{{ p.employment_type or "—" }}</dd></div>
@@ -71,6 +71,14 @@
   </div>
 
   <div>
+  <section class="card" id="rules">
+    <div class="card__head"><h2 class="card__title">자소서 규칙</h2><a class="btn btn--ghost btn--sm" href="/settings#essay-rules">모든 자소서 규칙</a></div>
+    {% if p.global_rules %}<ul class="bullets muted">{% for r in p.global_rules %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    <form method="post" action="/postings/{{ p.id }}/rules" class="memo">
+      <textarea class="input textarea" name="rules" rows="3" placeholder="이 공고에만 지킬 규칙 (예: 회사 이름은 「가나증권」으로 쓰기)">{{ p.essay_rules or "" }}</textarea>
+      <div><button class="btn btn--weak btn--sm" type="submit">저장</button></div>
+    </form>
+  </section>
   <section class="card">
     <div class="card__head"><h2 class="card__title">진행 상태</h2></div>
     <form method="post" action="/postings/{{ p.id }}/status" class="actions">

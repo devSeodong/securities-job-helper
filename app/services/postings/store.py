@@ -295,4 +295,8 @@ def detail(conn: sqlite3.Connection, pid: int, today: date | None = None) -> dic
         q["progress"] = progress(conn, q["id"], q["char_limit"])
     p["sources"] = [dict(s) for s in conn.execute("SELECT * FROM posting_sources WHERE posting_id = ?", (pid,))]
     p["statuses"] = list(STATUS_LABEL.items())
+    from app.db.settings import get_setting
+    from app.services.postings.rules import GLOBAL_KEY, _lines
+    p["essay_rules"] = r["essay_rules"]
+    p["global_rules"] = _lines(get_setting(conn, GLOBAL_KEY, "") or "")
     return p

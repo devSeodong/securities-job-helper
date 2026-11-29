@@ -10,7 +10,7 @@ from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
 from app.services.llm.providers import LLMError
 from app.services.postings import draft, essays, store
-from app.services.review import quick
+from app.services.review import panel, quick
 from app.services.postings.fetch import FetchError
 
 router = APIRouter()
@@ -111,6 +111,15 @@ def add_essays(request: Request, pid: int, text: str = Form("")):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/rules")
+def posting_rules(request: Request, pid: int, rules: str = Form("")):
+    conn = request.app.state.db
+    conn.execute("UPDATE postings SET essay_rules = ? WHERE id = ?", (rules.strip() or None, pid))
+    conn.commit()
+    request.app.state.flash = "이 공고의 자소서 규칙을 저장했어요."
+    return RedirectResponse(f"/postings/{pid}#rules", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/delete")
 def delete_essay(request: Request, pid: int, qid: int):
     ok = store.remove_essay(request.app.state.db, pid, qid)
@@ -123,6 +132,7 @@ def essay_page(request: Request, pid: int, qid: int):
     try:
         v = essays.editor(request.app.state.db, pid, qid)
         v["review"] = quick.latest(request.app.state.db, qid)
+        v["panel"] = panel.latest_for(request.app.state.db, qid)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))

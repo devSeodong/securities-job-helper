@@ -10,6 +10,8 @@ from app.config import resource_dir
 
 router = APIRouter()
 templates = Jinja2Templates(directory=resource_dir() / "templates")
+from app.routes.markdown import md  # noqa: E402
+templates.env.filters["md"] = md
 
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},

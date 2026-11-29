@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -59,6 +62,105 @@ def _run_cli(cmd: list[str], prompt: str) -> subprocess.CompletedProcess:
             raise LLMError(f"AI 프로그램을 실행하지 못했어요: {e}") from e
 
 
+def _needs_login(msg: str) -> bool:
+    return bool(re.search(r"log(ged)?[ -]?in|auth|credential|api key", msg, re.I))
+
+
+def _stream_cli(cmd: list[str], prompt: str, handle: Callable[[Iterable[str]], Reply]) -> Reply:
+    """CLI 를 띄우고 stdout 을 한 줄씩 handle 에 넘긴다(스트리밍). 5분이 넘으면 끈다."""
+    with tempfile.TemporaryDirectory(prefix="sjh-ai-") as empty:
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8", errors="replace", cwd=empty, env=os.environ.copy())
+        except OSError as e:
+            raise LLMError(f"AI 프로그램을 실행하지 못했어요: {e}") from e
+        timer = threading.Timer(TIMEOUT, proc.kill)
+        timer.start()
+        err: list[str] = []
+        t_err = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+        t_err.start()
+        try:
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            reply = handle(proc.stdout)
+            proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+        t_err.join(timeout=2)
+        if proc.returncode == -9 or (proc.returncode and proc.returncode < 0):
+            raise LLMError("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.")
+        if reply is None:
+            raise LLMError("AI 프로그램의 답을 읽지 못했어요. " + "".join(err).strip()[:200])
+        return reply
+
+
+def claude_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Reply | None:
+    """`claude -p --output-format stream-json --include-partial-messages` 의 줄들.
+    글 조각(text_delta)마다 지금까지 쌓인 글을 on_text 로 알리고, 마지막 result 줄로 답을 만든다."""
+    buf = []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "stream_event":
+            d = (ev.get("event") or {}).get("delta") or {}
+            if d.get("type") == "text_delta" and d.get("text"):
+                buf.append(d["text"])
+                on_text("".join(buf))
+        elif ev.get("type") == "result":
+            if ev.get("is_error"):
+                msg = str(ev.get("result") or "알 수 없는 오류")
+                if _needs_login(msg):
+                    raise LLMError("Claude에 로그인이 필요해요. 설정에서 「Claude 로그인」을 눌러 주세요.")
+                raise LLMError(f"Claude가 답하지 못했어요: {msg[:200]}")
+            usage = ev.get("usage") or {}
+            return Reply(
+                text=ev.get("result") or "".join(buf),
+                input_tokens=int(usage.get("input_tokens", 0)) + int(usage.get("cache_creation_input_tokens", 0)),
+                output_tokens=int(usage.get("output_tokens", 0)),
+                cached_tokens=int(usage.get("cache_read_input_tokens", 0)),
+            )
+    return None
+
+
+def gemini_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Reply | None:
+    """`gemini --output-format stream-json` 의 줄들(init·message·result·error)."""
+    buf = []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = ev.get("type")
+        if kind == "message" and ev.get("role") == "assistant" and ev.get("content"):
+            if ev.get("delta", True):
+                buf.append(ev["content"])
+            else:
+                buf = [ev["content"]]
+            on_text("".join(buf))
+        elif kind == "error":
+            msg = str(ev.get("message") or ev.get("error") or "알 수 없는 오류")
+            if _needs_login(msg):
+                raise LLMError("Gemini에 로그인이 필요해요. 설정에서 「Gemini 로그인」을 눌러 주세요.")
+            raise LLMError(f"Gemini가 답하지 못했어요: {msg[:200]}")
+        elif kind == "result":
+            st = ev.get("stats") or {}
+            if st.get("status") == "error" or ev.get("status") == "error":
+                raise LLMError("Gemini가 답하지 못했어요.")
+            return Reply(text="".join(buf), input_tokens=int(st.get("input_tokens", 0) or 0),
+                         output_tokens=int(st.get("output_tokens", 0) or 0), cached_tokens=int(st.get("cached", 0) or 0))
+    return None
+
+
 def _json_tail(stdout: str) -> dict:
     """CLI 가 앞에 안내 문구를 찍는 경우가 있어 마지막 JSON 객체를 찾는다."""
     stdout = stdout.strip()
@@ -93,7 +195,7 @@ class ClaudeCli:
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         if proc.returncode != 0 or data.get("is_error"):
             msg = data.get("result") or proc.stderr.strip() or "알 수 없는 오류"
-            if "login" in msg.lower() or "auth" in msg.lower():
+            if _needs_login(msg):
                 raise LLMError("Claude에 로그인이 필요해요. 설정에서 「Claude 로그인」을 눌러 주세요.")
             raise LLMError(f"Claude가 답하지 못했어요: {msg[:200]}")
         usage = data.get("usage") or {}
@@ -104,6 +206,18 @@ class ClaudeCli:
             cached_tokens=int(usage.get("cache_read_input_tokens", 0)),
             raw={k: data.get(k) for k in ("session_id", "num_turns", "duration_ms")},
         )
+
+
+    def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
+        """글자가 나오는 대로 on_text 로 알린다(15인 심사 실시간 화면)."""
+        exe = shutil.which("claude")
+        if not exe:
+            raise LLMError("Claude Code가 설치되지 않았어요.")
+        cmd = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+               "--tools", "", "--strict-mcp-config"]
+        if self._model_flag:
+            cmd += ["--model", self._model_flag]
+        return _stream_cli(cmd, prompt, lambda lines: claude_stream(lines, on_text))
 
 
 class GeminiCli:
@@ -131,11 +245,20 @@ class GeminiCli:
         if proc.returncode != 0 or err:
             msg = (err or {}).get("message") if isinstance(err, dict) else (err or proc.stderr.strip())
             msg = msg or "알 수 없는 오류"
-            if "auth" in msg.lower() or "login" in msg.lower():
+            if _needs_login(msg):
                 raise LLMError("Gemini에 로그인이 필요해요. 설정에서 「Gemini 로그인」을 눌러 주세요.")
             raise LLMError(f"Gemini가 답하지 못했어요: {msg[:200]}")
         tokens = _gemini_tokens(data.get("stats") or {})
         return Reply(text=data.get("response", ""), **tokens)
+
+    def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
+        exe = shutil.which("gemini")
+        if not exe:
+            raise LLMError("Gemini CLI가 설치되지 않았어요.")
+        cmd = [exe, "--output-format", "stream-json"]
+        if self._model_flag:
+            cmd += ["--model", self._model_flag]
+        return _stream_cli(cmd, prompt, lambda lines: gemini_stream(lines, on_text))
 
 
 def _gemini_tokens(stats: dict) -> dict:

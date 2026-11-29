@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% block title %}15인 모의 심사 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block content %}
+{# 피그마 T-05a 15인 모의 심사 · 라이브. 화면은 review_events 를 SSE 로 받아 다시 그릴 뿐이다. #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    <a class="back" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">{% if v.status in ("queued", "running", "paused") %}<span class="live-badge" id="live-badge">LIVE</span> {% endif %}{{ v.company or "공고" }} · 자소서 {{ v.no }}번</a>
+    <h1 class="headline" id="headline">{% if v.status == "done" %}심사위원 <em>{{ v.seats|length }}명</em>이 토론을 마쳤어요
+      {% elif v.status == "failed" %}심사가 멈췄어요
+      {% elif v.status == "paused" %}토론을 잠깐 멈췄어요
+      {% else %}심사위원 <em>{{ v.seats|length }}명</em>이 지금 토론하고 있어요{% endif %}</h1>
+  </div>
+  <div class="pagehead__actions" id="controls">
+    {% if v.status in ("running", "queued") %}<form method="post" action="/reviews/{{ v.id }}/pause"><button class="btn btn--white">잠깐 멈추기</button></form>
+    {% elif v.status == "paused" %}<form method="post" action="/reviews/{{ v.id }}/resume"><button class="btn btn--primary">이어서 하기</button></form>{% endif %}
+    <a class="btn {{ 'btn--primary' if v.status == 'done' else 'btn--ghost' }}" id="to-result" href="/reviews/{{ v.id }}">{{ "결과 보기" if v.status == "done" else "결과만 볼게요" }}</a>
+  </div>
+</div>
+{% if v.status == "failed" and v.error %}<p class="toast toast--error">{{ v.error }}</p>{% endif %}
+
+<ol class="steps" id="steps">
+  {% for n, label in [(1, "혼자 심사"), (2, "쟁점 묶기"), (3, "서로 반박"), (4, "판정")] %}
+  <li data-round="{{ n }}"><i></i><strong>{{ label }}</strong> <span>대기</span></li>
+  {% endfor %}
+</ol>
+
+<div class="panels" style="--cols: {{ v.models|length }}">
+  {% for m in v.models %}
+  <section class="card panel">
+    <h2 class="panel__title"><span class="dot dot--{{ m.model }}"></span>{{ m.label }}</h2>
+    <ul class="judges" style="--n: {{ [m.seats|length, 5]|max }}">
+      {% for s in m.seats %}
+      <li class="judge" data-seat="{{ s.no }}" data-model="{{ s.model }}" data-label="{{ s.model_label }} · {{ s.role_label }}" data-initial="{{ s.initial }}" title="{{ s.no }}번 {{ s.role_label }}">
+        <span class="avatar avatar--{{ s.model }}">{{ s.initial }}</span>
+        <small>{{ s.role_label }}</small>
+        <span class="tag tag--gray judge__state">대기</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+
+<div class="arena">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">심사 중인 답변</h2>
+      <span class="muted">{{ "{:,}".format(v.answer|length) }}{% if v.char_limit %} / {{ "{:,}".format(v.char_limit) }}{% endif %}자</span></div>
+    <div class="answer" id="answer" data-text="{{ v.answer }}">{{ v.answer }}</div>
+  </section>
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">실시간 토론</h2>
+      <button class="follow is-on" id="follow" type="button">자동으로 따라가는 중</button></div>
+    <ol class="talk" id="talk"></ol>
+    <p class="typing" id="typing" hidden><span class="typing__dots"><i></i><i></i><i></i></span><span id="typing-text"></span></p>
+  </section>
+
+  <div>
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">쟁점 판세</h2></div>
+      <p class="legend"><span class="dot dot--red"></span>지적 <span class="dot dot--blue"></span>반박</p>
+      <ol class="score" id="score"><li class="muted" id="score-empty">혼자 심사가 끝나면 쟁점이 여기 모여요.</li></ol>
+    </section>
+    <section class="card usage">
+      <div class="usage__row"><span class="muted">지금까지 AI 사용</span><strong><em id="calls">{{ v.result.calls or 0 }}</em>번</strong></div>
+      <div class="bar"><i id="calls-bar" style="width: 0%"></i></div>
+      <p class="muted small">반박할 때는 해당 문장과 주장만 보내요. 같은 글은 다시 부르지 않아요.</p>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const talk = $("talk"), score = $("score"), answer = $("answer");
+  const text = answer.dataset.text;
+  const KIND = {raise: ["지적", "tag--red"], rebut: ["반박", "tag--blue"], counter: ["동의", "tag--gray"]};
+  const STANCE = {partly: ["일부 반박", "tag--orange"]};
+  const VERDICT = {"남김": "kept", "일부 맞음": "partly", "반박으로 풀림": "resolved"};
+  const issues = {}, typing = new Map();
+  let follow = true, debating = null, maxRound = 0;
+  const expected = {{ (v.seats|length) + 6 }};
+
+  $("follow").addEventListener("click", (e) => {
+    follow = !follow;
+    e.target.classList.toggle("is-on", follow);
+    e.target.textContent = follow ? "자동으로 따라가는 중" : "따라가기 멈춤";
+  });
+
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+  function paintAnswer() {
+    // 쟁점 구절을 답에서 칠한다: 지적 유지(빨강) · 지금 토론 중(노랑)
+    const marks = [];
+    for (const it of Object.values(issues)) {
+      if (!it.quote) continue;
+      const at = text.indexOf(it.quote);
+      if (at < 0) continue;
+      const cls = it.id === debating ? "now" : it.status === "kept" ? "kept" : it.status === "partly" ? "partly" : it.status === "resolved" ? "" : "open";
+      if (cls) marks.push([at, at + it.quote.length, cls, it]);
+    }
+    marks.sort((a, b) => a[0] - b[0]);
+    let html = "", pos = 0;
+    for (const [s, e, cls, it] of marks) {
+      if (s < pos) continue;
+      const label = {now: "지금 토론 중", kept: "지적 유지", partly: "일부 풀림", open: "쟁점 " + it.no}[cls];
+      html += esc(text.slice(pos, s)) + `<mark class="hl hl--${cls}"><small>${label}</small>${esc(text.slice(s, e))}</mark>`;
+      pos = e;
+    }
+    answer.innerHTML = html + esc(text.slice(pos));
+  }
+
+  function paintScore() {
+    const list = Object.values(issues).sort((a, b) => a.no - b.no);
+    if (!list.length) return;
+    score.innerHTML = "";
+    for (const it of list) {
+      const total = Math.max(1, it.raise + it.rebut);
+      const st = it.status ? {kept: ["지적 유지 · 질문으로", "is-red"], partly: ["일부 풀림", "is-orange"], resolved: ["반박으로 해소", "is-blue"]}[it.status]
+                           : it.id === debating ? ["토론 중", "is-orange"] : ["기다리는 중", ""];
+      const li = document.createElement("li");
+      li.className = "score__item" + (it.id === debating && !it.status ? " is-on" : "");
+      li.innerHTML = `<div class="score__head"><span class="score__no">${it.no}</span><strong>${esc(it.title)}</strong><b>${it.raise} : ${it.rebut}</b></div>
+        <div class="tug"><i style="width:${100 * it.raise / total}%"></i></div><small class="${st[1]}">${st[0]}</small>`;
+      score.appendChild(li);
+    }
+  }
+
+  function setJudge(seat, label, cls) {
+    const j = document.querySelector(`.judge[data-seat="${seat}"]`);
+    if (!j) return;
+    const tag = j.querySelector(".judge__state");
+    tag.textContent = label;
+    tag.className = "tag judge__state " + cls;
+  }
+
+  function paintTyping() {
+    const who = [...typing.values()];
+    $("typing").hidden = !who.length;
+    $("typing-text").textContent = !who.length ? "" : who.length === 1 ? who[0] + "이 쓰고 있어요"
+                                 : `${who[0]} 외 ${who.length - 1}명이 쓰고 있어요`;
+    document.querySelectorAll(".judge.is-speaking").forEach((x) => { if (!drafts.has(+x.dataset.seat)) x.classList.remove("is-speaking"); });
+    for (const seat of typing.keys()) document.querySelector(`.judge[data-seat="${seat}"]`)?.classList.add("is-speaking");
+  }
+
+  function paintSteps(round, done) {
+    maxRound = Math.max(maxRound, round);
+    document.querySelectorAll("#steps li").forEach((li) => {
+      const r = +li.dataset.round, s = li.querySelector("span");
+      li.classList.toggle("is-done", done || r < maxRound);
+      li.classList.toggle("is-on", !done && r === maxRound);
+      s.textContent = done || r < maxRound ? "끝" : r === maxRound ? "진행 중" : "대기";
+    });
+  }
+
+  // 스트리밍: 자리마다 「말하는 중」 말풍선 하나에 글자가 이어 붙는다. 그 자리의 말이 끝나면 지운다
+  const drafts = new Map();
+  function onStream(d) {
+    let li = drafts.get(d.seat);
+    if (!li) {
+      const j = document.querySelector(`.judge[data-seat="${d.seat}"]`);
+      li = document.createElement("li");
+      li.className = "talk__msg is-draft";
+      li.innerHTML = j ? `<span class="avatar avatar--${j.dataset.model}">${j.dataset.initial}</span><div class="bubble">
+          <p class="bubble__head"><strong>${j.dataset.label}</strong> <span class="tag tag--blue">말하는 중</span></p><p class="wrap"></p></div>`
+        : `<span class="avatar">✎</span><div class="bubble"><p class="bubble__head"><strong>고친 문장 쓰는 중</strong></p><p class="wrap"></p></div>`;
+      drafts.set(d.seat, li);
+      if (j) setJudge(d.seat, "말하는 중", "tag--blue");
+      typing.delete(d.seat); paintTyping();
+      document.querySelector(`.judge[data-seat="${d.seat}"]`)?.classList.add("is-speaking");
+    }
+    li.querySelector(".bubble > p.wrap").textContent = d.text;
+    talk.appendChild(li);                      // 말하는 중인 말풍선은 늘 맨 아래
+    if (follow) li.scrollIntoView({block: "nearest"});
+  }
+  function dropDraft(seat) {
+    const li = drafts.get(seat);
+    if (li) { li.remove(); drafts.delete(seat); }
+    document.querySelector(`.judge[data-seat="${seat}"]`)?.classList.remove("is-speaking");
+  }
+
+  function add(node) {
+    const firstDraft = talk.querySelector(".is-draft");
+    talk.insertBefore(node, firstDraft);
+    if (follow) node.scrollIntoView({block: "nearest", behavior: "smooth"});
+  }
+
+  function onEvent(e) {
+    paintSteps(e.round, false);
+    if (e.kind === "typing") {
+      typing.set(e.seat, `${e.model_label} · ${e.role_label}`);
+      setJudge(e.seat, "쓰는 중", "tag--gray is-typing");
+      paintTyping();
+      return;
+    }
+    if (e.seat && typing.delete(e.seat)) paintTyping();
+    if (e.seat) dropDraft(e.seat);
+    if (e.kind === "system" && e.round === 4) dropDraft(0);
+
+    if (e.kind === "system" && e.issue_id) {           // 쟁점이 생김(2단계)
+      issues[e.issue_id] = {id: e.issue_id, no: e.issue_no, title: e.issue_title, quote: e.quote, raise: e.raised, rebut: 0, status: null};
+      $("score-empty")?.remove();
+    }
+    if (e.issue_id && issues[e.issue_id]) {
+      const it = issues[e.issue_id];
+      if (e.kind === "rebut") { it.rebut += 1; debating = it.id; }
+      if (e.kind === "counter") { it.raise += 1; debating = it.id; }
+      if (e.kind === "verdict") { it.status = VERDICT[e.text.split(": ").pop()] || "kept"; if (debating === it.id) debating = null; }
+      paintScore(); paintAnswer();
+    }
+
+    if (e.seat && e.kind !== "system") {
+      const [label, cls] = (e.stance && STANCE[e.stance]) || KIND[e.kind] || ["", "tag--gray"];
+      setJudge(e.seat, label, cls);
+      const li = document.createElement("li");
+      li.className = "talk__msg";
+      li.innerHTML = `<span class="avatar avatar--${e.model}">${e.initial}</span><div class="bubble">
+        <p class="bubble__head"><strong>${e.model_label} · ${e.role_label}</strong> <span class="tag ${cls}">${label}</span>
+        ${e.issue_no ? `<small>쟁점 ${e.issue_no}</small>` : ""}</p>
+        <p class="wrap"></p>${e.quote ? '<p class="bubble__quote wrap"></p>' : ""}</div>`;
+      li.querySelector(".bubble > p.wrap").textContent = e.text || "";
+      if (e.quote) li.querySelector(".bubble__quote").textContent = "「" + e.quote + "」";
+      add(li);
+    } else {
+      if (e.seat) setJudge(e.seat, "지적 없음", "tag--gray");
+      const li = document.createElement("li");
+      const tone = e.kind === "verdict" ? ({kept: "red", partly: "orange", resolved: "blue"}[issues[e.issue_id]?.status] || "") : "";
+      li.className = "talk__note" + (tone ? " talk__note--" + tone : "");
+      li.textContent = (e.seat ? `${e.model_label} · ${e.role_label}: ` : "") + e.text;
+      add(li);
+    }
+  }
+
+  const es = new EventSource("/reviews/{{ v.id }}/events");
+  es.addEventListener("review", (m) => onEvent(JSON.parse(m.data)));
+  es.addEventListener("stream", (m) => onStream(JSON.parse(m.data)));
+  es.addEventListener("stat", (m) => {
+    const n = JSON.parse(m.data).calls || 0;
+    $("calls").textContent = n;
+    $("calls-bar").style.width = Math.min(100, 100 * n / expected) + "%";
+  });
+  es.addEventListener("end", (m) => {
+    es.close();
+    typing.clear(); paintTyping();
+    for (const k of [...drafts.keys()]) dropDraft(k);
+    const st = JSON.parse(m.data).status;
+    $("live-badge")?.remove();
+    if (st === "done") {
+      paintSteps(4, true);
+      $("headline").innerHTML = "심사위원 <em>{{ v.seats|length }}명</em>이 토론을 마쳤어요";
+      const b = $("to-result"); b.textContent = "결과 보기"; b.className = "btn btn--primary";
+      document.querySelectorAll("#controls form").forEach((f) => f.remove());
+    } else if (st === "failed") {
+      $("headline").textContent = "심사가 멈췄어요";
+    }
+  });
+  paintAnswer();
+})();
+</script>
+{% endblock %}
