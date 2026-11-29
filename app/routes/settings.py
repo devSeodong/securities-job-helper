@@ -28,6 +28,7 @@ def settings_page(request: Request):
         "ledger_auto": get_setting(conn, "ledger.auto", True),
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
         "notion": notion_state(conn, request.app.state.paths.data_dir),
+        "essay_rules": get_setting(conn, "essay.rules", "") or "",
     })
 
 
@@ -96,6 +97,13 @@ def login(request: Request, name: str):
     hint = ("브라우저에 뜬 공식 로그인 페이지에서 로그인해 주세요." if name == "claude"
             else "창에서 「Sign in with Google」을 고르고, 브라우저에서 구독 중인 구글 계정으로 로그인해 주세요.")
     return _flash(request, f"{connect.LABEL[name]} 로그인 창을 열었어요. {hint} 끝나면 이 화면을 새로고침해 주세요.")
+
+
+@router.post("/settings/essay-rules")
+def essay_rules(request: Request, rules: str = Form("")):
+    set_setting(request.app.state.db, "essay.rules", rules.strip() or None)
+    request.app.state.db.commit()
+    return _flash(request, "자소서 규칙을 저장했어요. 다음 AI 초안과 검토부터 지켜요.")
 
 
 @router.post("/settings/ledger")

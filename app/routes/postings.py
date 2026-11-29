@@ -111,6 +111,15 @@ def add_essays(request: Request, pid: int, text: str = Form("")):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/rules")
+def posting_rules(request: Request, pid: int, rules: str = Form("")):
+    conn = request.app.state.db
+    conn.execute("UPDATE postings SET essay_rules = ? WHERE id = ?", (rules.strip() or None, pid))
+    conn.commit()
+    request.app.state.flash = "이 공고의 자소서 규칙을 저장했어요."
+    return RedirectResponse(f"/postings/{pid}#rules", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/delete")
 def delete_essay(request: Request, pid: int, qid: int):
     ok = store.remove_essay(request.app.state.db, pid, qid)

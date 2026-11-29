@@ -60,24 +60,36 @@ async def live_events(request: Request, rid: int, after: int = 0):
 
     async def stream():
         nonlocal last
-        idle = 0
+        idle, sent_live, sent_calls = 0, {}, None
         while True:
             evs = panel.events(conn, rid, last)
             for e in evs:
                 last = e["seq"]
-                data = {k: e[k] for k in ("seq", "round", "round_label", "kind", "who", "model", "model_label", "seat",
-                                          "issue_id", "text", "quote", "stance")}
+                data = {k: e[k] for k in ("seq", "round", "round_label", "kind", "who", "model", "model_label", "role_label",
+                                          "initial", "seat", "issue_id", "issue_no", "issue_title", "raised", "text", "quote",
+                                          "stance")}
                 yield f"id: {last}\nevent: review\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+            # 스트리밍: 쓰는 중인 글(바뀐 것만). id 를 달지 않아 다시 붙어도 끝난 말부터 이어진다
+            live = dict(panel.LIVE.get(rid, {}))
+            for slot, text in live.items():
+                if sent_live.get(slot) != text:
+                    yield f"event: stream\ndata: {json.dumps({'seat': slot, 'text': text}, ensure_ascii=False)}\n\n"
+            sent_live = live
             st = panel.status(conn, rid)
+            row = conn.execute("SELECT result_json FROM reviews WHERE id = ?", (rid,)).fetchone()
+            calls = json.loads(row[0] or "{}").get("calls", 0) if row else 0
+            if calls != sent_calls:
+                sent_calls = calls
+                yield f"event: stat\ndata: {json.dumps({'calls': calls})}\n\n"
             if st in ("done", "failed", None) and not evs:
                 yield f"event: end\ndata: {json.dumps({'status': st})}\n\n"
                 return
             if await request.is_disconnected():
                 return
-            idle = 0 if evs else idle + 1
-            if idle and idle % 30 == 0:
+            idle = 0 if (evs or live) else idle + 1
+            if idle and idle % 60 == 0:
                 yield ": keep-alive\n\n"
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.25)
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -96,20 +108,39 @@ def resume(request: Request, rid: int):
 
 
 @router.get("/reviews/{rid}", response_class=HTMLResponse)
-def result_page(request: Request, rid: int):
+def result_page(request: Request, rid: int, issue: int | None = None):
     conn = request.app.state.db
     try:
         v = panel.view(conn, rid)
     except KeyError:
         return RedirectResponse("/", status_code=303)
-    if v["status"] != "done":
-        return RedirectResponse(f"/reviews/{rid}/live", status_code=303)
     page = dict(nav_page("/"))
-    n = len(v["left"])
-    page["headline"] = f"고칠 곳 {n}곳이 남았어요" if n else "15명 모두 고칠 곳을 찾지 못했어요"
+    if v["status"] != "done":
+        # 「결과만 볼게요」: 토론은 안 보고 끝나기를 기다린다
+        page["headline"] = "심사가 끝나면 결과가 여기 모여요" if v["status"] != "failed" else "심사가 멈췄어요"
+        return templates.TemplateResponse(request, "review_wait.html", {"nav": NAV, "page": page, "v": v})
+    fixable = [i for i in v["left"] if i["suggestion_after"] and i["quote"]]
+    sel = next((i for i in fixable if i["id"] == issue), fixable[0] if fixable else None)
     msg = getattr(request.app.state, "flash", None)
     request.app.state.flash = None
-    return templates.TemplateResponse(request, "review_result.html", {"nav": NAV, "page": page, "v": v, "message": msg})
+    return templates.TemplateResponse(request, "review_result.html",
+                                      {"nav": NAV, "page": page, "v": v, "sel": sel, "message": msg})
+
+
+@router.post("/reviews/{rid}/issues/{iid}/question")
+def issue_question(request: Request, rid: int, iid: int):
+    try:
+        panel.send_question(request.app.state.db, rid, iid)
+        request.app.state.flash = "「답변할 질문」에 보냈어요. 답하면 다음 초안과 검토에 들어가요."
+    except KeyError:
+        pass
+    return RedirectResponse(f"/reviews/{rid}#issue-{iid}", status_code=303)
+
+
+@router.post("/reviews/{rid}/issues/{iid}/dismiss")
+def issue_dismiss(request: Request, rid: int, iid: int):
+    panel.dismiss(request.app.state.db, rid, iid)
+    return RedirectResponse(f"/reviews/{rid}", status_code=303)
 
 
 @router.post("/reviews/{rid}/issues/{iid}/apply")

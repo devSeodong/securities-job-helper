@@ -16,7 +16,7 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-VERSION = "quick-review-v1"
+VERSION = "quick-review-v2"   # v2: 고친 문장에 마크다운 금지
 MAX_PROMPT_CHARS = 6_000      # 한국어 기준 대략 4,000토큰
 KINDS = {"fit": "문항 적합", "specific": "구체성", "job": "직무 연결", "structure": "구성", "fact": "사실 확인",
          "style": "문장"}
@@ -28,6 +28,7 @@ INSTRUCTIONS = """너는 증권사 채용 서류 심사위원이야. 지원자�
 - issues: 고칠 곳을 중요한 순서로 최대 6개. quote 는 답에서 그대로 옮긴 문장이나 구절(바꾸지 말 것).
   fix 는 고친 문장 제안. 경험 카드와 답에 있는 사실로만 고친다. 숫자·성과를 지어내지 않는다.
   고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
+  fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.
 - interview: 이 답을 읽은 면접관이 물을 꼬리 질문 2~3개.
 JSON 하나만 답해:
 {"summary": "한두 문장 총평", "scores": {"fit": 3, "specific": 2, "job": 3, "structure": 4, "fact": 5},
@@ -50,7 +51,8 @@ def build_prompt(conn, pid: int, qid: int, answer) -> str:
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):
             post.append(f"{label}: " + ", ".join(card[k][:6]))
-    head = [INSTRUCTIONS, "공고:", *post, "",
+    from app.services.postings import rules
+    head = [INSTRUCTIONS, *rules.reviewer_block(rules.get_rules(conn, pid)), "", "공고:", *post, "",
             f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",
             "답:", answer["text"], ""]
     ids = json.loads(answer["experience_ids_json"] or "[]")
@@ -110,7 +112,7 @@ def run(conn: sqlite3.Connection, pid: int, qid: int, provider=None) -> dict:
         quote = str(it.get("quote") or "").strip()
         if quote and quote not in a["text"]:
             quote = ""            # 답에 없는 인용은 버린다(AI 가 바꿔 옮긴 경우)
-        fix = str(it.get("fix") or "").strip() or None
+        fix = essays.plain(str(it.get("fix") or "")) or None
         if fix in ("null", "None"):
             fix = None
         need = str(it.get("need_info") or "").strip()

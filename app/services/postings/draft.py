@@ -18,7 +18,7 @@ from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v1"
-DRAFT_VERSION = "essay-draft-v1"
+DRAFT_VERSION = "essay-draft-v2"   # v2: 문장에 마크다운 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -126,6 +126,7 @@ DRAFT_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 초안을 쓰
 4. 「열정」「최선을 다해」「소통 능력」「많이 배웠다」처럼 근거 없는 꾸밈말로 문장을 채우지 않는다. 행동과 결과로 보여 준다.
 5. 합니다체. 글자 수 제한이 있으면 공백 포함 제한의 85~100% 안에서. 문단을 나누려면 그 문장에 "br": true.
 6. 「동생 답」의 표현과 낱말은 되도록 살린다(동생의 글처럼 들리게).
+7. 문장은 지원서에 그대로 붙여 넣는 글이라 마크다운(**, -, # 같은 기호)을 쓰지 않는다.
 JSON 하나만 답해:
 {"sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
  "gaps": [{"slot": "G1", "exp": "E3 또는 null", "field": "metrics|result|role|action|situation|period|why|evidence|other",
@@ -143,8 +144,9 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict]) -> st
                 exp_lines.append(f"  E{e['id']}.{f} ({FIELD_LABEL[f]}): {str(e[f])[:CARD_CHARS]}")
     note_lines = [f"A{n['id']} 질문: {n['ask']}\n  답: {n['answer'] if n['status'] == 'answered' else '모름'}" for n in notes]
     lim = f"{q['char_limit']}자 이내(공백 포함)" if q["char_limit"] else "제한 없음(700자 안팎)"
+    from app.services.postings import rules
     return "\n".join([
-        DRAFT_INSTRUCTIONS, "공고 (P):", _posting_block(p, card), "",
+        DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card), "",
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
     ])
@@ -200,7 +202,7 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None) -> 
     for s in data.get("sentences") or []:
         if not isinstance(s, dict) or not str(s.get("text") or "").strip():
             continue
-        text = str(s["text"]).strip()
+        text = essays.plain(str(s["text"]))
         slots = re.findall(r"\{\{\s*(G\d+)\s*\}\}", text)
         for sl in slots:
             text = re.sub(r"\{\{\s*" + sl + r"\s*\}\}", f"［빈 자리 {slot_no.get(sl, '?')}］", text)

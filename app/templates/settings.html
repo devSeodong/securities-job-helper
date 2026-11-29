@@ -30,6 +30,15 @@
   </ul>
 </section>
 
+<section class="card" id="essay-rules">
+  <div class="card__head"><h2 class="card__title">자소서 규칙</h2></div>
+  <p class="muted">모든 자소서에 지킬 규칙을 한 줄에 하나씩 적어 주세요. AI 초안과 고친 문장은 이 규칙을 지켜서 쓰고, 검토할 때는 어긴 곳도 짚어요. 공고마다 더할 규칙은 공고 화면에서 적어요.</p>
+  <form method="post" action="/settings/essay-rules" class="memo">
+    <textarea class="input textarea" name="rules" rows="4" placeholder="가운뎃점(·) 쓰지 않기&#10;합니다체로 쓰기&#10;영어 약어는 처음 한 번 풀어 쓰기">{{ essay_rules }}</textarea>
+    <div><button class="btn btn--primary" type="submit">저장</button></div>
+  </form>
+</section>
+
 <section class="card">
   <div class="card__head"><h2 class="card__title">경험 장부</h2></div>
   <form method="post" action="/settings/ledger" class="memo">

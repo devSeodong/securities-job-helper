@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -25,6 +26,7 @@ from datetime import datetime
 from app.db.settings import get_setting
 from app.services.llm.client import _record, cache_key, extract_json
 from app.services.llm.providers import PROVIDERS, LLMError, Provider
+from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, rebuttal_candidates, seat_counts
 
 VERSION = "panel-v1"
@@ -33,19 +35,39 @@ MAX_REBUT_ISSUES = 10      # 반박에 올리는 지적 수(자리 많이 받은
 DEFAULT_WORKERS = 3        # 구독 한도를 생각해 동시에 부르는 수
 
 MODEL_LABEL = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
-ROLE_LABEL = {"team_lead": "현업 팀장", "hr": "인사 담당", "risk": "준법·리스크", "executive": "임원", "peer": "2~3년차 선배"}
+# 피그마 T-05a 이름표와 맞춘다
+ROLE_LABEL = {"hr": "채용 담당", "peer": "직무 실무", "team_lead": "팀 리더", "risk": "성과 검증", "executive": "압박 면접"}
+ROLE_INITIAL = {"hr": "채", "peer": "실", "team_lead": "리", "risk": "성", "executive": "압"}
 ROLE_FOCUS = {
-    "team_lead": "IB 현업 팀장이야. 이 사람에게 바로 일을 맡길 수 있는지, 직무를 정확히 아는지 본다.",
-    "hr": "인사 담당자야. 문항이 묻는 것에 답했는지, 구성이 읽기 쉬운지, 회사가 찾는 사람과 이어지는지 본다.",
-    "risk": "준법·리스크 담당이야. 부풀린 말, 경험 카드와 다른 말, 근거 없는 숫자를 본다.",
-    "executive": "임원이야. 한 번 읽고 기억에 남는지, 지원 동기가 진짜인지 본다.",
-    "peer": "입사 2~3년차 선배야. 실제 업무와 맞는지, 무엇을 했는지 행동이 구체적인지 본다.",
+    "hr": "채용 담당자야. 문항이 묻는 것에 답했는지, 구성이 읽기 쉬운지, 회사가 찾는 사람과 이어지는지 본다.",
+    "peer": "IB 직무 실무자야. 실제 업무와 맞는지, 무엇을 했는지 행동이 구체적인지 본다.",
+    "team_lead": "IB 팀 리더야. 이 사람에게 바로 일을 맡길 수 있는지, 판단의 이유가 보이는지 본다.",
+    "risk": "성과 검증 담당이야. 부풀린 말, 경험 카드와 다른 말, 근거 없는 숫자와 성과를 본다.",
+    "executive": "압박 면접관이야. 면접에서 파고들면 무너질 문장, 이유가 빠진 판단을 찾는다.",
 }
 SEVERITY = ("high", "mid", "low")
-ROUND_LABEL = {1: "혼자 읽기", 2: "지적 묶기", 3: "반박", 4: "판정"}
+ROUND_LABEL = {1: "혼자 심사", 2: "쟁점 묶기", 3: "서로 반박", 4: "판정"}
 STATUS_LABEL = {"kept": "남김", "partly": "일부 맞음", "resolved": "반박으로 풀림"}
 
 _ACTIVE: dict[int, threading.Thread] = {}
+# 실시간 화면의 스트리밍: 심사 id → {자리 번호(고친 문장은 0): 지금까지 나온 읽을 수 있는 글}.
+# 글자 조각은 DB 에 쌓지 않는다(끝난 말만 review_events 에 남고, 다시 보기는 그걸 튼다).
+LIVE: dict[int, dict[int, str]] = {}
+_FIELD_RE = re.compile(r'"(title|reason|text|fix|problem)"\s*:\s*"((?:[^"\\]|\\.)*)', re.S)
+
+
+def readable(buf: str) -> str:
+    """AI 가 JSON 으로 쓰는 중인 글에서 사람이 읽을 부분(제목·이유·반박)만 꺼낸다. 덜 쓴 문자열도 보여 준다."""
+    out = []
+    for m in _FIELD_RE.finditer(buf):
+        raw = m.group(2).rstrip("\\")
+        try:
+            v = json.loads(f'"{raw}"')
+        except json.JSONDecodeError:
+            v = raw
+        if v and v not in ("null", "None"):
+            out.append(v if m.group(1) != "title" else f"[{v}]")
+    return " ".join(out)
 
 
 def _now() -> str:
@@ -89,7 +111,9 @@ def shared_prefix(conn, answer) -> str:
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (q["posting_id"],)).fetchone()
     c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (p["id"],)).fetchone()
     card = json.loads(c[0]) if c else {}
-    head = ["아래는 증권사 지원자의 자기소개서 답 하나와, 그 사람의 경험 카드야.", "",
+    from app.services.postings import rules
+    head = ["아래는 증권사 지원자의 자기소개서 답 하나와, 그 사람의 경험 카드야.",
+            *rules.reviewer_block(rules.get_rules(conn, p["id"])), "",
             f"공고: {p['company'] or '미정'} / 직무: {p['job_family'] or '미정'}"]
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):
@@ -139,6 +163,7 @@ def fix_prompt(prefix: str, issues: list[dict]) -> str:
 ---
 심사위원 여러 명이 읽고 남긴 지적이야. 지적마다 답의 그 구절을 고친 문장을 제안해.
 - 경험 카드와 답에 있는 사실로만 고쳐. 숫자·성과·역할을 지어내지 마.
+- fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.
 - 고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
 - interview: 이 답을 읽은 면접관이 물을 꼬리 질문 3개.
 지적:
@@ -211,6 +236,7 @@ class _Run:
     def __init__(self, conn, rid, providers, workers):
         self.conn, self.rid, self.providers, self.workers = conn, rid, providers, workers
         self.calls = 0
+        self.round = 1
         self.seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM review_events WHERE review_id = ?", (rid,)).fetchone()[0]
 
     def emit(self, rnd: int, kind: str, text: str, seat: Seat | None = None, issue_id=None, quote=None, stance=None):
@@ -221,6 +247,15 @@ class _Run:
             (self.rid, self.seq, rnd, seat.model if seat else None, seat.role if seat else None, seat.no if seat else None,
              kind, issue_id, text, quote, stance, _now()))
         self.conn.commit()
+
+    def _sink(self, slot: int):
+        live = LIVE.setdefault(self.rid, {})
+
+        def on_text(buf: str):
+            text = readable(buf)
+            if text:
+                live[slot] = text
+        return on_text
 
     def ask_all(self, jobs):
         """jobs = [(tag, provider, prompt)]. 끝나는 대로 (tag, data, error). DB 는 이 스레드에서만 만진다."""
@@ -235,12 +270,16 @@ class _Run:
                     if row:
                         yield tag, json.loads(row[0]), None
                         continue
-                    inflight[ex.submit(_call, p, prompt)] = (tag, p, key)
+                    if isinstance(tag, Seat):    # 실시간 화면의 「쓰는 중」
+                        self.emit(self.round, "typing", "쓰고 있어요", tag)
+                    slot = tag.no if isinstance(tag, Seat) else 0
+                    inflight[ex.submit(_call, p, prompt, self._sink(slot))] = (tag, p, key)
                 if not inflight:
                     continue
                 done, _ = wait(inflight, return_when=FIRST_COMPLETED)
                 for f in done:
                     tag, p, key = inflight.pop(f)
+                    LIVE.get(self.rid, {}).pop(tag.no if isinstance(tag, Seat) else 0, None)
                     try:
                         replies, data = f.result()
                     except LLMError as e:
@@ -249,14 +288,17 @@ class _Run:
                     for r in replies:
                         _record(self.conn, "review_panel", p, r, key)
                     self.calls += len(replies)
+                    self.conn.execute("UPDATE reviews SET result_json = ? WHERE id = ?",
+                                      (json.dumps({"calls": self.calls}), self.rid))
                     self.conn.execute("INSERT OR REPLACE INTO llm_cache(cache_key, response_json) VALUES (?, ?)",
                                       (key, json.dumps(data, ensure_ascii=False)))
                     self.conn.commit()
                     yield tag, data, None
 
 
-def _call(p: Provider, prompt: str):
-    replies = [p.run(prompt)]
+def _call(p: Provider, prompt: str, on_text=None):
+    stream = getattr(p, "run_stream", None)
+    replies = [stream(prompt, on_text) if stream and on_text else p.run(prompt)]
     try:
         return replies, extract_json(replies[0].text)
     except ValueError:
@@ -286,7 +328,9 @@ def run(conn: sqlite3.Connection, rid: int, providers: dict[str, Provider], work
     conn.commit()
     try:
         _rounds(conn, r, a, q, providers)
+        LIVE.pop(rid, None)
     except Exception as e:
+        LIVE.pop(rid, None)
         msg = str(e) if isinstance(e, (LLMError, ValueError)) else "심사 중에 문제가 생겼어요. 다시 시도해 주세요."
         conn.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?", (msg, _now(), rid))
         conn.commit()
@@ -333,6 +377,7 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
     if answered == 0:
         raise LLMError("심사위원 답을 하나도 받지 못했어요. 설정에서 AI 연결을 확인해 주세요.")
 
+    r.round = 2
     # 2. 묶기 ------------------------------------------------------------
     raised.sort(key=lambda x: x[0].no)   # 답이 온 순서와 상관없이 같은 결과가 나오게(캐시가 맞도록)
     groups: list[dict] = []
@@ -356,9 +401,9 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
     issues = []
     for n, g in enumerate(groups, 1):
         iid = conn.execute(
-            "INSERT INTO review_issues(review_id, title, severity, kind, detail, quote, suggestion_before, raised_by_json, need_info)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
-            (r.rid, g["title"], g["severity"], "panel", " / ".join(g["reasons"][:3]), g["quote"] or None,
+            "INSERT INTO review_issues(review_id, no, title, severity, kind, detail, quote, suggestion_before, raised_by_json, need_info)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (r.rid, n, g["title"], g["severity"], "panel", " / ".join(g["reasons"][:3]), g["quote"] or None,
              g["quote"] or None, json.dumps(g["seats"]), g["need"][0] if g["need"] else None)).lastrowid
         issues.append({"id": iid, "n": n, "title": g["title"], "quote": g["quote"], "detail": " / ".join(g["reasons"][:3]),
                        "seats": g["seats"], "need": g["need"], "rebuts": []})
@@ -366,6 +411,10 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
     r.emit(2, "system", f"지적 {len(raised)}개를 같은 곳끼리 묶어 {len(issues)}개로 정리했어요."
            + (f" 심사위원 {clean}명은 고칠 곳이 없다고 봤어요." if clean else ""))
 
+    for i in issues:   # 실시간 화면의 「쟁점 판세」가 이 줄로 쟁점을 만든다
+        r.emit(2, "system", f"쟁점 {i['n']} 「{i['title']}」: {len(i['seats'])}명이 짚었어요.", issue_id=i["id"],
+               quote=i["quote"] or None)
+    r.round = 3
     # 3. 반박 ------------------------------------------------------------
     top = issues[:MAX_REBUT_ISSUES]
     if len(issues) > len(top):
@@ -404,6 +453,7 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
                                          "stance": stance, "quote": quote, "text": text})
             r.emit(3, "counter" if stance == "agree" else "rebut", text, seat, issue_id=iid, quote=quote or None, stance=stance)
 
+    r.round = 4
     # 4. 판정 ------------------------------------------------------------
     tally = {"kept": 0, "partly": 0, "resolved": 0}
     for i in issues:
@@ -440,18 +490,18 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
                     i = None
                 if i is None:
                     continue
-                fix, need = _s(f.get("fix")), _s(f.get("need_info"))
+                fix, need = plain(_s(f.get("fix"))), _s(f.get("need_info"))
                 if fix and i["quote"]:
                     conn.execute("UPDATE review_issues SET suggestion_after = ? WHERE id = ?", (fix, i["id"]))
                 if need and need not in i["need"]:
                     i["need"].insert(0, need)
             interview = [_s(x) for x in (data.get("interview") if isinstance(data, dict) else None) or [] if _s(x)][:3]
-        for i in left:                 # 고치려면 사실이 더 필요한 지적은 동생에게 묻는다
-            if i["need"]:
-                gid = _add_gap(conn, q["posting_id"], q, None, "note", "did", i["need"][0], "15인 심사에서 나온 질문")
-                qq = conn.execute("SELECT id FROM questions WHERE origin = 'essay' AND origin_id = ?", (gid,)).fetchone()
-                conn.execute("UPDATE review_issues SET question_id = ?, need_info = ? WHERE id = ?",
-                             (qq[0] if qq else None, i["need"][0], i["id"]))
+        for i in left:
+            if not i["need"]:
+                continue
+            conn.execute("UPDATE review_issues SET need_info = ? WHERE id = ?", (i["need"][0], i["id"]))
+            if i["status"] == "kept":  # 아무도 반박하지 못한 지적은 바로 질문으로(일부 풀린 건 동생이 고른다)
+                _send_question(conn, q, i["id"], i["need"][0])
         conn.commit()
 
     result = {"seats": seat_counts(seats), "raised": len(raised), "issues": len(issues), "clean": clean,
@@ -461,6 +511,33 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
     conn.commit()
     n_left = tally["kept"] + tally["partly"]
     r.emit(4, "system", f"심사를 마쳤어요. 고칠 곳 {n_left}곳이 남았어요." if n_left else "심사를 마쳤어요. 남은 지적이 없어요.")
+
+
+def _send_question(conn, q, iid: int, ask: str) -> int | None:
+    from app.services.postings.draft import _add_gap
+    gid = _add_gap(conn, q["posting_id"], q, None, "note", "did", ask, "15인 심사에서 나온 질문")
+    qq = conn.execute("SELECT id FROM questions WHERE origin = 'essay' AND origin_id = ?", (gid,)).fetchone()
+    conn.execute("UPDATE review_issues SET question_id = ? WHERE id = ?", (qq[0] if qq else None, iid))
+    conn.commit()
+    return qq[0] if qq else None
+
+
+def send_question(conn: sqlite3.Connection, rid: int, iid: int) -> int:
+    """결과 화면 「질문 보내기」. 고치려면 필요한 사실을 「답변할 질문」으로 보낸다."""
+    i = conn.execute("SELECT * FROM review_issues WHERE id = ? AND review_id = ?", (iid, rid)).fetchone()
+    if i is None or not i["need_info"]:
+        raise KeyError(iid)
+    if i["question_id"]:
+        return i["question_id"]
+    q = conn.execute("""SELECT q.* FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id
+                        JOIN essay_questions q ON q.id = a.essay_question_id WHERE r.id = ?""", (rid,)).fetchone()
+    return _send_question(conn, q, iid, i["need_info"])
+
+
+def dismiss(conn: sqlite3.Connection, rid: int, iid: int) -> None:
+    """결과 화면 「넘어가기」. 지우지 않고 남은 지적에서만 뺀다."""
+    conn.execute("UPDATE review_issues SET dismissed = 1 WHERE id = ? AND review_id = ?", (iid, rid))
+    conn.commit()
 
 
 def _same(g: dict, it: dict) -> bool:
@@ -483,9 +560,15 @@ def _fixer(conn, providers: dict[str, Provider]) -> Provider:
 
 def events(conn: sqlite3.Connection, rid: int, after: int = 0) -> list[dict]:
     out = []
-    for e in conn.execute("SELECT * FROM review_events WHERE review_id = ? AND seq > ? ORDER BY seq", (rid, after)):
+    rows = conn.execute("""SELECT e.*, i.no AS issue_no, i.title AS issue_title, i.raised_by_json
+                           FROM review_events e LEFT JOIN review_issues i ON i.id = e.issue_id
+                           WHERE e.review_id = ? AND e.seq > ? ORDER BY e.seq""", (rid, after))
+    for e in rows:
         d = dict(e)
-        d["who"] = (f"{d['seat']}번 {ROLE_LABEL.get(d['role'], '')}" if d["seat"] else "진행")
+        d["raised"] = len(json.loads(d.pop("raised_by_json") or "[]"))
+        d["role_label"] = ROLE_LABEL.get(d["role"] or "", "")
+        d["initial"] = ROLE_INITIAL.get(d["role"] or "", "")
+        d["who"] = (f"{d['seat']}번 {d['role_label']}" if d["seat"] else "진행")
         d["model_label"] = MODEL_LABEL.get(d["model"] or "", "")
         d["round_label"] = ROUND_LABEL[d["round"]]
         out.append(d)
@@ -498,7 +581,7 @@ def status(conn: sqlite3.Connection, rid: int) -> str | None:
 
 
 def view(conn: sqlite3.Connection, rid: int) -> dict:
-    rv = conn.execute("""SELECT r.*, a.version, a.essay_question_id AS qid, q.posting_id AS pid, q.no, q.text AS q_text,
+    rv = conn.execute("""SELECT r.*, a.version, a.essay_question_id AS qid, q.posting_id AS pid, q.no, q.text AS q_text, q.char_limit,
                                 p.company, p.title AS p_title
                          FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id
                          JOIN essay_questions q ON q.id = a.essay_question_id JOIN postings p ON p.id = q.posting_id
@@ -508,24 +591,33 @@ def view(conn: sqlite3.Connection, rid: int) -> dict:
     d = dict(rv)
     d["result"] = json.loads(d["result_json"] or "{}")
     seats = [Seat(*s[:3]) for s in json.loads(d["config_hash"] or "[]")]
-    d["seats"] = [{"no": s.no, "role": ROLE_LABEL[s.role], "model": s.model, "model_label": MODEL_LABEL[s.model]} for s in seats]
-    names = {s.no: f"{s.no}번 {ROLE_LABEL[s.role]}({MODEL_LABEL[s.model]})" for s in seats}
-    order = {"kept": 0, "partly": 1, "resolved": 2, None: 3}
+    d["seats"] = [{"no": s.no, "role": s.role, "role_label": ROLE_LABEL[s.role], "initial": ROLE_INITIAL[s.role],
+                   "model": s.model, "model_label": MODEL_LABEL[s.model]} for s in seats]
+    role_order = {r: k for k, r in enumerate(ROLE_LABEL)}   # 피그마처럼 채용·실무·리더·검증·압박 순서
+    d["models"] = [{"model": m, "label": MODEL_LABEL[m],
+                    "seats": sorted((x for x in d["seats"] if x["model"] == m), key=lambda x: (role_order[x["role"]], x["no"]))}
+                   for m in MODELS if any(x["model"] == m for x in d["seats"])]
+    by_no = {x["no"]: x for x in d["seats"]}
+    d["answer"] = conn.execute("SELECT text FROM essay_answers WHERE id = ?", (d["essay_answer_id"],)).fetchone()[0]
     sev = {"high": 0, "mid": 1, "low": 2}
     issues = []
     for i in conn.execute("SELECT * FROM review_issues WHERE review_id = ?", (rid,)):
         x = dict(i)
-        x["raised_by"] = [names.get(n, f"{n}번") for n in json.loads(x["raised_by_json"] or "[]")]
+        x["raised_by"] = [by_no[n] for n in json.loads(x["raised_by_json"] or "[]") if n in by_no]
         x["rebuts"] = json.loads(x["rebutted_by_json"] or "[]")
         for rb in x["rebuts"]:
-            rb["who"] = names.get(rb["seat"], f"{rb['seat']}번")
+            st = by_no.get(rb["seat"], {})
+            rb["who"] = f"{st.get('model_label', '')} · {st.get('role_label', '')}"
+        x["agree"] = sum(rb["stance"] == "agree" for rb in x["rebuts"])
         x["status_label"] = STATUS_LABEL.get(x["status"], "")
         issues.append(x)
-    issues.sort(key=lambda x: (order.get(x["status"], 3), -len(x["raised_by"]), sev.get(x["severity"], 1), x["id"]))
+    issues.sort(key=lambda x: (x["no"] or 0, x["id"]))
     d["issues"] = issues
     d["fixed"] = [x for x in issues if x["applied_version"]]
-    d["left"] = [x for x in issues if x["status"] != "resolved" and not x["applied_version"]]
+    d["left"] = [x for x in issues if x["status"] != "resolved" and not x["applied_version"] and not x["dismissed"]]
+    d["left"].sort(key=lambda x: (x["status"] != "kept", -len(x["raised_by"]), sev.get(x["severity"], 1), x["no"] or 0))
     d["resolved"] = [x for x in issues if x["status"] == "resolved" and not x["applied_version"]]
+    d["skipped"] = [x for x in issues if x["dismissed"] and x["status"] != "resolved" and not x["applied_version"]]
     cur = conn.execute("SELECT MAX(version) FROM essay_answers WHERE essay_question_id = ?", (d["qid"],)).fetchone()[0]
     d["stale"] = cur != d["version"]
     return d

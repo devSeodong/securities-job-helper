@@ -187,7 +187,8 @@ def test_panel_pages(client, two):
     assert client.get(f"/reviews/{rid}/events?after=3").text.count("event: review") == len(panel.events(db, rid)) - 3
 
     page = client.get(f"/reviews/{rid}")
-    assert page.status_code == 200 and "고칠 곳 2곳이 남았어요" in page.text and "반박으로 풀림" in page.text
+    assert page.status_code == 200 and "고칠 부분이 <em class=\"is-red\">2개</em> 남았어요" in page.text and "반박으로 풀림" in page.text
+    assert "이 문장으로 바꾸기" in page.text
     editor = client.get(f"/postings/{pid}/essays/{qid}")
     assert "15인 심사" in editor.text and f"/reviews/{rid}" in editor.text
 
@@ -196,9 +197,59 @@ def test_panel_pages(client, two):
     assert res.status_code == 303
     cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
     assert "비교기업 12곳" in cur
-    assert "고칠 곳 1곳이 남았어요" in client.get(f"/reviews/{rid}").text
+    assert "고칠 부분이 <em class=\"is-red\">1개</em>" in client.get(f"/reviews/{rid}").text
 
     # 로그인된 AI 가 없으면 편집기로 돌아가 안내한다
     client.app.state.llm_providers = {}
     res = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)
     assert res.headers["location"] == f"/postings/{pid}/essays/{qid}"
+
+
+def test_send_question_and_dismiss(client, two):
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    panel.run(db, r["id"], two)
+    partly = next(i for i in panel.view(db, r["id"])["left"] if i["status"] == "partly")
+    assert partly["question_id"] is None            # 일부 풀린 지적은 바로 보내지 않는다
+    db.execute("UPDATE review_issues SET need_info = '몇 곳을 비교했나요?' WHERE id = ?", (partly["id"],))
+    db.commit()
+    assert "질문 보내기" in client.get(f"/reviews/{r['id']}").text
+    client.post(f"/reviews/{r['id']}/issues/{partly['id']}/question")
+    qid2 = db.execute("SELECT question_id FROM review_issues WHERE id = ?", (partly["id"],)).fetchone()[0]
+    assert db.execute("SELECT text FROM questions WHERE id = ?", (qid2,)).fetchone()[0] == "몇 곳을 비교했나요?"
+    client.post(f"/reviews/{r['id']}/issues/{partly['id']}/dismiss")
+    v = panel.view(db, r["id"])
+    assert partly["id"] not in [i["id"] for i in v["left"]] and v["skipped"][0]["id"] == partly["id"]
+
+
+class StreamLLM(PanelLLM):
+    """글자가 나오는 대로 알려 주는 가짜. 중간에 실시간 버퍼(LIVE)를 찍어 둔다."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.seen = []
+
+    def run_stream(self, prompt, on_text):
+        reply = self.run(prompt)
+        for k in range(10, len(reply.text), 25):
+            on_text(reply.text[:k])
+        self.seen.append({k: dict(v) for k, v in panel.LIVE.items()})
+        return reply
+
+
+def test_streaming_fills_live_buffer(db):
+    pid, qid = _setup(db)
+    llms = {"claude": StreamLLM("claude")}
+    r = panel.start(db, pid, qid, llms)
+    panel.run(db, r["id"], llms, workers=1)
+    shots = [s[r["id"]] for s in llms["claude"].seen if r["id"] in s]
+    assert any("[구체성 부족]" in t for s in shots for t in s.values())       # 덜 쓴 JSON 에서 읽을 글만
+    assert not any("{" in t or '"issues"' in t for s in shots for t in s.values())
+    assert r["id"] not in panel.LIVE                                          # 끝나면 비운다
+    assert panel.status(db, r["id"]) == "done"
+
+
+def test_readable_partial_json():
+    assert panel.readable('{"issues": [{"title": "구체성", "reason": "숫자가 \\"없') == '[구체성] 숫자가 "없'
+    assert panel.readable('{"answers": [{"issue": 1, "stance": "rebut", "quote": "x", "text": "카드에') == "카드에"

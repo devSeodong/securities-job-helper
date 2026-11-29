@@ -1,61 +1,96 @@
 {% extends "base.html" %}
-{% block title %}15인 심사 결과 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block title %}15인 모의 심사 결과 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
 {% block content %}
-<a class="back" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">‹ {{ v.company or "공고" }} · {{ v.no }}번 문항</a>
-<div class="pagehead"><div class="pagehead__text">
-  <h1 class="headline">{{ page.headline }}</h1>
-  <p class="sub">{{ v.version }}번째 버전을 {{ v.result.answered or v.seats|length }}명이 읽고 지적 {{ v.result.raised or 0 }}개를 냈어요. 다른 모델의 반박을 거쳐 남은 것만 보여 드려요.</p>
-</div>
-<div class="pagehead__actions"><a class="btn btn--white" href="/reviews/{{ v.id }}/live">심사 다시 보기</a>
-  <a class="btn btn--primary" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">고치러 가기</a></div></div>
-{% if message %}<p class="toast">{{ message }}</p>{% endif %}
-{% if v.stale %}<p class="toast">이 심사 뒤로 글이 바뀌었어요. 다시 심사하면 바뀐 글로 봐요.</p>{% endif %}
-
-<section class="card">
-  <div class="stats">
-    <div><span class="stat__label">남은 지적</span><span class="stat__value">{{ v.left|length }}곳</span></div>
-    <div><span class="stat__label">반박으로 풀림</span><span class="stat__value">{{ v.resolved|length }}곳</span></div>
-    <div><span class="stat__label">문제없다고 본 심사위원</span><span class="stat__value">{{ v.result.clean or 0 }}명</span></div>
-    <div><span class="stat__label">AI 사용</span><span class="stat__value">{{ v.result.calls or 0 }}번</span></div>
+{# 피그마 T-05b 15인 모의 심사 · 결과 #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    <a class="back" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">‹ {{ v.company or "공고" }} · 자소서 {{ v.no }}번</a>
+    <h1 class="headline">{% if v.left %}고칠 부분이 <em class="is-red">{{ v.left|length }}개</em> 남았어요{% else %}남은 지적이 없어요{% endif %}</h1>
+    <p class="sub">{{ v.result.answered or v.seats|length }}명이 따로 심사하고 서로 반박한 뒤에도 남은 것만 모았어요{% if v.stale %} · 이 심사 뒤로 글이 바뀌었어요{% endif %}</p>
   </div>
-</section>
+  <div class="pagehead__actions"><a class="btn btn--white" href="/reviews/{{ v.id }}/live">토론 다시 보기</a></div>
+</div>
+{% if message %}<p class="toast">{{ message }}</p>{% endif %}
 
-{% macro issue_row(i) %}
-<li class="item issue"><span class="item__body">
-  <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span>
-    {% if i.status == "partly" %}<span class="tag tag--gray">일부만 맞아요</span>{% endif %}
-    <span class="wrap">{{ i.detail }}</span></span>
-  {% if i.quote %}<small class="wrap">「{{ i.quote }}」</small>{% endif %}
-  <small>{{ i.raised_by|length }}명이 짚었어요 · {{ i.raised_by|join(", ") }}</small>
-  {% for rb in i.rebuts %}
-  <small class="wrap rebut rebut--{{ rb.stance }}">{{ {"agree": "동의", "rebut": "반박", "partly": "일부 반박"}[rb.stance] }} · {{ rb.who }}: {{ rb.text }}{% if rb.quote %} 「{{ rb.quote }}」{% endif %}</small>
-  {% endfor %}
-  {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
-  {% if i.question_id %}<small><a href="/questions?q={{ i.question_id }}">고치려면 답이 필요해요 · 답하러 가기</a></small>{% endif %}
-</span>
-{% if i.applied_version %}<span class="tag tag--green">{{ i.applied_version }}번째 버전에 고침</span>
-{% elif i.suggestion_after and i.status != "resolved" %}
-<form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/apply"><button class="btn btn--weak btn--sm">이렇게 고치기</button></form>{% endif %}
-</li>
-{% endmacro %}
+<div class="stat-cards">
+  <div class="card stat-card"><span class="stat__label">남은 지적</span><strong class="stat__value is-red">{{ v.left|length }}개</strong></div>
+  <div class="card stat-card"><span class="stat__label">반박으로 풀림</span><strong class="stat__value is-blue">{{ v.resolved|length }}개</strong></div>
+  <div class="card stat-card"><span class="stat__label">지적 없음</span><strong class="stat__value">{{ v.result.clean or 0 }}명</strong></div>
+  <div class="card stat-card"><span class="stat__label">이번 AI 사용</span><strong class="stat__value">{{ v.result.calls or 0 }}번</strong></div>
+</div>
 
-{% if v.left %}
-<section class="card">
-  <div class="card__head"><h2 class="card__title">남은 지적</h2></div>
-  <ul class="rows">{% for i in v.left %}{{ issue_row(i) }}{% endfor %}</ul>
-</section>
-{% endif %}
-{% if v.result.interview %}
-<section class="card">
-  <div class="card__head"><h2 class="card__title">면접에서 나올 꼬리 질문</h2></div>
-  <ul class="bullets">{% for x in v.result.interview %}<li>{{ x }}</li>{% endfor %}</ul>
-</section>
-{% endif %}
-{% if v.resolved or v.fixed %}
-<section class="card">
-  <div class="card__head"><h2 class="card__title">풀린 지적</h2></div>
-  <p class="muted">다른 심사위원이 답이나 경험 카드에서 근거를 찾아 반박했거나, 이미 고친 지적이에요.</p>
-  <ul class="rows">{% for i in v.fixed + v.resolved %}{{ issue_row(i) }}{% endfor %}</ul>
-</section>
-{% endif %}
+{% macro raisers(i) %}<span class="stack">{% for s in i.raised_by[:6] %}<span class="avatar avatar--sm avatar--{{ s.model }}" title="{{ s.no }}번 {{ s.role_label }} · {{ s.model_label }}">{{ s.initial }}</span>{% endfor %}{% if i.raised_by|length > 6 %}<span class="avatar avatar--sm">+{{ i.raised_by|length - 6 }}</span>{% endif %}</span>{% endmacro %}
+
+<div class="result">
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">남은 지적</h2></div>
+    {% if not v.left %}<p class="muted">반박을 거치고 나니 남은 지적이 없어요.</p>{% endif %}
+    <ol class="findings">
+      {% for i in v.left %}
+      <li class="finding{% if sel and sel.id == i.id %} is-on{% endif %}" id="issue-{{ i.id }}">
+        <div class="finding__head"><span class="finding__no">{{ loop.index }}</span><strong class="wrap">{{ i.title }}</strong>{{ raisers(i) }}</div>
+        {% if i.quote %}<p class="finding__quote wrap">「{{ i.quote }}」</p>{% endif %}
+        {% if i.detail %}<p class="finding__why">{{ i.detail|md }}</p>{% endif %}
+        <div class="finding__foot">
+          {% if i.question_id %}<span class="is-red">반박이 없어서 질문으로 보냈어요</span>
+          {% elif i.status == "partly" %}<span class="is-orange">일부 풀렸어요{% if i.rebuts %} · {{ (i.rebuts|selectattr("stance", "ne", "agree")|first or i.rebuts[0]).text }}{% endif %}</span>
+          {% elif i.need_info %}<span class="is-orange">{{ i.need_info }}</span>
+          {% else %}<span class="is-red">{{ i.raised_by|length }}명이 짚었고 반박이 없었어요</span>{% endif %}
+          <span class="finding__actions">
+            {% if i.question_id %}<a class="btn btn--weak btn--sm" href="/questions?q={{ i.question_id }}">질문 보러 가기</a>
+            {% elif i.need_info %}
+              <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss"><button class="btn btn--ghost btn--sm">넘어가기</button></form>
+              <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/question"><button class="btn btn--weak btn--sm">질문 보내기</button></form>
+            {% endif %}
+            {% if i.suggestion_after and not (sel and sel.id == i.id) %}<a class="btn btn--weak btn--sm" href="?issue={{ i.id }}#fix">고쳐보기</a>{% endif %}
+          </span>
+        </div>
+        {% if i.rebuts %}
+        <details class="finding__talk"><summary>반박 {{ i.rebuts|length }}개 보기</summary>
+          {% for rb in i.rebuts %}<p class="rebut rebut--{{ rb.stance }}"><b>{{ {"agree": "동의", "rebut": "반박", "partly": "일부 반박"}[rb.stance] }}</b> {{ rb.who }} · {{ rb.text|md }}{% if rb.quote %} <small>「{{ rb.quote }}」</small>{% endif %}</p>{% endfor %}
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% set done = v.resolved + v.fixed + v.skipped %}
+    {% if done %}
+    <details class="more">
+      <summary><span>반박으로 풀렸거나 넘어간 지적 {{ done|length }}개</span><span class="muted">보기 ›</span></summary>
+      <ol class="findings">
+        {% for i in done %}
+        <li class="finding finding--done">
+          <div class="finding__head"><strong class="wrap">{{ i.title }}</strong>
+            <span class="tag {{ 'tag--green' if i.applied_version else 'tag--blue' if i.status == 'resolved' else 'tag--gray' }}">{{ i.applied_version ~ "번째 버전에 고침" if i.applied_version else "반박으로 풀림" if i.status == "resolved" else "넘어감" }}</span></div>
+          {% if i.quote %}<p class="finding__quote wrap">「{{ i.quote }}」</p>{% endif %}
+          {% for rb in i.rebuts if rb.stance != "agree" %}<p class="rebut rebut--{{ rb.stance }}">{{ rb.who }} · {{ rb.text|md }}{% if rb.quote %} <small>「{{ rb.quote }}」</small>{% endif %}</p>{% endfor %}
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </section>
+
+  <div>
+    <section class="card" id="fix">
+      <div class="card__head"><h2 class="card__title">이렇게 고쳐보세요</h2></div>
+      {% if sel %}
+      <p class="label">지금</p>
+      <p class="box wrap">{{ sel.quote }}</p>
+      <p class="label is-blue">이렇게</p>
+      <p class="box box--blue wrap">{{ sel.suggestion_after }}</p>
+      <p class="muted small">경험 카드와 답에 있는 사실로만 고쳤어요. 없는 사실은 넣지 않아요.</p>
+      <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/apply"><button class="btn btn--primary btn--block">이 문장으로 바꾸기</button></form>
+      {% else %}
+      <p class="muted">고친 문장을 만들 수 있는 지적이 없어요. 남은 지적은 답을 더 받아야 고칠 수 있어요.</p>
+      {% endif %}
+    </section>
+    {% if v.result.interview %}
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">면접에서 이렇게 물어볼 거예요</h2></div>
+      <ol class="qs">{% for x in v.result.interview %}<li><b>Q{{ loop.index }}</b><span>{{ x|md }}</span></li>{% endfor %}</ol>
+    </section>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

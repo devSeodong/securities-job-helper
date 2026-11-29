@@ -6,6 +6,8 @@ import json
 import re
 import sqlite3
 
+from app.services.postings import rules
+
 STOP = {"적어", "주세요", "기술", "서술", "경험", "본인", "자신", "무엇", "어떻게", "있다면", "있는지", "그리고", "대해", "통해",
         "이내", "구체적", "구체적으로", "내용", "사례", "하시오", "바랍니다"}
 
@@ -121,7 +123,9 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     from app.services.postings.draft import gap_status
     return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "plan": plan,
             "gaps": gaps, "gap_status": gap_status(conn, qid),
-            "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others}
+            "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
+            "rules": (rl := rules.get_rules(conn, pid)),
+            "violations": rules.violations(rl, current["text"]) if current else []}
 
 
 def progress(conn: sqlite3.Connection, qid: int, limit: int | None) -> dict:
@@ -190,3 +194,11 @@ def diff(conn: sqlite3.Connection, pid: int, qid: int, a: int, b: int) -> dict:
     return {"a": dict(rows[a]), "b": dict(rows[b]), "parts": parts, "added": added, "removed": removed,
             "all": [r["version"] for r in conn.execute(
                 "SELECT version FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (qid,))]}
+
+
+_MD_MARKS = re.compile(r"\*\*|__|`|^\s*#{1,6}\s+|^\s*[-*•]\s+", re.M)
+
+
+def plain(text: str) -> str:
+    """지원서에 붙여 넣는 글에서 마크다운 기호를 뺀다(AI 가 지시를 어겨도 기호가 제출되지 않게)."""
+    return _MD_MARKS.sub("", text).strip()
