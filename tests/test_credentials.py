@@ -46,8 +46,10 @@ def test_refresh_once_and_view(client, tmp_path, monkeypatch):
     assert "카페에서" not in llm.prompts[0]                     # 자격·어학 문단만 보낸다
     assert not credentials.is_stale(db) and credentials.refresh(db, llm) and len(llm.prompts) == 1
     from app.services.profile.store import profile_view
-    shown = [f["display"] for f in profile_view(db)["fields"] if f["key"] in ("cert", "lang")]
-    assert shown == ["정보처리기사 · 한국산업인력공단 · 2024-09", "OPIc · IH"]
+    v = profile_view(db)
+    assert not [f for f in v["fields"] if f["key"] in ("cert", "lang")]
+    assert v["creds"]["certs"] == [{"name": "정보처리기사", "issuer": "한국산업인력공단", "date": "2024.09", "mine": False}]
+    assert v["creds"]["langs"] == [{"test": "OPIc", "score": "IH", "date": "", "mine": False}]
 
 
 def test_question_skipped_when_known_and_answer_saved(client, tmp_path):
@@ -83,3 +85,4 @@ def test_button(client, tmp_path, monkeypatch):
     monkeypatch.setattr(credentials, "pick_provider", lambda conn, purpose: FakeCredLLM())
     r = client.post("/profile/credentials", follow_redirects=True)
     assert "자격증 1개, 어학 1개로 정리했어요" in r.text and "AI로 자격·어학 정리" not in r.text
+    assert 'class="certs"' in r.text and "<strong>IH</strong>" in r.text

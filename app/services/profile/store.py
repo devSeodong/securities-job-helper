@@ -162,16 +162,22 @@ def profile_view(conn: sqlite3.Connection) -> dict:
     from app.services.profile import credentials
     cr = credentials.all_items(conn)
     fields = [f for f in fields if f["key"] not in ("cert", "lang")]   # 규칙 값은 표 머리글이 섞여 보여 주지 않는다
+    creds = None
     if cr is not None:
-        for c in cr["certs"]:
-            fields.append({"key": "cert", "label": LABELS["cert"], "display": " · ".join(x for x in (c["name"], c["issuer"], c["date"]) if x),
-                           "value": c["name"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
-        for c in cr["langs"]:
-            fields.append({"key": "lang", "label": LABELS["lang"], "display": " · ".join(x for x in (c["test"], c["score"], c["date"]) if x),
-                           "value": c["test"], "confirmed": False, "mine": bool(c.get("user")), "editable": False})
+        def ym(d: str) -> str:
+            return d[:7].replace("-", ".") if d else ""
+        certs = sorted(cr["certs"], key=lambda c: c.get("date") or "", reverse=True)
+        langs = sorted(cr["langs"], key=lambda c: c.get("date") or "", reverse=True)
+        creds = {
+            "certs": [{"name": c["name"], "issuer": c.get("issuer", ""), "date": ym(c.get("date", "")),
+                       "mine": bool(c.get("user"))} for c in certs],
+            "langs": [{"test": c["test"], "score": c["score"], "date": ym(c.get("date", "")),
+                       "mine": bool(c.get("user"))} for c in langs],
+        }
     fields.sort(key=lambda f: order.get(f["key"], 99))
     return {
         "cred_pending": cr is None,
+        "creds": creds,
         "fields": fields,
         "conflicts": [{"key": k, "label": LABELS.get(k, k), "options": v} for k, v in conflicts.items()],
     }
