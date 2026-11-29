@@ -562,3 +562,10 @@ input.input--sm[type=number] { width: 90px; }
 .cols--wide { grid-template-columns: minmax(0, 1fr) 420px; }
 @media (max-width: 960px) { .cols--wide { grid-template-columns: 1fr; } }
 .item__body small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 확인된 정보 고치기 */
+.kvedit summary { cursor: pointer; color: var(--t-gray500); font-size: 13px; font-weight: 500; list-style: none; }
+.kvedit summary::-webkit-details-marker { display: none; }
+.kvedit[open] { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.kvedit__form { display: flex; gap: 6px; width: 100%; max-width: 360px; }
+.kvedit__form .input { flex: 1; min-width: 0; }
