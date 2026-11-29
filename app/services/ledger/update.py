@@ -28,6 +28,8 @@ from app.services.refine.mask import mask_text
 BATCH_TOKENS = 12000
 MAX_TRIES = 2         # 답에서 빠진 문단을 다시 보내는 횟수
 CARD_FIELDS = list(FIELDS)
+# 자료가 여러 개면 서로 보태지는 칸. 제목·기간처럼 하나뿐인 칸만 「자료마다 달라요」로 묻는다.
+APPEND_FIELDS = ("situation", "role", "action", "result", "metrics")
 
 
 @dataclass
@@ -199,6 +201,12 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
                 continue
             if not row[k]:
                 conn.execute(f"UPDATE experiences SET {k} = ?, updated_at = ? WHERE id = ?", (v, now, exp_id))
+            elif k in APPEND_FIELDS:
+                # 다른 자료에서 나온 새 사실은 맞서는 값이 아니라 보탤 내용이다. 덧붙이고 묻지 않는다.
+                merged = _append(row[k], v)
+                if merged != row[k]:
+                    conn.execute(f"UPDATE experiences SET {k} = ?, updated_at = ? WHERE id = ?", (merged, now, exp_id))
+                row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
             elif row[k] != v:
                 summary.conflicts += _add_conflict(conn, exp_id, k, row[k], v, None)
         for c in up.get("conflicts") or []:
@@ -222,7 +230,7 @@ def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | N
 
 
 def _add_conflict(conn, exp_id: int, field_name: str, old, new, h) -> int:
-    if not new or old == new:
+    if not new or old == new or (field_name != "period" and old and _covered(old, new) and _covered(new, old)):
         return 0
     dup = conn.execute(
         "SELECT 1 FROM experience_conflicts WHERE experience_id = ? AND field = ? AND new_value = ?",
@@ -271,6 +279,53 @@ def _refresh_status(conn) -> None:
                JOIN source_files f ON f.id = c.file_id
                WHERE s.experience_id = experiences.id) THEN 'ok' ELSE 'orphan' END"""
     )
+
+
+SAME_MIN = 0.75   # 새 글의 두 글자 조각이 이만큼 기존 글에 있으면 같은 내용을 다르게 쓴 것으로 본다
+
+
+def _grams(t: str) -> set[str]:
+    t = "".join(ch for ch in t.lower() if ch.isalnum())
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _covered(old: str, new: str) -> bool:
+    """new 의 내용이 old 에 거의 다 들어 있는지(AI 가 같은 사실을 자료마다 조금씩 다르게 쓰는 경우)."""
+    g = _grams(new)
+    return not g or len(g & _grams(old)) / len(g) >= SAME_MIN
+
+
+def _append(old: str | None, new: str) -> str:
+    """이미 들어 있는 내용이면 그대로, 기존 글을 다 품은 새 글이면 바꾸고, 아니면 줄을 바꿔 덧붙인다."""
+    old = old or ""
+    if not new or _covered(old, new):
+        return old
+    if old and _covered(new, old):
+        return new
+    return f"{old}\n{new}" if old else new
+
+
+def merge_append_conflicts(conn: sqlite3.Connection) -> int:
+    """예전 규칙으로 쌓인 「자료마다 달라요」 중 보태지는 칸(내가 한 일·결과 등)은 덧붙이고 닫는다.
+    동생이 이미 고른 것(kept/replaced)은 건드리지 않는다."""
+    rows = conn.execute(
+        "SELECT id, experience_id, field, new_value FROM experience_conflicts WHERE status = 'open' AND field IN (%s)"
+        % ",".join("?" * len(APPEND_FIELDS)), APPEND_FIELDS).fetchall()
+    for r in rows:
+        cur = conn.execute(f"SELECT {r['field']} FROM experiences WHERE id = ?", (r["experience_id"],)).fetchone()
+        if cur is None:
+            continue
+        conn.execute(f"UPDATE experiences SET {r['field']} = ? WHERE id = ?",
+                     (_append(cur[0], r["new_value"] or ""), r["experience_id"]))
+        conn.execute("UPDATE experience_conflicts SET status = 'kept' WHERE id = ?", (r["id"],))
+    same = [r["id"] for r in conn.execute(
+        "SELECT id, old_value, new_value FROM experience_conflicts WHERE status = 'open' AND field != 'period'")
+        if r["old_value"] and _covered(r["old_value"], r["new_value"] or "") and _covered(r["new_value"] or "", r["old_value"])]
+    conn.executemany("UPDATE experience_conflicts SET status = 'kept' WHERE id = ?", [(i,) for i in same])
+    for exp_id in {r["experience_id"] for r in rows}:
+        _rebuild_card(conn, exp_id)
+    conn.commit()
+    return len(rows) + len(same)
 
 
 def _clean(v) -> str:

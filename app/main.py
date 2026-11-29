@@ -38,6 +38,8 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
         from app.services.profile.store import rebuild_if_stale
         try:
             rebuild_if_stale(app.state.db)  # 기본 정보 규칙이 바뀌었으면 이미 읽은 파일에서 다시 뽑기
+            from app.services.ledger.update import merge_append_conflicts
+            merge_append_conflicts(app.state.db)   # 예전 규칙으로 쌓인 「자료마다 달라요」 정리
         except Exception:                    # 다시 뽑기가 실패해도 앱은 켜져야 한다
             import logging
             logging.getLogger(__name__).exception("기본 정보 다시 뽑기 실패")
