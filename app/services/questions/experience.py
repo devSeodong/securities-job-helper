@@ -13,19 +13,11 @@ import json
 import sqlite3
 from datetime import datetime
 
-from app.services.ledger.update import _rebuild_card, field_label
+from app.services.ledger.update import MISSING_WORDS, _filled, _rebuild_card, field_label
 from app.services.profile.store import known_names
 from app.services.refine.mask import mask_text
 
-# 빈 칸 문장 → 답을 넣을 칸. 앞에서부터 먼저 맞는 것.
-FIELD_WORDS: list[tuple[tuple[str, ...], str]] = [
-    (("숫자", "수치", "몇 ", "몇명", "몇 명", "퍼센트", "%"), "metrics"),
-    (("결과", "성과", "효과", "바뀌"), "result"),
-    (("역할", "맡", "담당"), "role"),
-    (("기간", "언제", "날짜", "몇 월", "연도"), "period"),
-    (("상황", "배경", "계기", "왜 시작"), "situation"),
-    (("한 일", "했는지", "어떻게", "행동", "방법"), "action"),
-]
+FIELD_WORDS = MISSING_WORDS   # 빈 칸 문장 → 답을 넣을 칸(경험 장부와 같은 표)
 STEP_OF_FIELD = {"period": "did", "situation": "did", "role": "did", "action": "did",
                  "result": "result", "metrics": "result"}
 STEP_ORDER = {"did": 0, "why": 1, "result": 2, "evidence": 3}
@@ -67,10 +59,14 @@ def sync(conn: sqlite3.Connection) -> int:
     now = datetime.now().isoformat(timespec="seconds")
     made = 0
     from app.services.profile import credentials
-    exps = conn.execute("SELECT id, title, missing_json FROM experiences ORDER BY id").fetchall()
+    exps = conn.execute("SELECT * FROM experiences ORDER BY id").fetchall()
     live = set()
     for e in exps:
         for m in json.loads(e["missing_json"] or "[]"):
+            if _filled(e, m):
+                # 다른 자료에서 그 칸이 이미 채워졌으면(예: 「어떤 활동을 했는지」인데 한 일 칸이 차 있음) 묻지 않는다
+                _close_missing(conn, e["id"], m)
+                continue
             if known := credentials.known_answer(conn, m, e["title"]):
                 # 자료에 이미 있는 어학 성적·자격증 날짜는 묻지 않고 카드에 채운다
                 _fill_extra(conn, e["id"], known)
