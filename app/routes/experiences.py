@@ -41,7 +41,7 @@ def job_gaps(request: Request, job: str):
         gaps.analyze(conn, job)
         return f"{job} 직무에 더 필요한 경험을 살펴봤어요."
 
-    bg.start_for(request, f"gaps:{job}", f"AI가 {job} 직무에 더 필요한 경험을 살펴보고 있어요", work)
+    bg.start_for(request, f"gaps:{job}", f"AI가 {job} 직무에 더 필요한 경험을 살펴보고 있어요", work, short=f"{job} 살펴보는 중")
     return RedirectResponse(f"/experiences#gap-{job}", status_code=303)
 
 
@@ -55,7 +55,7 @@ def categorize(request: Request):
         n = category.classify(conn)
         return f"경험 {n}개를 분류했어요." if n else "새로 나눌 경험이 없어요."
 
-    bg.start_for(request, "category", "AI가 경험 카드를 분류하고 있어요", work, hint="보통 20~40초 걸려요")
+    bg.start_for(request, "category", "AI가 경험 카드를 분류하고 있어요", work, hint="보통 20~40초 걸려요", short="경험 분류하는 중")
     return RedirectResponse("/experiences", status_code=303)
 
 
@@ -130,7 +130,7 @@ def export_notion(request: Request):
                     "설정에서 노션을 연결하면 바로 올릴 수 있어요.")
         return f"{r.error} 파일로는 저장해 뒀어요({r.markdown_path})."
 
-    bg.start_for(request, "notion", "노션에 경험 카드를 올리고 있어요", work, hint="보통 10~30초 걸려요")
+    bg.start_for(request, "notion", "노션에 경험 카드를 올리고 있어요", work, hint="보통 10~30초 걸려요", short="노션에 올리는 중")
     return RedirectResponse("/experiences", status_code=303)
 
 

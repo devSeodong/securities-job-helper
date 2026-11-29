@@ -39,7 +39,7 @@ def test_update_ledger_counts_batches(db, tmp_path):
 
 def test_every_page_loads_progress_script(client):
     r = client.get("/materials")
-    assert 'id="jobbar"' in r.text and "app.js" in r.text
+    assert 'id="jobchip"' in r.text and "app.js" in r.text
     assert client.get("/static/app.js").status_code == 200
 
 

@@ -537,17 +537,25 @@ input.input--sm[type=number] { width: 90px; }
   .page { padding-left: 16px; padding-right: 16px; }
 }
 
-/* 뒤에서 도는 일 진행 막대 (모든 화면 위) */
-.jobbar { background: var(--t-white); border-top: 1px solid var(--t-gray100); }
-.jobbar__row { max-width: var(--t-page-max); margin: 0 auto; padding: 10px 32px 12px; }
-.jobbar__row + .jobbar__row { padding-top: 0; }
-.jobbar__row p { font-size: 14px; color: var(--t-gray700); margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.jobbar__row b { color: var(--t-blue); font-weight: 700; }
-.jobbar__detail { color: var(--t-gray500); }
-.jobbar__track { height: 6px; border-radius: 3px; background: var(--t-gray100); overflow: hidden; }
-.jobbar__track span { display: block; height: 100%; background: var(--t-blue); border-radius: 3px; transition: width .6s ease; }
-.jobbar__track.is-wait span { width: 30% !important; animation: jobbar-slide 1.4s ease-in-out infinite; }
+/* 뒤에서 도는 일: 오른쪽 아래 작은 칩. 누르면 자세히 */
+.jobchip { position: fixed; right: 24px; bottom: 24px; z-index: 55; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.jobchip__pill { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px 10px 12px; border: 0; border-radius: 999px;
+  background: var(--t-white); color: var(--t-gray900); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12); max-width: calc(100vw - 32px); }
+.jobchip__pill small { color: var(--t-gray500); font-weight: 500; font-size: 13px; }
+.jobchip__pill:hover { background: var(--t-gray50); }
+.jobchip__chev { font-style: normal; color: var(--t-gray500); font-size: 12px; }
+.jobchip__panel { width: min(360px, calc(100vw - 32px)); background: var(--t-white); border-radius: 16px; padding: 6px 16px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.14); }
+.jobchip__row { padding: 12px 0; }
+.jobchip__row + .jobchip__row { border-top: 1px solid var(--t-gray100); }
+.jobchip__row p { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; font-size: 14px; }
+.jobchip__row small { color: var(--t-gray500); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobchip__track { height: 4px; border-radius: 2px; background: var(--t-gray100); overflow: hidden; }
+.jobchip__track span { display: block; height: 100%; background: var(--t-blue); border-radius: 2px; transition: width .6s ease; }
+.jobchip__track.is-wait span { width: 30% !important; animation: jobbar-slide 1.4s ease-in-out infinite; }
 @keyframes jobbar-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.done-toast { bottom: 76px !important; }
 
 /* 버튼을 누른 뒤 「처리하는 중」 (아래쪽 가운데) */
 .busy { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50;

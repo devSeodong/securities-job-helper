@@ -88,19 +88,19 @@ def progress(request: Request) -> dict:
         return round(per * max(0, p["total"] - p["done"]))
 
     if watch["status"] == "reading" and READ["total"]:
-        jobs.append({"kind": "read", "label": "폴더의 자료를 읽고 있어요", "done": READ["done"], "total": READ["total"],
+        jobs.append({"kind": "read", "short": "자료 읽는 중", "label": "폴더의 자료를 읽고 있어요", "done": READ["done"], "total": READ["total"],
                      "detail": READ["name"], "eta": eta(READ), "unit": "파일"})
     if LEDGER["running"] or watch.get("ledger") == "running":
-        jobs.append({"kind": "ledger", "label": "AI가 경험 장부를 정리하고 있어요", "done": LEDGER["done"],
+        jobs.append({"kind": "ledger", "short": "경험 장부 정리 중", "label": "AI가 경험 장부를 정리하고 있어요", "done": LEDGER["done"],
                      "total": LEDGER["total"], "detail": "", "eta": eta(LEDGER), "unit": "번"})
     elif watch.get("ledger") == "waiting":
-        jobs.append({"kind": "ledger", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
+        jobs.append({"kind": "ledger", "short": "곧 경험 장부 정리", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
                      "detail": "", "eta": None, "unit": ""})
     from app.services import jobs as bg
     for j in bg.visible():
         elapsed = round((j["finished"] or time.time()) - j["started"])
         if not j["done"]:
-            jobs.append({"kind": "job", "key": j["key"], "label": j["label"], "done": 0, "total": 0,
+            jobs.append({"kind": "job", "key": j["key"], "short": j["short"], "label": j["label"], "done": 0, "total": 0,
                          "detail": f"{elapsed}초 지났어요" + (f" · {j['hint']}" if j["hint"] else ""),
                          "eta": None, "unit": ""})
         else:

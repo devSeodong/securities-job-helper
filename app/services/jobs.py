@@ -28,12 +28,12 @@ def running(key: str) -> bool:
     return bool(j and not j["done"])
 
 
-def start(key: str, label: str, db_path: Path, fn: Callable, hint: str = "") -> bool:
+def start(key: str, label: str, db_path: Path, fn: Callable, hint: str = "", short: str = "") -> bool:
     """fn(conn) 을 뒤에서 돌린다. fn 이 돌려준 글은 끝났을 때 알림으로 쓴다. 이미 돌고 있으면 False."""
     with _lock:
         if running(key):
             return False
-        JOBS[key] = {"key": key, "label": label, "hint": hint, "started": time.time(), "done": False,
+        JOBS[key] = {"key": key, "label": label, "short": short or label, "hint": hint, "started": time.time(), "done": False,
                      "error": None, "finished": None, "message": None}
 
     def work() -> None:
@@ -66,9 +66,9 @@ def visible() -> list[dict]:
     return [dict(j) for j in JOBS.values()]
 
 
-def start_for(request, key: str, label: str, fn: Callable, hint: str = "보통 30초~1분 걸려요") -> None:
+def start_for(request, key: str, label: str, fn: Callable, hint: str = "보통 30초~1분 걸려요", short: str = "") -> None:
     """화면 버튼용. 시작했는지·이미 도는지를 알림 문구로 남긴다."""
-    started = start(key, label, request.app.state.paths.db_path, fn, hint=hint)
+    started = start(key, label, request.app.state.paths.db_path, fn, hint=hint, short=short)
     if SYNC:
         j = JOBS.pop(key)
         request.app.state.flash = j["error"] or j["message"]
