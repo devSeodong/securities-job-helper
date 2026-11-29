@@ -13,5 +13,5 @@ def test_finds_cli_installed_after_app_started(tmp_path, monkeypatch):
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setattr(cli_path.Path, "home", lambda: home)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert cli_path.which("claude") == str(exe)
+    assert os.path.normcase(cli_path.which("claude")) == os.path.normcase(str(exe))
     assert str(bin_dir) in os.environ["PATH"]
