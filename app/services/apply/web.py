@@ -36,6 +36,8 @@ class WebField:
     required: bool = False
     value: str = ""
     options: list[str] = field(default_factory=list)
+    ph: str = ""              # 칸 안 안내 글
+    fmt: str = ""             # 달력 칸 날짜 모양(YM·YMD)
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
@@ -86,6 +88,12 @@ def fields_from(raw: list[dict]) -> list[WebField]:
             continue
         d = {k: r.get(k) for k in WebField.__dataclass_fields__ if k in r and k not in ("kind", "skip", "row_no")}
         d["label"] = str(d.get("label") or "").strip()[:300]
+        # 「재학기간 [입학일] ~ [졸업일]」처럼 이름표는 묶음 이름이고 칸 안 안내 글이 진짜 이름인 경우
+        ph = d["ph"] = str(r.get("ph") or "").strip()[:60]
+        d["fmt"] = str(r.get("fmt") or "")[:4]
+        d["section"] = str(d.get("section") or "")[:100]
+        if ph and mapping._lookup(mapping.RULES, ph) and not mapping._lookup(mapping.RULES, d["label"]):
+            d["label"] = ph
         d["type"] = str(d.get("type") or "text").lower()
         d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
         d["options"] = [str(o) for o in (d.get("options") or [])][:200]
@@ -119,6 +127,10 @@ def _cred_value(conn, key: str) -> str | None:
 
 
 def value_of(conn, key: str, prof: dict) -> str | None:
+    if key in ("gpa.score", "gpa.max"):   # 학점 「3.95/4.5」를 점수 칸·만점 칸으로 나눈다
+        g = mapping.value_for(conn, "gpa", prof) or ""
+        parts = g.split("/")
+        return (parts[0] if key == "gpa.score" else (parts[1] if len(parts) > 1 else None)) or None
     if key.startswith(("cert.", "lang.")):
         v = _cred_value(conn, key)
         if v is not None:
@@ -126,26 +138,54 @@ def value_of(conn, key: str, prof: dict) -> str | None:
     return mapping.value_for(conn, key, prof)
 
 
-def _fit(f: WebField, value: str) -> str:
-    """날짜 칸은 YYYY-MM-DD(월 칸은 YYYY-MM)로 맞춘다."""
+DATE_KEYS = ("admission", "graduation", "hs_admission", "hs_graduation", "birth")
+YM_RE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
+
+
+def _fit(f: WebField, value: str, key: str | None = None) -> str:
+    """날짜 칸은 YYYY-MM-DD(월 칸은 YYYY-MM)로, 글자 칸의 날짜는 국내 지원서에 흔한 2019.03 모양으로 맞춘다."""
     if f.type in ("date", "month"):
         m = re.search(r"(\d{4})\D{0,3}(\d{1,2})(?:\D{0,3}(\d{1,2}))?", value)
         if m:
             y, mo, d = m.group(1), int(m.group(2)), int(m.group(3) or 1)
             return f"{y}-{mo:02d}" if f.type == "month" else f"{y}-{mo:02d}-{d:02d}"
+    if (key in DATE_KEYS or f.fmt) and (m := YM_RE.match(value.strip())):
+        y, mo, d = m.groups()
+        if f.fmt == "YM":
+            return f"{y}.{mo}"
+        return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
     return value
 
 
+# 채용 솔루션 지원서는 칸 name 이 「highschool.entranceDate」「college[0].score」처럼 뜻을 담고 있다. 이름표보다 확실하다
+NAME_HINTS = (
+    (re.compile(r"high.?school.*(entrance|admission|enter)", re.I), "hs_admission"),
+    (re.compile(r"high.?school.*graduat\w*date", re.I), "hs_graduation"),
+    (re.compile(r"^(college|univ\w*)(\[0\])?\.(entrance|admission|enter)\w*", re.I), "admission"),
+    (re.compile(r"^(college|univ\w*)(\[0\])?\.graduat\w*date", re.I), "graduation"),
+    (re.compile(r"^(college|univ\w*)(\[0\])?\.(score|gpa|grade)$", re.I), "gpa.score"),
+    (re.compile(r"^(college|univ\w*)(\[0\])?\.perfect\w*", re.I), "gpa.max"),
+)
+
+
+def _name_hint(f: WebField) -> str | None:
+    for rx, key in NAME_HINTS:
+        if rx.search(f.name or ""):
+            return key
+    return None
+
+
 def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
     ff = _form_fields(fields)
-    known = mapping.rule_map(conn, pid, ff)
+    known = {f.sjh: k for f in fields if f.kind != "skip" and (k := _name_hint(f))}
+    known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
     if use_ai:
-        known.update(mapping.ai_map(conn, pid, ff, known, provider))
+        known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 이미 맞춘 칸은 빼고 보낸다
     prof = mapping._profile(conn)
     answers = get_setting(conn, ANSWERS) or {}
-    labels = dict(mapping.catalog(conn, pid))
+    labels = dict(mapping.catalog(conn, pid)) | {"gpa.score": "학점", "gpa.max": "학점 만점"}
     rows = []
     for f in fields:
         row = {"f": f.to_dict(), "key": None, "key_label": "", "value": "", "status": "skip", "why": f.skip}
@@ -162,7 +202,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         if key:
             row.update(key=key, key_label=labels.get(key, key))
         if v:
-            row.update(value=_fit(f, v), status="ready", why="")
+            row.update(value=_fit(f, v, key), status="ready", why="")
         elif mine:
             row.update(value=_fit(f, mine), status="ready", why="전에 적은 값")
         else:

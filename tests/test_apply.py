@@ -129,7 +129,7 @@ def test_scan_plan_fill(client, tmp_path, page, monkeypatch):
     assert rows["희망 근무지"]["status"] == "ask"
     e1 = next(x for x in j["rows"] if x["kind"] == "essay" and "동기" in x["label"])
     assert e1["status"] == "ready" and e1["key"] == "essay.11"
-    certs = [x for x in j["rows"] if x["section"] == "자격증"]
+    certs = [x for x in j["rows"] if x["section"].split(" > ")[-1] == "자격증"]
     assert [c["value"] for c in certs[:6]] == ["투자자산운용사", "금융투자협회", "2024-05", "SQLD", "한국데이터산업진흥원", "2025-12-12"]
 
     res = _fill(page, j["rows"], {rows["희망 근무지"]["sjh"]: "서울"})
@@ -295,3 +295,33 @@ def test_reading_essay_screen_imports_questions(client, tmp_path, page):
     assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = 3 AND source = 'paste'").fetchone()[0] == 2
     j = client.post("/ext/plan", json={"pid": 3, "url": "https://apply.maba.example/step3", "fields": fields}, headers=H).json()
     assert j["essays_added"] == 0 and "자소서 문항" not in j["msg"]
+
+
+def test_placeholder_names_date_fields():
+    """「재학기간 [입학일] ~ [졸업일]」은 칸 안 안내 글을 이름표로 쓴다."""
+    fs = web.fields_from([{"sjh": "a", "label": "재학기간", "ph": "입학일", "type": "text", "section": "고등학교"},
+                          {"sjh": "b", "label": "재학기간", "ph": "졸업일", "type": "text", "section": "고등학교"}])
+    assert [f.label for f in fs] == ["입학일", "졸업일"]
+
+
+def test_school_sections_names_and_date_format(client):
+    """채용 솔루션 지원서: 칸 name(highschool.entranceDate)과 「고등학교 > 재학기간」 묶음으로 고등학교·대학교 칸을 가르고,
+    달력 칸(YM)에는 2015.03 모양으로 넣는다. 학점은 점수 칸·만점 칸으로 나눈다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (4, '사아증권', '영업')")
+    for k, v in (("hs_admission", "2015-03"), ("hs_graduation", "2018-02"), ("admission", "2018-03"),
+                 ("graduation", "2024-08"), ("gpa", "3.95/4.5")):
+        db.execute("INSERT INTO profile_fields(key, value, status) VALUES (?, ?, 'ok')", (k, v))
+    db.commit()
+    raw = [{"sjh": "a", "label": "재학기간", "ph": "입학일", "fmt": "YM", "type": "text", "name": "highschool.entranceDate",
+            "section": "고등학교 > 재학기간"},
+           {"sjh": "b", "label": "재학기간", "ph": "졸업일", "fmt": "YM", "type": "text", "name": "highschool.graduationDate",
+            "section": "고등학교 > 재학기간"},
+           {"sjh": "c", "label": "재학기간", "ph": "입학일", "type": "text", "name": "", "section": "대학교 > 재학기간"},
+           {"sjh": "d", "label": "평점", "ph": "평점", "type": "text", "name": "college[0].score", "section": "대학교 > 성적"},
+           {"sjh": "e", "label": "만점", "type": "select-one", "tag": "select", "name": "college[0].perfectScore",
+            "options": ["4.5", "4.3"], "section": "대학교 > 성적"}]
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 4, web.fields_from(raw), use_ai=False)}
+    assert rows["a"]["value"] == "2015.03" and rows["b"]["value"] == "2018.02"
+    assert rows["c"]["key"] == "admission" and rows["c"]["value"] == "2018.03"
+    assert rows["d"]["value"] == "3.95" and rows["e"]["value"] == "4.5"

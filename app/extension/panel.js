@@ -121,7 +121,7 @@ async function read() {
   } finally { $("read").disabled = false; }
 }
 
-const label = (r) => (r.row_no ? `${r.section || ""} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
+const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
 
 function tip(r) {
   if (r.type === "password") return "비밀번호는 직접 입력해 주세요. 앱은 읽지도 저장하지도 않아요";
