@@ -5,12 +5,19 @@ on:
     branches: [main]
   pull_request:
 
+# 같은 PR 에 새로 올리면 앞에 돌던 검사는 멈춘다(Actions 시간 아끼기)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pytest:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # 비공개 저장소는 macOS 1분이 10분, Windows 1분이 2분으로 셈한다. 앱은 동생 Windows PC 용이라
+        # macOS 는 빼고(맥에서는 로컬로 돌림) Windows·Ubuntu 만 돈다
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
