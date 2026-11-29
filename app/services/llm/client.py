@@ -95,3 +95,4 @@ def _record(conn, purpose: str, provider: Provider, reply: Reply, key: str) -> N
         " VALUES (?,?,?,?,?,?,?)",
         (purpose, provider.name, provider.model, reply.input_tokens, reply.output_tokens, reply.cached_tokens, key),
     )
+    conn.commit()   # 다시 묻는 AI 호출 동안 쓰기 잠금을 쥐고 있지 않게

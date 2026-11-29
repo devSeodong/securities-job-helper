@@ -266,3 +266,25 @@ def test_side_text_plus_image_body_still_uses_ocr():
     f = fetch(URL, ocr=FakeOcr(), transport=site({URL: (200, html, "text/html"),
                                                   img: (200, b"\x89PNG" + b"0" * 20000, "image/png")}))
     assert f.ocr_used and "리서치센터" in f.text and "마감일" in f.text
+
+
+def test_ocr_cache_write_does_not_hold_db_lock(tmp_path):
+    """글자 인식 캐시를 쓴 뒤 바로 닫아서, 다른 연결(뒤에서 도는 작업)이 공고를 고칠 수 있다."""
+    import sqlite3
+    from app.db import connect, migrate
+    from app.services.ingest.ocr import CachedOcr, OcrLine
+    path = tmp_path / "t.db"
+    a = connect(path)
+    migrate(a)
+
+    class Eng:
+        name = "fake"
+
+        def recognize(self, data):
+            return [OcrLine(text="모집 요강", conf=0.9, x=0, y=0, w=10, h=10)]
+
+    CachedOcr(Eng(), a).recognize(b"x" * 100)
+    assert not a.in_transaction
+    b = sqlite3.connect(path, timeout=0)
+    b.execute("INSERT INTO settings(key, value_json) VALUES ('t', '1')")
+    b.commit()

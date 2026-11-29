@@ -107,6 +107,7 @@ class CachedOcr:
             "INSERT OR REPLACE INTO ocr_cache(sha256, engine, lines_json) VALUES (?, ?, ?)",
             (sha, self.name, json.dumps([asdict(ln) for ln in lines], ensure_ascii=False)),
         )
+        self.conn.commit()   # 바로 닫는다. 안 닫으면 다음 쪽을 읽는 몇 분 동안 DB 쓰기를 막아 「database is locked」
         return lines
 
 
