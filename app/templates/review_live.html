@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}15인 모의 심사 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block bodyclass %} class="rv"{% endblock %}
 {% block content %}
 {# 피그마 T-05a 15인 모의 심사 · 라이브. 화면은 review_events 를 SSE 로 받아 다시 그릴 뿐이다. #}
 <div class="pagehead">

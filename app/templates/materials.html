@@ -11,6 +11,8 @@
     <h1 class="headline">자료 {{ o.read }}개를 읽고 <em>경험 {{ ledger.experiences|length }}개</em>로 정리했어요</h1>
     {% elif folder and o.total %}
     <h1 class="headline">자료 {{ o.read }}개에서 문단 <em>{{ "{:,}".format(o.paras) }}개</em>를 빠짐없이 모았어요</h1>
+    {% elif folder and watch.status == "reading" %}
+    <h1 class="headline">폴더의 자료를 읽고 있어요</h1>
     {% elif folder %}
     <h1 class="headline">폴더에 읽을 자료가 아직 없어요</h1>
     {% else %}
@@ -341,7 +343,8 @@
     try {
       const s = await (await fetch("/materials/status")).json();
       const w = s.ledger === "running" ? ["경험 장부를 정리하고 있어요", "is-busy"] : (LABEL[s.status] || LABEL.off);
-      badge.textContent = w[0];
+      const pr = s.progress;
+      badge.textContent = (s.status === "reading" && pr && pr.total) ? `읽는 중 ${pr.done}/${pr.total}` + (pr.name ? ` · ${pr.name}` : "") : w[0];
       badge.className = "watch " + w[1];
       if (s.version !== version && !typing()) location.reload();
     } catch (_) { /* 앱이 꺼졌으면 조용히 둔다 */ }

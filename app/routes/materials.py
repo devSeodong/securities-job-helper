@@ -116,6 +116,13 @@ def set_folder(request: Request, folder: str = Form(...)):
     if not path.is_dir():
         return _page(request, error=f"폴더를 찾을 수 없어요: {path}")
     set_setting(request.app.state.db, FOLDER_KEY, str(path.resolve()))
+    watcher = request.app.state.watcher
+    if watcher.running:     # 폴더 감시가 뒤에서 읽는다. 화면은 바로 돌려주고 진행 상황을 보여 준다
+        request.app.state.db.commit()
+        watcher.status = "reading"
+        watcher.poke()
+        request.app.state.flash = "폴더를 연결했어요. 파일을 하나씩 읽고 있어요. AI 없이 이 컴퓨터 안에서 읽어요."
+        return RedirectResponse("/materials", status_code=303)
     return rescan(request)
 
 
