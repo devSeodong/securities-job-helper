@@ -38,3 +38,56 @@ def test_rebuild_on_version(db):
     vals = [r[0] for r in db.execute("SELECT value FROM profile_fields WHERE key = 'email'")]
     assert vals == ["test1234@example.com"] and get_setting(db, "profile.version")
     assert not store.rebuild_if_stale(db)
+
+
+def test_label_after_name_label_is_not_a_name():
+    from app.services.profile.extract import extract_fields
+    keys = {f.key: f.value for f in extract_fields([(0, "성명 생년월일 연락처"), (1, "구성명령이나 옵션을 고른다")])}
+    assert "name" not in keys
+
+
+def test_email_glued_to_url_and_full_scale_gpa():
+    from app.services.profile.extract import extract_fields
+    got = {f.key: f.value for f in extract_fields([(0, "hong.test@example.comhttps://github.com/hong 학점 4.5/4.5")])}
+    assert got["email"] == "hong.test@example.com"
+    assert "gpa" not in got
+
+
+def test_word_before_university_is_not_school():
+    from app.services.profile.extract import extract_fields
+    for t in ("졸업대학교 2020", "6개월대학교 과정"):
+        assert "school" not in {f.key for f in extract_fields([(0, t)])}
+
+
+def test_glued_school_merges_with_clean_one(tmp_path):
+    from app.config import Paths
+    from app.db import open_db
+    from app.services.profile.extract import Field
+    from app.services.profile.store import refresh_statuses, save_fields
+    conn = open_db(Paths(tmp_path).ensure())
+    conn.execute("INSERT INTO source_files(path, kind, sha256, size, mtime) VALUES ('a.pdf','pdf','x',1,0)")
+    fid = conn.execute("SELECT id FROM source_files").fetchone()[0]
+    for i in range(2):
+        conn.execute("INSERT INTO chunks(file_id, para_idx, text_clean) VALUES (?,?,?)", (fid, i, "t"))
+    ids = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY para_idx")]
+    save_fields(conn, [Field("school", "가나다대학교", 0), Field("school", "교가나다대학교", 1)], dict(enumerate(ids)))
+    refresh_statuses(conn)
+    rows = conn.execute("SELECT DISTINCT value, status FROM profile_fields WHERE key='school'").fetchall()
+    assert [tuple(r) for r in rows] == [("가나다대학교", "ok")]
+
+
+def test_word_glued_before_email_merges(tmp_path):
+    from app.config import Paths
+    from app.db import open_db
+    from app.services.profile.extract import Field
+    from app.services.profile.store import refresh_statuses, save_fields
+    conn = open_db(Paths(tmp_path).ensure())
+    conn.execute("INSERT INTO source_files(path, kind, sha256, size, mtime) VALUES ('a.pdf','pdf','x',1,0)")
+    fid = conn.execute("SELECT id FROM source_files").fetchone()[0]
+    for i in range(2):
+        conn.execute("INSERT INTO chunks(file_id, para_idx, text_clean) VALUES (?,?,?)", (fid, i, "t"))
+    ids = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY para_idx")]
+    save_fields(conn, [Field("email", "hong@example.com", 0), Field("email", "Portfoliohong@example.com", 1)],
+                dict(enumerate(ids)))
+    refresh_statuses(conn)
+    assert [r[0] for r in conn.execute("SELECT DISTINCT value FROM profile_fields WHERE key='email'")] == ["hong@example.com"]

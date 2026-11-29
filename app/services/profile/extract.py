@@ -37,7 +37,7 @@ class Field:
     para_idx: int
 
 
-VERSION = "profile-v2"   # 규칙을 바꾸면 올린다. 앱이 켜질 때 이미 읽은 파일의 기본 정보를 다시 뽑는다
+VERSION = "profile-v3"   # 규칙을 바꾸면 올린다. 앱이 켜질 때 이미 읽은 파일의 기본 정보를 다시 뽑는다
 
 # 표 칸 이름이 값과 띄어쓰기 없이 붙어 나오는 경우(PDF 표)를 떼어 낸다
 LABEL_WORDS = ("학교명", "학교소재지", "소재지", "학교", "전공", "부전공", "복수전공", "주전공", "학점", "평점", "평균",
@@ -51,6 +51,12 @@ REGIONS = ("서울특별시", "서울시", "서울", "부산광역시", "부산"
 _PREFIX_RE = re.compile("^(?:" + "|".join(sorted(map(re.escape, LABEL_WORDS + REGIONS), key=len, reverse=True)) + ")")
 
 
+# 「졸업대학교」「개월대학교」처럼 표 글자가 학교 이름 자리에 끼는 경우
+NOT_NAME = frozenset(LABEL_WORDS) | {"개월", "학년", "년도", "과정", "소속", "지역"}
+# 「성명」 바로 뒤에 다른 칸 이름이 붙어 나오는 경우
+NAME_STOP = ("생년", "한글", "영문", "한자", "주소", "성별", "연락", "이메", "휴대", "전화", "사진", "나이", "국적")
+
+
 def _strip_labels(name: str, tail: str) -> str | None:
     """「학교명학교소재지성신여자대학교」 → 「성신여자대학교」. 남은 이름이 너무 짧거나 길면 None."""
     while True:
@@ -58,8 +64,8 @@ def _strip_labels(name: str, tail: str) -> str | None:
         if not m or len(name) - m.end() < len(tail) + 2:
             break
         name = name[m.end():]
-    core = len(name) - len(tail)
-    return name if 2 <= core <= 10 else None
+    core = name[: len(name) - len(tail)]
+    return name if 2 <= len(core) <= 10 and core not in NOT_NAME else None
 
 
 def _sp(word: str) -> str:
@@ -76,7 +82,7 @@ def _ymd(s: str) -> str:
     return f"{int(y):04d}-{int(m):02d}-{int(d):02d}"
 
 
-NAME_RE = re.compile(_sp("성명") + r"\s*[:：]?\s*(?:\[한글\]\s*)?([가-힣]{2,4})(?![가-힣])")
+NAME_RE = re.compile(r"(?<![가-힣])" + _sp("성명") + r"\s*[:：]?\s*(?:\[한글\]\s*)?([가-힣]{2,4})(?![가-힣])")
 NAME_HANJA_RE = re.compile(r"\[한자\]\s*([\u4e00-\u9fff]{2,4})")
 NAME_EN_RE = re.compile(r"\[영문\]\s*([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,2})")
 BIRTH_RE = re.compile(_sp("생년월일") + r"\s*[:：]?\s*(\d{4}\s*[년./-]\s*\d{1,2}\s*[월./-]\s*\d{1,2})")
@@ -122,7 +128,7 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
             out.append(f)
 
     for idx, text in paras:
-        if m := NAME_RE.search(text):
+        if (m := NAME_RE.search(text)) and not m.group(1).startswith(NAME_STOP):
             add("name", m.group(1), idx)
         if m := NAME_HANJA_RE.search(text):
             add("name_hanja", m.group(1), idx)
@@ -134,7 +140,7 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
             add("phone", re.sub(r"\D", "", m.group(0)), idx)
         no_phone = re.sub(r"(?i)e-?mail\s*[:：]?", " ", MOBILE_RE.sub(" ", text))
         if m := EMAIL_RE.search(no_phone):
-            add("email", m.group(0), idx)
+            add("email", re.sub(r"(?i)(?:https?|www)$", "", m.group(0)), idx)
         if m := ADDRESS_RE.search(text):
             add("address", m.group(0), idx)
 
@@ -156,7 +162,7 @@ def extract_fields(paras: list[tuple[int, str]]) -> list[Field]:
             add("graduation", _ym(m.group(3), m.group(4)), idx)
             if m.group(5):
                 add("grad_status", m.group(5).strip("()"), idx)
-        if m := GPA_RE.search(text):
+        if (m := GPA_RE.search(text)) and float(m.group(1)) < float(m.group(2)):   # 「4.5/4.5」는 만점 칸
             add("gpa", f"{m.group(1)}/{m.group(2)}", idx)
 
         if "자격" in text or "발급기관" in text:

@@ -120,7 +120,7 @@
     {% for kind, name in [("photo", "증명사진"), ("sign", "서명")] %}
     <div class="imgset__item">
       <div class="imgset__thumb imgset__thumb--{{ kind }}">{% if images[kind] %}<img src="/settings/images/{{ kind }}" alt="{{ name }}">{% else %}<span class="muted small">없음</span>{% endif %}</div>
-      <strong>{{ name }}</strong>
+      <strong class="imgset__name">{{ name }}</strong>
       <form method="post" action="/settings/images/{{ kind }}" enctype="multipart/form-data" class="imgset__form">
         <input class="input" type="file" name="file" accept=".jpg,.jpeg,.png" required>
         <button class="btn btn--weak btn--sm">{{ "바꾸기" if images[kind] else "올리기" }}</button>

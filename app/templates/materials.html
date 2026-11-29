@@ -66,7 +66,7 @@
 <section class="card summary">
   <div class="summary__amount">
     <span class="label">AI에 보내는 양</span>
-    <strong class="amount">{{ "{:,}".format(o.all_tokens) }} → <em>{{ "{:,}".format(o.tokens) }}</em> 토큰</strong>
+    <strong class="amount">{{ "{:,}".format(o.all_tokens) }} → <span class="nowrap"><em>{{ "{:,}".format(o.tokens) }}</em> 토큰</span></strong>
     <span class="good">{% if o.saved_pct %}{{ o.saved_pct }}% 줄였어요 · {% endif %}1~3단계는 AI 없이 PC에서 처리</span>
   </div>
   <ol class="steps">

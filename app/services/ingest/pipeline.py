@@ -131,6 +131,7 @@ def _read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
             summary.ocr_check += 1
         else:
             summary.errors += 1
+    exclude_ocr_copies(conn)
     profile_store.refresh_statuses(conn)
     profile_store.mask_names_everywhere(conn, profile_store.known_names(conn))
     set_setting(conn, "materials.unsupported", summary.scan.unsupported)
@@ -140,6 +141,38 @@ def _read_folder(conn: sqlite3.Connection, root: Path) -> ReadSummary:
         "removed": summary.scan.removed, "read": summary.read,
     })
     return summary
+
+
+COPY_MIN = 0.5   # 글자 인식 문단의 두 글자 조각 중 이만큼이 다른 파일 한 곳에 있으면 같은 내용으로 본다
+
+
+def _bigrams(text: str) -> set[str]:
+    t = re.sub(r"[^0-9A-Za-z가-힣]", "", text).lower()
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def exclude_ocr_copies(conn: sqlite3.Connection) -> int:
+    """「경력기술서 미리보기.png」처럼 글자로 읽은 다른 파일을 찍은 사진은, 글자 인식이 깨져 있어 경험 정리를 흐린다.
+    사진에서 읽은 글이 다른 파일(글자로 읽은 것) 하나와 거의 같으면 그 문단들은 보내지 않는다(excluded='copy').
+    동생이 「보내기」를 누른 문단은 그대로 둔다. 원문 사본은 지우지 않는다."""
+    texts = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT t.file_id, t.text, f.extract_method FROM source_texts t JOIN source_files f ON f.id = t.file_id "
+        "WHERE f.dup_of_id IS NULL")}
+    plain = {fid: _bigrams(t) for fid, (t, m) in texts.items() if m == "text"}
+    n = 0
+    for fid, (text, method) in texts.items():
+        if method not in ("ocr", "text+ocr"):
+            continue
+        grams = _bigrams(text)
+        if len(grams) < 30:
+            continue
+        best = max((len(grams & g) / len(grams) for o, g in plain.items() if o != fid), default=0.0)
+        if best >= COPY_MIN:
+            n += conn.execute("UPDATE chunks SET excluded = 'copy' WHERE file_id = ? AND ocr = 1 "
+                              "AND excluded IS NULL AND user_included = 0", (fid,)).rowcount
+            update_sent_chars(conn, fid)
+    conn.commit()
+    return n
 
 
 def has_changes(summary: ReadSummary) -> bool:

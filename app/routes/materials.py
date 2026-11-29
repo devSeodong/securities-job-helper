@@ -175,7 +175,7 @@ def confirm_field(request: Request, field_id: int):
     return RedirectResponse("/materials", status_code=303)
 
 
-EXCLUDE_LABELS = {"boilerplate": "안내문", "duplicate": "같은 파일 안 반복", "user": "직접 뺌"}
+EXCLUDE_LABELS = {"boilerplate": "안내문", "duplicate": "같은 파일 안 반복", "user": "직접 뺌", "copy": "다른 파일과 같은 내용"}
 
 
 @router.get("/materials/files/{file_id}", response_class=HTMLResponse)
