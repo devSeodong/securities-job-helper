@@ -54,7 +54,7 @@ def detect_format(path: Path) -> str:
     if ext in ("docx", "hwpx"):
         return ext
     if ext == "hwp":
-        raise FormError("HWP 양식은 아직 바로 채우지 못해요. 한글에서 「다른 이름으로 저장 → HWPX」로 저장해서 올려 주세요.")
+        return "hwp"   # 올릴 때 HWPX 로 바꿔서 다룬다(forms/hwp.py)
     raise FormError("DOCX나 HWPX 양식 파일을 올려 주세요.")
 
 
@@ -64,6 +64,8 @@ class _Doc:
     def __init__(self, path: Path):
         self.path = path
         self.fmt = detect_format(path)
+        if self.fmt == "hwp":
+            raise FormError("HWP 양식은 HWPX 로 바꾼 뒤에 읽어요. 한글에서 HWPX 로 저장해서 올려 주세요.")
         try:
             self.zf = zipfile.ZipFile(path)
         except zipfile.BadZipFile as e:

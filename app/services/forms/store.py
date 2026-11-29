@@ -65,6 +65,11 @@ def add_form(conn: sqlite3.Connection, data_dir: Path, pid: int, filename: str, 
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{pid}_{h[:10]}{ext}"
     path.write_bytes(data)
+    if fmt == "hwp":   # F-15: HWPX 로 바꿔서 같은 방식으로 채운다. 원본 HWP 사본도 남긴다
+        from app.services.forms import hwp
+        conv = path.with_suffix(".hwpx")
+        hwp.to_hwpx(path, conv)
+        path, fmt = conv, "hwpx"
     fields = doc.read_fields(path)
     if not fields:
         path.unlink(missing_ok=True)
