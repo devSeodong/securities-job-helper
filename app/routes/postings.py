@@ -8,7 +8,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ingest.ocr import CachedOcr, get_engine
-from app.services.postings import essays, store
+from app.services.llm.providers import LLMError
+from app.services.postings import draft, essays, store
 from app.services.postings.fetch import FetchError
 
 router = APIRouter()
@@ -178,3 +179,35 @@ def essay_diff(request: Request, pid: int, qid: int, a: int, b: int):
     except KeyError:
         return HTMLResponse('<p class="muted">비교할 버전을 찾지 못했어요.</p>', status_code=404)
     return templates.TemplateResponse(request, "essay_diff.html", {"d": d, "pid": pid, "qid": qid})
+
+
+@router.post("/postings/{pid}/plan")
+async def essay_plan(request: Request, pid: int):
+    try:
+        out = await run_in_threadpool(draft.plan, request.app.state.db, pid)
+        request.app.state.flash = f"문항 {len(out)}개에 쓸 경험을 나눴어요." if out else "나눌 문항이 없어요."
+    except KeyError:
+        return RedirectResponse("/", status_code=303)
+    except LLMError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/draft")
+async def essay_draft(request: Request, pid: int, qid: int):
+    try:
+        r = await run_in_threadpool(draft.write_draft, request.app.state.db, pid, qid)
+        if not r["new"]:
+            msg = "자료가 그대로라 초안도 그대로예요."
+        else:
+            msg = f"AI 초안을 {r['version']}번째 버전으로 썼어요."
+            if r["gaps"]:
+                msg += f" 자료에 없는 내용 {r['gaps']}개는 빈 자리로 두고 질문을 만들었어요."
+            if r["flagged"]:
+                msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
+        request.app.state.flash = msg
+    except KeyError:
+        return RedirectResponse(f"/postings/{pid}", status_code=303)
+    except LLMError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
