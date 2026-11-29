@@ -511,3 +511,27 @@ input.input--sm[type=number] { width: 90px; }
 .imgset__thumb img { width: 100%; height: 100%; object-fit: contain; }
 .imgset__form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .imgset__form .input[type=file] { width: 100%; padding: 6px 8px; font-size: 12px; }
+
+/* 내 경험 */
+.card--link { display: block; color: inherit; text-decoration: none; }
+.card--link:hover { background: var(--t-gray50); }
+.gap { margin-top: 12px; }
+.gap__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gap .subhead { margin: 14px 0 4px; font-size: 14px; }
+.gap__list li { padding: 6px 0; border-top: 1px solid var(--t-gray100); font-size: 14px; line-height: 1.55; }
+.gap__list li:first-child { border-top: 0; }
+.gap__list .chip { margin-left: 4px; text-decoration: none; }
+.kv dd { white-space: pre-line; }
+
+/* 창을 좁게 줄였을 때(노트북 반쪽 화면 등) */
+.nav__tab, .nav__brand, .nav__usage { white-space: nowrap; }
+@media (max-width: 960px) {
+  .cols { grid-template-columns: 1fr; }
+  .nav__inner { gap: 16px; overflow-x: auto; }
+  .nav__usage { display: none; }
+}
+@media (max-width: 720px) {
+  .pagehead { flex-direction: column; align-items: flex-start; }
+  .pagehead__actions { flex-wrap: wrap; }
+  .page { padding-left: 16px; padding-right: 16px; }
+}
