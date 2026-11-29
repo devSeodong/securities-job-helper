@@ -66,10 +66,17 @@ def sync(conn: sqlite3.Connection) -> int:
     """빈 칸마다 질문을 맞춘다. 새로 만든 질문 수를 돌려준다."""
     now = datetime.now().isoformat(timespec="seconds")
     made = 0
+    from app.services.profile import credentials
     exps = conn.execute("SELECT id, title, missing_json FROM experiences ORDER BY id").fetchall()
     live = set()
     for e in exps:
         for m in json.loads(e["missing_json"] or "[]"):
+            if known := credentials.known_answer(conn, m, e["title"]):
+                # 자료에 이미 있는 어학 성적은 묻지 않고 카드에 채운다
+                _fill_extra(conn, e["id"], f"어학: {known}")
+                _close_missing(conn, e["id"], m)
+                _rebuild_card(conn, e["id"])
+                continue
             live.add((e["id"], m))
             field, step = classify(m)
             cur = conn.execute(
@@ -147,6 +154,13 @@ def view(conn: sqlite3.Connection, qid: int | None = None) -> dict:
     }
 
 
+def _fill_extra(conn, exp_id: int, text: str) -> None:
+    old = conn.execute("SELECT extra FROM experiences WHERE id = ?", (exp_id,)).fetchone()[0]
+    if old and text in old:
+        return
+    conn.execute("UPDATE experiences SET extra = ? WHERE id = ?", (f"{old}\n{text}" if old else text, exp_id))
+
+
 def _close_missing(conn, exp_id: int, missing: str) -> None:
     row = conn.execute("SELECT missing_json FROM experiences WHERE id = ?", (exp_id,)).fetchone()
     items = [m for m in json.loads(row["missing_json"] or "[]") if m != missing]
@@ -163,6 +177,9 @@ def answer(conn: sqlite3.Connection, qid: int, text: str) -> int:
     clean, _ = mask_text(text, known_names(conn))
     if q["origin"] == "essay":
         return _answer_essay(conn, q, clean)
+    from app.services.profile import credentials
+    if (test := credentials.test_in(q["missing"])) and (score := credentials.score_from_answer(test, clean)):
+        credentials.add_user(conn, "lang", {"test": test, "score": score, "date": ""})   # 확인된 정보에도
     field = q["field"] if q["field"] in (*STEP_OF_FIELD, "extra") else "extra"
     old = conn.execute(f"SELECT {field} FROM experiences WHERE id = ?", (q["origin_id"],)).fetchone()[0]
     if field == "extra":
