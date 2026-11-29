@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}자소서 미리보기 · {{ v.posting.company or "공고" }}{% endblock %}
+{% block content %}
+<a class="back noprint" href="/postings/{{ v.posting.id }}">‹ {{ v.posting.company or "공고" }} · {{ v.posting.title }}</a>
+<div class="pagehead"><div class="pagehead__text">
+  <h1 class="headline">{{ page.headline }}</h1>
+  <p class="sub">{{ v.posting.company }} · {{ v.posting.title }}{% if v.posting.deadline_at %} · 마감 {{ v.posting.deadline_at }}{% endif %} · 전체 {{ "{:,}".format(v.total_chars) }}자</p>
+</div>
+<div class="pagehead__actions noprint">
+  <button class="btn btn--white" type="button" data-copy="all">전체 복사</button>
+  <button class="btn btn--white" type="button" onclick="window.print()">인쇄·PDF</button>
+</div></div>
+{% if v.repeated %}<p class="toast noprint">「{{ v.repeated|join("」, 「") }}」 경험을 여러 문항에 썼어요. 문항마다 다른 경험을 쓰면 더 많이 보여 줄 수 있어요.</p>{% endif %}
+
+{% for it in v.questions %}
+<section class="card preview">
+  <div class="card__head">
+    <h2 class="card__title">{{ it.no }}. {{ it.question }}</h2>
+    <span class="tag {{ 'tag--red' if it.state == 'over' else 'tag--gray' if it.state == 'empty' else 'tag--green' }}">
+      {% if it.state == "empty" %}아직 안 씀{% else %}{{ "{:,}".format(it.counts.with_spaces) }}{% if it.limit %} / {{ "{:,}".format(it.limit) }}{% endif %}자{% endif %}</span>
+  </div>
+  {% if it.text %}
+  <div class="preview__text" id="a{{ it.id }}">{{ it.text }}</div>
+  <p class="muted preview__meta">공백 빼고 {{ "{:,}".format(it.counts.no_spaces) }}자 · {{ "{:,}".format(it.counts.bytes) }}바이트 · {{ it.version }}번째 버전{% if it.experiences %} · 쓴 경험: {{ it.experiences|join(", ") }}{% endif %}</p>
+  {% else %}
+  <p class="muted">아직 답을 쓰지 않았어요.</p>
+  {% endif %}
+  <div class="actions noprint">
+    {% if it.text %}<button class="btn btn--ghost btn--sm" type="button" data-copy="a{{ it.id }}">이 답 복사</button>{% endif %}
+    <a class="btn btn--weak btn--sm" href="/postings/{{ v.posting.id }}/essays/{{ it.id }}">{{ "고치기" if it.text else "쓰기" }}</a>
+  </div>
+</section>
+{% else %}
+<section class="card"><p class="muted">공고 상세에서 자소서 문항을 넣으면 여기서 한 번에 볼 수 있어요.</p></section>
+{% endfor %}
+<textarea id="plain" hidden>{{ v.plain }}</textarea>
+
+<script>
+document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  const id = b.dataset.copy, text = id === "all" ? document.getElementById("plain").value : document.getElementById(id).textContent;
+  try { await navigator.clipboard.writeText(text); const t = b.textContent; b.textContent = "복사했어요"; setTimeout(() => b.textContent = t, 1500); }
+  catch (e) { b.textContent = "복사하지 못했어요"; }
+}));
+</script>
+{% endblock %}

@@ -70,3 +70,27 @@ def test_editor_pages(client, monkeypatch):
     assert "3번째 버전으로 다시 불러왔어요" in r.text and "지원 동기 초안</textarea>" in r.text
     r = client.get(f"/postings/{pid}")
     assert "이어 쓰기" in r.text and "3번째 버전" in r.text
+
+
+def test_preview_summary(db, posting):
+    pid, q2 = posting
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    essays.save(db, pid, q1, "지원 동기 답", [1])
+    v = essays.preview(db, pid)
+    assert v["written"] == 1 and v["questions"][1]["state"] == "empty" and "(아직 안 씀)" in v["plain"]
+    essays.save(db, pid, q2, "가" * 801, [1])
+    v = essays.preview(db, pid)
+    assert v["over"] == 1 and v["repeated"] == ["투자동아리 기업분석"]
+    assert v["plain"].startswith("1. 가나증권에 지원한 동기를 적어 주세요 (1,000자)\n\n지원 동기 답")
+
+
+def test_preview_page(client, monkeypatch):
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    pid = r.url.path.rsplit("/", 1)[1]
+    assert "전체 미리보기" in r.text
+    db = client.app.state.db
+    qid = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "첫 줄\n둘째 줄"})
+    r = client.get(f"/postings/{pid}/preview")
+    assert "문항 2개 중 1개를 썼어요" in r.text and "첫 줄\n둘째 줄" in r.text and "전체 복사" in r.text

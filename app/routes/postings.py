@@ -151,3 +151,21 @@ def essay_restore(request: Request, pid: int, qid: int, version: int = Form(...)
     except KeyError:
         pass
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+
+
+@router.get("/postings/{pid}/preview", response_class=HTMLResponse)
+def preview_page(request: Request, pid: int):
+    v = essays.preview(request.app.state.db, pid)
+    if v is None:
+        return RedirectResponse("/", status_code=303)
+    page = dict(nav_page("/"))
+    n = len(v["questions"])
+    if not n:
+        page["headline"] = "이 공고에는 아직 자소서 문항이 없어요"
+    elif v["written"] < n:
+        page["headline"] = f"문항 {n}개 중 {v['written']}개를 썼어요"
+    elif v["over"]:
+        page["headline"] = f"모두 썼는데, 글자 수를 넘은 문항이 {v['over']}개 있어요"
+    else:
+        page["headline"] = f"문항 {n}개를 모두 썼어요"
+    return templates.TemplateResponse(request, "essay_preview.html", {"nav": NAV, "page": page, "v": v})

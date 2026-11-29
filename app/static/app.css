@@ -228,3 +228,13 @@ summary { cursor: pointer; }
 .exp-pick .item { cursor: pointer; align-items: flex-start; }
 .exp-pick input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--t-blue); }
 .exp-pick__card { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+/* F-10 자소서 미리보기 */
+.preview__text { white-space: pre-wrap; line-height: 1.9; font-size: 16px; margin: 0 0 12px; }
+.preview__meta { font-size: 13px; margin-bottom: 12px; }
+.preview .card__title { font-size: 18px; line-height: 1.5; }
+@media print {
+  .noprint, .nav, header, nav { display: none !important; }
+  body { background: #fff; }
+  .card { padding: 0 0 24px; break-inside: avoid; }
+}
+a.btn { text-decoration: none; }

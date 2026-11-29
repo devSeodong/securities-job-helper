@@ -122,3 +122,30 @@ def progress(conn: sqlite3.Connection, qid: int, limit: int | None) -> dict:
         return {"state": "over", "label": f"{n:,}자 · {n - limit:,}자 넘음", "version": r["version"]}
     return {"state": "draft", "label": f"{n:,}자" + (f" / {limit:,}자" if limit else "") + f" · {r['version']}번째 버전",
             "version": r["version"]}
+
+
+def preview(conn: sqlite3.Connection, pid: int) -> dict | None:
+    """공고의 모든 문항과 최신 답을 한 화면에. 제출 전 점검용."""
+    p = conn.execute("SELECT id, company, title, deadline_at, status FROM postings WHERE id = ?", (pid,)).fetchone()
+    if p is None:
+        return None
+    titles = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM experiences")}
+    items, plain = [], []
+    for q in conn.execute("SELECT * FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,)):
+        a = conn.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1",
+                         (q["id"],)).fetchone()
+        text = a["text"] if a else ""
+        c = counts(text)
+        lim = q["char_limit"]
+        state = "empty" if not text else "over" if lim and c["with_spaces"] > lim else "ok"
+        ids = json.loads(a["experience_ids_json"] or "[]") if a else []
+        items.append({"id": q["id"], "no": q["no"], "question": q["text"], "limit": lim, "text": text, "counts": c,
+                      "state": state, "version": a["version"] if a else None,
+                      "experiences": [titles[i] for i in ids if i in titles]})
+        plain.append(f"{q['no']}. {q['text']}" + (f" ({lim:,}자)" if lim else "") + "\n\n" + (text or "(아직 안 씀)"))
+    used = [e for it in items for e in it["experiences"]]
+    repeated = sorted({e for e in used if used.count(e) > 1})
+    return {"posting": dict(p), "questions": items, "plain": "\n\n\n".join(plain),
+            "written": sum(it["state"] != "empty" for it in items),
+            "over": sum(it["state"] == "over" for it in items),
+            "total_chars": sum(it["counts"]["with_spaces"] for it in items), "repeated": repeated}

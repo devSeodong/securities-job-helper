@@ -41,7 +41,8 @@
   {% endif %}
 
   <section class="card">
-    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2></div>
+    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2>
+      {% if p.essays %}<a class="btn btn--white btn--sm" href="/postings/{{ p.id }}/preview">전체 미리보기</a>{% endif %}</div>
     {% if p.essays %}
     <ol class="rows">
       {% for q in p.essays %}
