@@ -237,3 +237,12 @@ def test_image_settings_routes(client):
     assert "증명사진·서명" in client.get("/settings").text
     client.post("/settings/images/photo/delete")
     assert client.get("/settings/images/photo").status_code == 404
+
+
+def test_high_school_section_maps_to_high_school_values(db):
+    """「고등학교」 묶음 아래의 학교명·입학일·졸업일은 대학교가 아니라 고등학교 값으로."""
+    fs = [doc.FormField(id="a", label="학교명", header="고등학교", kind="text"), doc.FormField(id="b", label="입학일", header="고등학교", kind="text"),
+          doc.FormField(id="c", label="졸업일", header="고등학교", kind="text"), doc.FormField(id="d", label="입학일", header="대학교", kind="text"),
+          doc.FormField(id="e", label="입학일", header="대학원 > 재학기간", kind="text")]
+    m = mapping.rule_map(db, 0, fs)
+    assert m == {"a": "high_school", "b": "hs_admission", "c": "hs_graduation", "d": "admission"}

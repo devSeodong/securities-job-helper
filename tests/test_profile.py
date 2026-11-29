@@ -142,3 +142,16 @@ def test_confirm_from_page(client, tmp_path):
     assert r.status_code == 200
     assert "파일마다 달라요" not in r.text
     assert "직접 고름" in r.text
+
+
+def test_high_school_and_university_periods_from_resume_lines():
+    """이력서에 흔한 「2015.03 ~ 2018.02 ○○고등학교 졸업」 줄에서 학교별 기간을 뽑는다."""
+    paras = [(0, "학력사항"),
+             (1, "2015.03 ~ 2018.02 가나여자고등학교 졸업"),
+             (2, "다라대학교 경영학과 2018년 3월 - 2024년 8월 졸업")]
+    f = {}
+    for x in extract_fields(paras):
+        f.setdefault(x.key, []).append(x.value)
+    assert f["high_school"] == ["가나여자고등학교"]
+    assert f["hs_admission"] == ["2015-03"] and f["hs_graduation"] == ["2018-02"]
+    assert f["admission"] == ["2018-03"] and f["graduation"] == ["2024-08"]
