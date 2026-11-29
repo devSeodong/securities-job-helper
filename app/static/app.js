@@ -90,6 +90,7 @@
     [/\/settings\/notion/, "노션에 연결하고 있어요", "보통 10~30초 걸려요"],
     [/\/postings\/found\/run$/, "새 공고를 찾고 있어요", "모을 곳마다 몇 초씩 걸려요"],
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
+    [/\/resume\/build$/, "AI가 경험 카드를 이력서 항목으로 나누고 있어요", "보통 30초~1분 걸려요"],
   ];
   const toast = document.getElementById("busy");
   // 지우기처럼 되돌릴 수 없는 버튼은 한 번 더 묻는다. 브라우저 기본 창 대신 앱 안 모달(sjhConfirm)

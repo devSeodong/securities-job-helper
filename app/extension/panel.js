@@ -198,6 +198,13 @@ function draw() {
 }
 
 // ---------------------------------------------------------------- 차례대로 하기
+const PICK = {
+  many: (v) => `검색 결과가 여러 개예요. 「${v}」에 맞는 걸 골라 주세요`,
+  none: (v) => `「${v}」로 찾지 못했어요. 검색 창에서 직접 골라 주세요`,
+  nopopup: (v) => `검색 버튼을 눌러 「${v}」를 찾아 골라 주세요`,
+  picked: (v) => `「${v}」를 골랐어요. 창에서 맞게 들어갔는지 확인해 주세요`,
+};
+
 async function fill_rows(rows) {
   const groups = [];
   for (const r of rows) {
@@ -205,11 +212,17 @@ async function fill_rows(rows) {
     if (last && last.fid === fid) last.items.push({ sjh: r.sjh, value: r.value }); else groups.push({ fid, items: [{ sjh: r.sjh, value: r.value }] });
   }
   let ok = 0, miss = 0;
+  const picks = [];   // 검색 창에서 못 고른 칸 → 직접 고르게 짚는다
   for (const g of groups) {
     const res = (await call(g.fid, "fillSteps", g.items).catch(() => null)) || {};
-    for (const it of g.items) (res[it.sjh] === "ok" ? ok++ : miss++);
+    for (const it of g.items) {
+      if (res[it.sjh] === "ok") { ok++; continue; }
+      const r = rows.find((x) => x.sjh === it.sjh);
+      if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
+      miss++;
+    }
   }
-  return { ok, miss };
+  return { ok, miss, picks };
 }
 
 async function run(i) {
@@ -224,8 +237,9 @@ async function run(i) {
   const s = st.steps[i];
   if (s.who === "app") {
     say(`앱이 ${s.rows.length}칸을 채우고 있어요.`);
-    const { miss } = await fill_rows(s.rows);
+    const { miss, picks } = await fill_rows(s.rows);
     s.done = true;
+    if (picks.length) st.steps.splice(i + 1, 0, ...picks.map((r) => ({ who: "me", rows: [r] })));
     if (miss) say(`${miss}칸은 넣지 못했어요(선택지가 맞지 않거나 화면이 바뀜). 창에서 직접 확인해 주세요.`);
     return run(i + 1);
   }
@@ -252,8 +266,10 @@ async function fill_all() {
   const rows = st.steps.filter((s) => s.who === "app").flatMap((s) => s.rows);
   if (!rows.length) return say("앱이 채울 칸이 없어요. 주황색 칸을 직접 해 주세요.");
   say(`앱이 ${rows.length}칸을 채우고 있어요.`);
-  const { ok, miss } = await fill_rows(rows);
+  const { ok, miss: m0, picks } = await fill_rows(rows);
+  const miss = m0 + picks.length;
   st.steps.forEach((s) => { if (s.who === "app") s.done = true; });
+  for (const r of picks) st.steps.push({ who: "me", rows: [r] });
   draw();
   await api("/ext/filled", { pid: st.pid }).catch(() => {});
   say(`${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요. 창에서 직접 확인해 주세요.` : "") + " 주황색 칸은 직접 해 주세요.");
