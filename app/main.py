@@ -103,6 +103,23 @@ def running_instance_url(data_dir: Path) -> str | None:
     return None
 
 
+def open_when_ready(url: str, timeout: float = 60.0, opener=webbrowser.open) -> bool:
+    """서버가 실제로 대답할 때 브라우저를 연다.
+    pull 한 직후 첫 실행은 파이썬 파일을 새로 컴파일하느라 느려서, 1초 뒤에 열면 빈 화면(연결 거부)이 떴다."""
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            if httpx.get(url + HEALTH_PATH, timeout=1.0).status_code == 200:
+                opener(url)
+                return True
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.3)
+    opener(url)   # 그래도 안 뜨면 열기라도 해서 새로 고침할 수 있게
+    return False
+
+
 def run() -> None:
     import uvicorn
 
@@ -115,7 +132,7 @@ def run() -> None:
     port = find_free_port()
     (paths.data_dir / PORT_FILE).write_text(str(port))
     url = f"http://{HOST}:{port}"
-    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
     uvicorn.run(create_app(paths), host=HOST, port=port, log_level="warning")
 
 
