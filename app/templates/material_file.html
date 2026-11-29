@@ -18,7 +18,7 @@
 <p class="notice notice--warn">글자 인식으로 읽은 문단 중 {{ d.low_conf }}개가 확실하지 않아요. 「글자 확인」 표시가 붙은 문단을 원본과 비교해 주세요.</p>
 {% endif %}
 {% if d.warnings %}
-<p class="notice notice--warn">안 보내는 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있어요. 노란 문단을 확인해 주세요.</p>
+<p class="notice notice--warn">안내문으로 표시한 문단 중 {{ d.warnings|length }}개에 경험일 수 있는 문장이 있는데 AI가 아직 못 봤어요. 경험 장부가 갱신되면 AI가 다시 읽어요.</p>
 {% endif %}
 
 {% if d.file.kind == "image" %}
@@ -60,6 +60,8 @@
         {% if c.page %}<span class="muted">{{ c.page }}쪽</span>{% endif %}
         {% if c.masked %}<span class="tag tag--gray">가림</span>{% endif %}
         {% if c.ocr_low_conf %}<span class="tag tag--orange">글자 확인</span>{% elif c.ocr %}<span class="tag tag--blue">글자 인식</span>{% endif %}
+        {% if c.verdict == "evidence" and c.experience_id %}<a class="tag tag--blue" href="/experiences/{{ c.experience_id }}">AI: {{ c.experience_title|truncate(16, True, "…") }}의 근거</a>
+        {% elif c.verdict == "none" and c.excluded in ("boilerplate", "duplicate") %}<span class="tag tag--gray">AI도 경험 아님</span>{% endif %}
         {% if c.excluded %}
           <span class="tag tag--orange">{{ labels.get(c.excluded, c.excluded) }}</span>
           <form method="post" action="/chunks/{{ c.id }}/include"><button class="btn btn--weak btn--sm" type="submit">보내기</button></form>

@@ -222,8 +222,11 @@ def file_detail(conn: sqlite3.Connection, file_id: int) -> dict | None:
         return None
     text = conn.execute("SELECT text FROM source_texts WHERE file_id = ?", (file_id,)).fetchone()
     chunks = [dict(r) for r in conn.execute(
-        "SELECT id, page, para_idx, text_clean, excluded, masked, tokens, ocr, ocr_low_conf FROM chunks"
-        " WHERE file_id = ? ORDER BY para_idx",
+        "SELECT c.id, c.page, c.para_idx, c.text_clean, c.excluded, c.masked, c.tokens, c.ocr, c.ocr_low_conf,"
+        " v.verdict, v.experience_id, e.title AS experience_title"
+        " FROM chunks c LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash"
+        " LEFT JOIN experiences e ON e.id = v.experience_id"
+        " WHERE c.file_id = ? ORDER BY c.para_idx",
         (file_id,),
     )]
     sent = [c for c in chunks if c["excluded"] is None]
@@ -245,8 +248,9 @@ EXPERIENCE_HINT_RE = re.compile(r"저는|제가|저의|했습니다|하였습니
 
 
 def exclusion_warnings(chunks: list[dict]) -> list[dict]:
-    """뺀 문단 중 경험일 수 있는 것. 동생이 직접 뺀 문단은 경고하지 않는다."""
-    return [c for c in chunks if c["excluded"] in ("boilerplate", "duplicate") and EXPERIENCE_HINT_RE.search(c["text_clean"])]
+    """안내문·반복으로 표시한 문단 중 경험일 수 있는데 AI 가 아직 판정하지 않은 것. 동생이 직접 뺀 문단은 경고하지 않는다."""
+    return [c for c in chunks if c["excluded"] in ("boilerplate", "duplicate") and EXPERIENCE_HINT_RE.search(c["text_clean"])
+            and c.get("verdict") in (None, "unclassified")]
 
 
 def materials_overview(conn: sqlite3.Connection) -> dict:
@@ -288,11 +292,14 @@ def materials_overview(conn: sqlite3.Connection) -> dict:
 
 
 def warning_files(conn: sqlite3.Connection) -> list[dict]:
-    """뺀 문단 중 경험일 수 있는 문장이 있는 파일. 「확인이 필요해요」에 올린다."""
+    """안내문·반복으로 표시한 문단 중 경험일 수 있는데 AI 가 아직 안 본 것이 있는 파일.
+    이런 문단도 경험 장부가 「(안내문으로 분류됨)」을 붙여 AI 에 보내므로, 판정이 난 문단은 다시 묻지 않는다."""
     out: dict[int, dict] = {}
     for r in conn.execute(
         "SELECT c.file_id, c.text_clean, f.path FROM chunks c JOIN source_files f ON f.id = c.file_id "
-        "WHERE c.excluded IN ('boilerplate', 'duplicate')"
+        "LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash "
+        "WHERE c.excluded IN ('boilerplate', 'duplicate') AND f.dup_of_id IS NULL "
+        "AND (v.text_hash IS NULL OR v.verdict = 'unclassified')"
     ):
         if EXPERIENCE_HINT_RE.search(r["text_clean"]):
             item = out.setdefault(r["file_id"], {"id": r["file_id"], "name": Path(r["path"]).name, "count": 0})
