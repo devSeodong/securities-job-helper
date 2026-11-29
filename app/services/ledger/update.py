@@ -240,6 +240,8 @@ def _rebuild_card(conn, exp_id: int) -> None:
     if row is None:
         return
     lines = [f"{FIELDS[k].split(' (')[0]}: {row[k]}" for k in CARD_FIELDS if row[k]]
+    if "extra" in row.keys() and row["extra"]:  # T-04 보충 질문 답
+        lines.append(f"보충: {row['extra']}")
     card = "\n".join(lines)
     missing = [m for m in json.loads(row["missing_json"] or "[]") if not _filled(row, m)]
     conn.execute(
@@ -335,6 +337,8 @@ def experience_detail(conn: sqlite3.Connection, exp_id: int) -> dict | None:
     e["tags"] = json.loads(e["tags_json"] or "[]")
     e["missing"] = json.loads(e["missing_json"] or "[]")
     e["fields"] = [(field_label(k), e[k]) for k in CARD_FIELDS if k != "title"]
+    if e.get("extra"):
+        e["fields"].append(("보충", e["extra"]))
     e["sources"] = [dict(r) for r in conn.execute(
         """SELECT DISTINCT c.id, c.text_clean, c.page, f.id AS file_id, f.path
              FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash

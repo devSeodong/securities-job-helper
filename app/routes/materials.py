@@ -21,6 +21,7 @@ from app.services.ingest.pipeline import (
 )
 from app.services.ingest.inbox import InboxError, save_image, save_memo
 from app.services.ledger.update import ledger_view
+from app.services.questions.experience import open_count as _open_count, sync as _sync_questions
 from app.services.profile import store as profile_store
 
 router = APIRouter()
@@ -90,6 +91,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
             "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
+            "open_questions": eq_open(conn),
             "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
         },
     )
@@ -240,3 +242,8 @@ async def add_photos(request: Request, files: list[UploadFile] = File(...)):
         msg += " 못 넣은 파일: " + " ".join(errors)
     # 글자 인식은 시간이 걸리므로 화면 서버(이벤트 루프)를 막지 않게 스레드에서 읽는다
     return await run_in_threadpool(_read_after_add, request, msg)
+
+
+def eq_open(conn) -> int:
+    _sync_questions(conn)
+    return _open_count(conn)

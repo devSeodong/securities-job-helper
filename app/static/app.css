@@ -199,3 +199,12 @@ summary { cursor: pointer; }
 .switchrow { display: flex; align-items: center; gap: 10px; font-weight: 500; }
 .select { width: auto; padding: 8px 12px; }
 .rows > .item { padding: 14px 4px; }
+
+/* T-04 답변할 질문 */
+.qcard__tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.qcard__q { font-size: 24px; font-weight: 700; line-height: 1.4; margin: 0 0 8px; }
+.qsteps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 16px 0; }
+.qsteps li { padding: 6px 12px; border-radius: 999px; background: var(--t-gray100); color: var(--t-gray600); font-size: 13px; }
+.qsteps li.is-on { background: var(--t-blue-weak); color: var(--t-blue); font-weight: 700; }
+.qlayout { display: grid; grid-template-columns: 1fr 340px; gap: 20px; margin-top: 20px; align-items: start; }
+@media (max-width: 900px) { .qlayout { grid-template-columns: 1fr; } }
