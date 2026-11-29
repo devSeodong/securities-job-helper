@@ -71,6 +71,17 @@
   </div>
 
   <div>
+  <section class="card" id="forms">
+    <div class="card__head"><h2 class="card__title">지원서 양식</h2></div>
+    {% if p.forms %}<ul class="rows">{% for f in p.forms %}
+      <li><a class="item" href="/forms/{{ f.id }}"><span class="item__body"><strong>{{ f.name }}</strong><small>{{ f.format|upper }} · {{ (f.created_at or "")[:10] }}</small></span><span class="item__chev">›</span></a></li>
+    {% endfor %}</ul>{% endif %}
+    <form method="post" action="/postings/{{ p.id }}/forms" enctype="multipart/form-data" class="memo">
+      <input class="input" type="file" name="file" accept=".docx,.hwpx,.hwp" required>
+      <div><button class="btn btn--weak btn--sm" type="submit">양식 올리기</button></div>
+    </form>
+    <p class="muted small">회사가 준 DOCX·HWPX 양식을 올리면 칸을 찾아 내 자료로 채운 작성본을 새 파일로 만들어요. HWP는 한글에서 HWPX로 저장해 올려 주세요.</p>
+  </section>
   <section class="card" id="rules">
     <div class="card__head"><h2 class="card__title">자소서 규칙</h2><a class="btn btn--ghost btn--sm" href="/settings#essay-rules">모든 자소서 규칙</a></div>
     {% if p.global_rules %}<ul class="bullets muted">{% for r in p.global_rules %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}

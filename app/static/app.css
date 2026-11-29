@@ -377,3 +377,44 @@ a.btn { text-decoration: none; }
 .toast--warn { background: var(--t-orange-weak); color: var(--t-orange); }
 .md p, .md ul, .md ol { margin: 0 0 6px; } .md ul, .md ol { padding-left: 18px; } .md code { background: var(--t-gray100); padding: 0 4px; border-radius: 4px; }
 @media (max-width: 1100px) { .arena, .result { grid-template-columns: 1fr; } .panels { grid-template-columns: 1fr; } .stat-cards { grid-template-columns: repeat(2, 1fr); } }
+
+/* T-06 양식 채우기 (피그마 18:647) */
+.fill { display: grid; grid-template-columns: 400px 1fr; gap: 20px; align-items: start; }
+.fill > div { display: flex; flex-direction: column; gap: 20px; }
+.fill .card + .card { margin-top: 0; }
+.bar--lg { height: 6px; margin-bottom: 16px; }
+.checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.check { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.check__mark { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; flex-shrink: 0;
+  background: var(--t-gray100); color: var(--t-gray500); font-size: 14px; }
+.check--done .check__mark { background: var(--t-blue); color: #fff; }
+.check--stop .check__mark, .check--over .check__mark { background: var(--t-orange-weak); color: var(--t-orange); }
+.check--wait .check__mark { background: #fff; border: 2px solid var(--t-blue); border-radius: 50%; }
+.check__body { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.check__body small { color: var(--t-gray500); font-size: 13px; }
+.check--stop .check__body small, .check--over .check__body small { color: var(--t-orange); }
+.check--wait .check__body small { color: var(--t-blue); }
+.callout { background: var(--t-orange-weak); }
+.callout__title { color: var(--t-orange); font-size: 17px; margin: 0 0 8px; }
+.callout p { margin: 0; color: var(--t-gray700); line-height: 1.6; }
+.card.frame { padding: 0; overflow: hidden; }
+.frame__bar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--t-gray50); }
+.frame__dots i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--t-gray200); margin-right: 5px; }
+.frame__url { flex: 1; background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 13px; color: var(--t-gray600); }
+.frame__banner { display: flex; justify-content: space-between; gap: 12px; background: var(--t-blue); color: #fff; font-size: 14px; font-weight: 600; padding: 12px 20px; }
+.frame__banner span:last-child { font-weight: 400; opacity: .9; }
+.frame__body { padding: 8px 36px 32px; }
+.frame__group { font-size: 18px; margin: 24px 0 12px; }
+.ffield { margin-bottom: 16px; }
+.ffield__head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 15px; }
+.ffield__head strong { flex: 1; }
+.ffield__value { border: 1px solid var(--t-gray200); border-radius: 12px; padding: 12px 16px; min-height: 22px; line-height: 1.6; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.ffield__value.is-empty { color: var(--t-gray500); }
+.ffield--stop .ffield__value { border-color: var(--t-orange); }
+.ffield--over .ffield__value { border-color: var(--t-red); }
+.ffield__edit { margin-top: 6px; font-size: 13px; color: var(--t-gray600); }
+.ffield__edit summary { cursor: pointer; }
+.ffield__form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: flex-start; }
+.ffield__form .select { flex: 0 0 220px; }
+.ffield__form .input:not(.select) { flex: 1; min-width: 180px; }
+@media (max-width: 1000px) { .fill { grid-template-columns: 1fr; } }
