@@ -41,8 +41,10 @@ def postings_page(request: Request):
         page["headline"] = f"일주일 안에 마감되는 공고가 {v['urgent']}개 있어요"
     else:
         page["headline"] = f"지켜보는 공고가 {len(v['postings'])}개 있어요"
+    from app.services.postings import collect
+    found = {"n": collect.new_count(conn), "set": bool(collect.pages(conn) or collect.view(conn)["has_key"])}
     return templates.TemplateResponse(request, "postings.html",
-                                      {"nav": NAV, "page": page, "v": v, "message": _flash(request)})
+                                      {"nav": NAV, "page": page, "v": v, "found": found, "message": _flash(request)})
 
 
 @router.post("/postings")

@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import open_db
-from app.routes import applications, apply, experiences, forms, materials, pages, postings, questions, reviews, settings
+from app.routes import applications, apply, collect, experiences, forms, materials, pages, postings, questions, reviews, settings
 from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
@@ -48,11 +48,15 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
         app.state.flash = None
         # 켤 때 따라잡기 + 켜진 동안 감시. 별도 DB 연결로 백그라운드에서 읽는다.
         app.state.watcher = FolderWatcher(paths.db_path)
+        from app.services.postings.collect import Scheduler
+        app.state.collector = Scheduler(paths.db_path)   # 공고 자동 모으기: 하루 1번
         if watch:
             app.state.watcher.start()
+            app.state.collector.start()
         try:
             yield
         finally:
+            app.state.collector.stop()
             app.state.watcher.stop()
             app.state.db.close()
 
@@ -62,6 +66,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(experiences.router)
     app.include_router(settings.router)
     app.include_router(questions.router)
+    app.include_router(collect.router)   # /postings/found 가 /postings/{pid} 보다 먼저
     app.include_router(postings.router)
     app.include_router(reviews.router)
     app.include_router(forms.router)

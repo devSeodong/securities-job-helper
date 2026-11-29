@@ -16,6 +16,13 @@
 </section>
 {% endif %}
 
+<a class="card fdcard" href="/postings/found">
+  {% if found.set %}<span class="fdcard__n">{{ found.n }}</span>
+  <span class="fdcard__body"><strong>{{ "새로 찾은 공고가 있어요" if found.n else "새로 찾은 공고는 아직 없어요" }}</strong><small>고용24·증권사 채용 페이지를 하루 1번 확인해요</small></span>
+  {% else %}<span class="fdcard__body"><strong>공고 자동으로 모으기</strong><small>고용24 인증키나 증권사 채용 페이지를 넣으면 하루 1번 새 공고를 찾아 줘요</small></span>{% endif %}
+  <span class="item__chev">›</span>
+</a>
+
 <div class="qlayout{% if not v.postings %} qlayout--empty{% endif %}">
   {% if v.postings %}
   <section class="card">
