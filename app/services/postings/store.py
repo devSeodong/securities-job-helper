@@ -67,6 +67,9 @@ def add_posting(conn: sqlite3.Connection, url: str = "", text: str = "", ocr=Non
     conn.commit()
     ok = make_card(conn, pid, provider)
     msg = "공고를 넣고 요건 카드를 만들었어요." if ok else "공고를 넣었어요. 요건 카드는 AI를 연결한 뒤 만들 수 있어요."
+    n_roles = len(card_mod.load(conn, pid).get("roles") or []) if ok else 0
+    if n_roles:
+        msg += f" 이 공고엔 직무가 {n_roles}개 있어요. 지원할 직무를 골라 주세요."
     if ocr_used:
         msg += " 공고 이미지는 글자 인식으로 읽었으니 원문과 한 번 비교해 주세요."
     return pid, msg
@@ -74,13 +77,14 @@ def add_posting(conn: sqlite3.Connection, url: str = "", text: str = "", ocr=Non
 
 def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
-    have = conn.execute("SELECT body_hash FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
-    if have and have[0] == p["body_hash"]:
-        return True
+    have = conn.execute("SELECT body_hash, card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
+    if have and have[0] == p["body_hash"] and json.loads(have[1]).get("_v") == card_mod.VERSION:
+        return True   # 본문도 정리 방식도 그대로면 AI 를 다시 부르지 않는다(예전 카드는 「다시 만들기」 때 직무 나누기를 더함)
     try:
         provider = provider or pick_provider(conn, "posting")
         data = card_mod.clean_card(complete_json(conn, provider, "posting", card_mod.VERSION,
                                                  card_mod.build_prompt(p["body_text"] or "")))
+        data["_v"] = card_mod.VERSION
     except LLMError as e:
         conn.execute("UPDATE postings SET card_error = ? WHERE id = ?", (str(e), pid))
         conn.commit()
@@ -99,9 +103,28 @@ def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
         (data["company"], data["title"], data["job_family"], data["employment_type"], data["deadline"],
          data["submit_method"], pid),
     )
+    roles = [r["name"] for r in data["roles"]]
+    if p["role"] and p["role"] in roles:      # 공고를 다시 읽어도 고른 직무는 그대로
+        conn.execute("UPDATE postings SET job_family = ? WHERE id = ?", (p["role"], pid))
+    elif p["role"]:
+        conn.execute("UPDATE postings SET role = NULL WHERE id = ?", (pid,))
     _sync_essay_questions(conn, pid, data["essay_questions"])
     conn.commit()
     return True
+
+
+def set_role(conn: sqlite3.Connection, pid: int, role: str) -> str:
+    """지원할 직무 고르기. 빈 값이면 「공고 전체」로 되돌린다."""
+    import json as _json
+    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
+    roles = {r["name"]: r for r in (_json.loads(c[0]).get("roles") if c else []) or []}
+    if role and role not in roles:
+        raise ValueError(role)
+    card = _json.loads(c[0]) if c else {}
+    conn.execute("UPDATE postings SET role = ?, job_family = ? WHERE id = ?",
+                 (role or None, role or (card.get("job_family") or None), pid))
+    conn.commit()
+    return f"「{role}」 직무로 지원해요. 초안·검토는 이 직무 요건으로 해요." if role else "직무 선택을 풀었어요."
 
 
 def _sync_essay_questions(conn, pid: int, qs: list[dict]) -> None:
@@ -260,8 +283,8 @@ def _row(conn, r, today=None) -> dict:
     p["dday_n"], p["dday"] = d_day(p["deadline_at"], today)
     p["status_label"] = STATUS_LABEL.get(p["status"], p["status"])
     p["submit_label"] = SUBMIT_LABEL.get(p["submit_method"] or "", "")
-    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (p["id"],)).fetchone()
-    p["card"] = json.loads(c[0]) if c else None
+    p["card"] = card_mod.load(conn, p["id"]) or None
+    p["roles"] = [r["name"] for r in (p["card"] or {}).get("roles") or []]
     p["exp_links"] = _exp_links(conn, p["card"]) if p["card"] else 0
     p["essay_count"] = conn.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (p["id"],)).fetchone()[0]
     return p

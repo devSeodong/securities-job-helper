@@ -832,3 +832,16 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .prow:hover .prow__x, .prow__x:focus { opacity: 1; }
 .prow__x:hover { background: var(--t-gray100); color: var(--t-red, #f04452); }
 @media (hover: none) { .prow__x { opacity: 1; } }
+
+/* F-16 지원 시작 화면(동의·본인 정보) */
+.apcheck, .apentry__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.apcheck li, .apentry__steps li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.apcheck b, .apentry__steps b { flex-shrink: 0; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--t-orange-weak); color: #c76a00; }
+.apcheck b.is-app, .apentry__steps b.is-app { background: var(--t-blue-weak, #e8f3ff); color: var(--t-blue); }
+.apentry { box-shadow: inset 3px 0 0 var(--t-blue); margin-bottom: 16px; }
+.apentry__steps { gap: 10px; }
+.apentry__steps li.is-done { color: var(--t-gray500); text-decoration: line-through; }
+
+/* T-03 지원할 직무 고르기 */
+.rolepick.is-open { box-shadow: inset 3px 0 0 var(--t-blue); }
+.rolepick .chips { margin: 4px 0 8px; align-items: center; }

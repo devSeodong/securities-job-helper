@@ -110,8 +110,8 @@ def shared_prefix(conn, answer) -> str:
     """15석이 똑같이 받는 앞부분. 연락처·주소는 경험 카드에 애초에 없다(가린 글로 만든 카드)."""
     q = conn.execute("SELECT * FROM essay_questions WHERE id = ?", (answer["essay_question_id"],)).fetchone()
     p = conn.execute("SELECT * FROM postings WHERE id = ?", (q["posting_id"],)).fetchone()
-    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (p["id"],)).fetchone()
-    card = json.loads(c[0]) if c else {}
+    from app.services.postings import card as card_mod
+    card = card_mod.load(conn, p["id"])
     from app.services.postings import rules
     head = ["아래는 증권사 지원자의 자기소개서 답 하나와, 그 사람의 경험 카드야.",
             *rules.reviewer_block(rules.get_rules(conn, p["id"])), "",

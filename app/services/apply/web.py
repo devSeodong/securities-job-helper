@@ -49,7 +49,9 @@ def norm_label(s: str) -> str:
 
 
 def _classify(f: WebField) -> None:
-    if f.type == "file":
+    if f.type == "password":
+        f.kind, f.skip, f.value = "skip", "비밀번호는 직접 입력해 주세요. 앱은 읽지도 저장하지도 않아요", ""
+    elif f.type == "file":
         f.kind, f.skip = "skip", "파일은 직접 올려 주세요"
     elif f.type == "checkbox":
         f.kind, f.skip = "skip", "체크 칸(동의 등)은 직접 눌러 주세요"
@@ -185,11 +187,34 @@ def remember(conn, label: str, value: str) -> None:
     set_setting(conn, ANSWERS, answers)
 
 
+CONSENT_RE = re.compile(r"동의|약관|개인\s*정보|수집|이용|제3자|privacy|agree", re.I)
+CONTACT_KEYS = ("name", "phone", "email", "birth")
+
+
 def summary(rows: list[dict]) -> dict:
     c = {"ready": 0, "ask": 0, "skip": 0, "filled": 0}
     for r in rows:
         c[r["status"]] = c.get(r["status"], 0) + 1
     return c
+
+
+def entry_steps(rows: list[dict]) -> dict | None:
+    """지원서 시작 화면(개인정보 동의 + 이름·휴대폰·이메일·비밀번호로 지원서 만들기·로그인)이면 할 일 목록.
+    동의·비밀번호·본인 인증은 동생이 직접, 이름·연락처는 앱이 채운다. 해당 없으면 None."""
+    pw = [r for r in rows if r["f"]["type"] == "password"]
+    consent = [r for r in rows if r["f"]["type"] == "checkbox" and CONSENT_RE.search(r["f"]["label"] or "")]
+    if not pw and not consent:
+        return None
+    if any(r["f"]["kind"] == "essay" for r in rows) or sum(r["status"] in ("ready", "ask") for r in rows) > 6:
+        return None   # 자소서·긴 지원서가 같이 있는 화면은 지원서 화면으로 본다
+    mine = [r for r in rows if r["status"] in ("ready", "filled", "ask") and r["f"]["type"] not in ("checkbox", "password")]
+    return {
+        "consent": len(consent), "consent_done": sum(r["f"]["value"] == "체크함" for r in consent),
+        "password": len(pw),
+        "mine": [r["f"]["label"][:20] for r in mine][:6],
+        "mine_ready": sum(r["status"] == "ready" for r in mine),
+        "verify": any(CAPTCHA_RE.search(r["f"]["label"] or "") for r in rows),
+    }
 
 
 def essays_from(fields: list[WebField]) -> list[dict]:
