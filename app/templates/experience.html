@@ -5,7 +5,7 @@
 <div class="pagehead">
   <div class="pagehead__text">
     <h1 class="headline">{{ e.title }}</h1>
-    <p class="sub">근거 문단 {{ e.sources|length }}개{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>
+    {% if (dg and dg.data.one_line) or e.status == "orphan" %}<p class="sub">{% if dg and dg.data.one_line %}{{ dg.data.one_line }}{% endif %}{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>{% endif %}
   </div>
   <form class="pagehead__actions catpick" method="post" action="/experiences/{{ e.id }}/category">
     <label class="muted small" for="cat">분류</label>
@@ -15,6 +15,7 @@
     </select>
   </form>
 </div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% for c in e.conflicts %}
 <section class="card ask">
@@ -28,26 +29,110 @@
 </section>
 {% endfor %}
 
+<section class="xsum xsum--detail">
+  <div class="xsum__stats">
+    <div class="xstat"><span>기간</span><b class="xstat__text">{{ e.period|short_period or "—" }}</b></div>
+    <a class="xstat" href="#src"><span>근거</span><b>{{ e.sources|length }}<small>문단</small></b><em>자료 {{ files|length }}개 ›</em></a>
+    <a class="xstat{% if e.missing %} is-warn{% endif %}" href="#todo"><span>채울 칸</span><b>{{ e.missing|length }}<small>개</small></b></a>
+  </div>
+  <div class="dgbar">
+    {% if busy("digest:" ~ e.id) or busy("digest") %}
+    <span class="btn btn--weak btn--sm is-busy" data-job="digest:{{ e.id }}" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
+    {% elif not dg %}
+    <p class="muted">카드에 같은 내용이 여러 번 쌓여 있으면 AI가 겹친 걸 합쳐 짧은 항목으로 정리해요. AI를 1번 불러요.</p>
+    <form method="post" action="/experiences/{{ e.id }}/digest"><button class="btn btn--primary btn--sm" type="submit">AI로 한눈에 정리</button></form>
+    {% elif dg.stale %}
+    <p class="muted">{{ dg.at }}에 정리한 뒤로 카드가 바뀌었어요.</p>
+    <form method="post" action="/experiences/{{ e.id }}/digest"><button class="btn btn--weak btn--sm" type="submit">다시 정리</button></form>
+    {% else %}
+    <p class="muted small">AI가 카드 내용만 보고 정리했어요 · {{ dg.at }}</p>
+    {% endif %}
+  </div>
+</section>
+
+<div class="star">
+  {% for s in star %}
+  <section class="star__col">
+    <h2 class="star__head">{{ s.label }}</h2>
+    {% if s["items"] %}
+    <ul class="star__list">{% for it in s["items"][:5] %}<li>{{ it }}</li>{% endfor %}</ul>
+    {% if s["items"]|length > 5 %}
+    <details class="star__more"><summary>{{ s["items"]|length - 5 }}줄 더 보기</summary>
+      <ul class="star__list">{% for it in s["items"][5:] %}<li>{{ it }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% else %}<p class="muted small">아직 없어요</p>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if numbers or num_bits %}
 <section class="card">
-  <div class="card__head"><h2 class="card__title">경험 카드</h2>
-    <span>{% for t in e.tags %}<span class="chip">{{ t }}</span> {% endfor %}</span></div>
-  <dl class="kv">
-    {% for label, value in e.fields %}
-    <div class="kv__row"><dt>{{ label }}</dt><dd>{{ value or "—" }}</dd></div>
+  <div class="card__head"><h2 class="card__title">숫자로 보는 성과</h2></div>
+  <div class="nums">
+    {% for n in numbers %}
+    {% if n.cmp %}
+    <div class="num num--cmp">
+      <span class="num__label">{{ n.label }}</span>
+      <div class="num__bars">
+        <div class="num__row"><span>전</span><i style="width: {{ n.cmp.a }}%"></i><b>{{ n.before }}</b></div>
+        <div class="num__row is-after"><span>후</span><i style="width: {{ n.cmp.b }}%"></i><b>{{ n.after }}</b></div>
+      </div>
+      <span class="num__chg">{{ "%+d"|format(n.cmp.change) }}%</span>
+    </div>
+    {% elif n.before %}
+    <div class="num"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.before }} → {{ n.after }}</b></div>
+    {% else %}
+    <div class="num"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.value }}</b></div>
+    {% endif %}
     {% endfor %}
-  </dl>
-  {% for m in e.missing %}<p class="item__note is-warn">{{ m }}</p>{% endfor %}
+    {% for b in num_bits %}<div class="num"><b class="num__val">{{ b }}</b></div>{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% set skills = (dg.data.skills if dg and dg.data.skills else e.tags) %}
+{% if skills or e.missing %}
+<div class="cols cols--even">
+  {% if skills %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">쓴 기술·역량</h2></div>
+    <div class="chips">{% for t in skills %}<span class="chip is-blue">{{ t }}</span>{% endfor %}</div>
+  </section>
+  {% endif %}
+  {% if e.missing %}
+  <section class="card" id="todo">
+    <div class="card__head"><h2 class="card__title">채워 주세요</h2><a class="link" href="/questions">질문에 답하기 ›</a></div>
+    <ul class="todo">{% for m in e.missing %}<li>{{ m }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+<section class="card" id="src">
+  <div class="card__head"><h2 class="card__title">어느 자료에서 나왔나요</h2><span class="muted small">문단 {{ e.sources|length }}개 · 자료 {{ files|length }}개</span></div>
+  <div class="srcbars">
+    {% for f in files %}
+    <details class="srcbar">
+      <summary><span class="srcbar__name">{{ f.name }}</span><span class="srcbar__track"><i style="width: {{ f.bar }}%"></i></span><b>{{ f.paras|length }}</b></summary>
+      <ol class="paras">
+        {% for s in f.paras %}
+        <li class="para">
+          <div class="para__text">{{ s.text_clean }}</div>
+          <div class="para__meta"><a class="link muted" href="/materials/files/{{ s.file_id }}#c{{ s.id }}">{% if s.page %}{{ s.page }}쪽 {% endif %}원문에서 보기</a></div>
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endfor %}
+  </div>
 </section>
 
 <section class="card">
-  <div class="card__head"><h2 class="card__title">근거 문단</h2></div>
-  <ol class="paras">
-    {% for s in e.sources %}
-    <li class="para">
-      <div class="para__text">{{ s.text_clean }}</div>
-      <div class="para__meta"><a class="link muted" href="/materials/files/{{ s.file_id }}#c{{ s.id }}">{{ s.file }}{% if s.page %} {{ s.page }}쪽{% endif %}</a></div>
-    </li>
-    {% endfor %}
-  </ol>
+  <details>
+    <summary class="card__title">경험 카드 원문 전체 보기</summary>
+    <dl class="fulltext">
+      {% for label, value in e.fields %}{% if value %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endif %}{% endfor %}
+    </dl>
+  </details>
 </section>
 {% endblock %}

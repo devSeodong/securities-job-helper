@@ -195,7 +195,7 @@ def test_materials_page_shows_experiences(client, tmp_path, monkeypatch):
     assert "경험 2개" in r.text and "투자동아리 기업분석" in r.text and "결과를 숫자로 알려 주세요" in r.text
     eid = client.app.state.db.execute("SELECT id FROM experiences ORDER BY id").fetchone()[0]
     r = client.get(f"/experiences/{eid}")
-    assert "근거 문단" in r.text and "메모1.txt" in r.text
+    assert "어느 자료에서 나왔나요" in r.text and "메모1.txt" in r.text
 
 
 def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
