@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
-from app.db import open_db
+from app.db import ThreadDB, open_db
 from app.routes import applications, apply, collect, ext, experiences, forms, materials, pages, postings, questions, resume, reviews, settings
 from app.services.ingest.watch import FolderWatcher
 
@@ -35,7 +35,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.db = open_db(paths)
+        app.state.db = ThreadDB(paths.db_path, open_db(paths))   # 요청 스레드마다 연결 따로
         from app.services.profile.store import rebuild_if_stale
         try:
             rebuild_if_stale(app.state.db)  # 기본 정보 규칙이 바뀌었으면 이미 읽은 파일에서 다시 뽑기

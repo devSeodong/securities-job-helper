@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import shutil
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -60,6 +61,54 @@ def migrate(conn: sqlite3.Connection, paths: Paths | None = None) -> int:
         conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version={number};\nCOMMIT;")
         current = number
     return current
+
+
+class ThreadDB:
+    """화면 요청이 같이 쓰는 DB. 스레드마다 연결을 따로 연다.
+
+    연결 하나를 여러 요청 스레드가 동시에 쓰면 「bad parameter or other API misuse」·잠김이 난다.
+    WAL 이라 연결이 여러 개여도 읽기·쓰기가 겹칠 수 있다. 쓰는 쪽은 끝나면 commit 해야 한다(안 하면 잠금을 쥔다)."""
+
+    def __init__(self, db_path: Path, first: sqlite3.Connection | None = None):
+        self._path = db_path
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+        if first is not None:
+            self._local.conn = first
+            self._all.append(first)
+
+    def conn(self) -> sqlite3.Connection:
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = connect(self._path)
+            self._local.conn = c
+            with self._lock:
+                self._all.append(c)
+        return c
+
+    def __getattr__(self, name):
+        return getattr(self.conn(), name)
+
+    def __enter__(self):
+        return self.conn().__enter__()
+
+    def __exit__(self, *exc):
+        return self.conn().__exit__(*exc)
+
+    def open_transactions(self) -> int:
+        """처음 연결(켤 때·테스트 코드가 쓰는 것)을 뺀 요청 스레드 연결 중 commit 안 한 것."""
+        with self._lock:
+            return sum(c.in_transaction for c in self._all[1:])
+
+    def close(self) -> None:
+        with self._lock:
+            for c in self._all:
+                try:
+                    c.close()
+                except sqlite3.Error:
+                    pass
+            self._all.clear()
 
 
 def open_db(paths: Paths) -> sqlite3.Connection:

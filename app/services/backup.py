@@ -25,7 +25,7 @@ def make(conn: sqlite3.Connection, data_dir: Path, backups_dir: Path) -> Path:
         snap = Path(tmp) / "app.db"
         dst = sqlite3.connect(snap)
         try:
-            conn.backup(dst)
+            (conn.conn() if hasattr(conn, "conn") else conn).backup(dst)
         finally:
             dst.close()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
