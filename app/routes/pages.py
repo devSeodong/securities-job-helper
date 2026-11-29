@@ -33,13 +33,6 @@ def _render(request: Request, path: str) -> HTMLResponse:
     )
 
 
-@router.get("/", response_class=HTMLResponse)
-def postings(request: Request):
-    return _render(request, "/")
-
-
-
-
 @router.get("/applications", response_class=HTMLResponse)
 def applications(request: Request):
     return _render(request, "/applications")

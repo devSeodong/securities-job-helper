@@ -1,0 +1,97 @@
+"""T-02 오늘의 공고(목록·직접 추가), T-03 공고 상세(요건 카드·자소서 문항)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
+
+from app.routes.pages import NAV, nav_page, templates
+from app.services.ingest.ocr import CachedOcr, get_engine
+from app.services.postings import store
+from app.services.postings.fetch import FetchError
+
+router = APIRouter()
+
+
+def _ocr(conn):
+    engine, _why = get_engine()
+    return CachedOcr(engine, conn) if engine else None
+
+
+def _flash(request: Request):
+    msg = getattr(request.app.state, "flash", None)
+    request.app.state.flash = None
+    return msg
+
+
+@router.get("/", response_class=HTMLResponse)
+def postings_page(request: Request):
+    conn = request.app.state.db
+    v = store.list_view(conn)
+    page = dict(nav_page("/"))
+    if not v["postings"]:
+        page["headline"] = "공고를 추가해 주세요"
+        page["sub"] = "채용 공고 주소를 넣거나 본문을 붙여 넣으면 요건 카드로 정리해 드려요"
+    elif v["urgent"]:
+        page["headline"] = f"일주일 안에 마감되는 공고가 {v['urgent']}개 있어요"
+    else:
+        page["headline"] = f"지켜보는 공고가 {len(v['postings'])}개 있어요"
+    return templates.TemplateResponse(request, "postings.html",
+                                      {"nav": NAV, "page": page, "v": v, "message": _flash(request)})
+
+
+@router.post("/postings")
+async def add(request: Request, url: str = Form(""), text: str = Form("")):
+    conn = request.app.state.db
+    try:
+        pid, msg = await run_in_threadpool(store.add_posting, conn, url, text, _ocr(conn))
+    except FetchError as e:
+        request.app.state.flash = str(e)
+        return RedirectResponse("/", status_code=303)
+    request.app.state.flash = msg
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.get("/postings/{pid}", response_class=HTMLResponse)
+def detail_page(request: Request, pid: int):
+    p = store.detail(request.app.state.db, pid)
+    if p is None:
+        return RedirectResponse("/", status_code=303)
+    page = dict(nav_page("/"))
+    if p["card"]:
+        page["headline"] = f"{p['company'] or '이 공고'} 공고를 요건 카드로 정리했어요"
+    else:
+        page["headline"] = "요건 카드를 아직 만들지 못했어요"
+    return templates.TemplateResponse(request, "posting.html",
+                                      {"nav": NAV, "page": page, "p": p, "message": _flash(request)})
+
+
+@router.post("/postings/{pid}/refresh")
+async def refresh(request: Request, pid: int):
+    conn = request.app.state.db
+    try:
+        msg = await run_in_threadpool(store.refresh, conn, pid, _ocr(conn))
+    except KeyError:
+        return RedirectResponse("/", status_code=303)
+    except FetchError as e:
+        msg = str(e)
+    request.app.state.flash = msg
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.post("/postings/{pid}/status")
+def status(request: Request, pid: int, status: str = Form(...)):
+    try:
+        store.set_status(request.app.state.db, pid, status)
+        request.app.state.flash = f"「{store.STATUS_LABEL[status]}」으로 바꿨어요."
+    except ValueError:
+        pass
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
+@router.post("/postings/{pid}/delete")
+def delete(request: Request, pid: int):
+    store.remove(request.app.state.db, pid)
+    request.app.state.flash = "공고를 목록에서 지웠어요."
+    return RedirectResponse("/", status_code=303)

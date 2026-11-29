@@ -1,0 +1,182 @@
+"""F-07·F-09 공고 추가와 요건 카드, T-02·T-03 화면. 가짜 공고와 가짜 AI 만 쓴다."""
+
+import json
+from datetime import date
+
+import httpx
+import pytest
+
+from app.services.ingest.ocr import OcrLine
+from app.services.llm.providers import LLMError, Reply
+from app.services.postings import store
+from app.services.postings.card import clean_card, norm_deadline
+from app.services.postings.fetch import FetchError, canonical, fetch
+
+BODY = """<html><head><title>가나증권 2027 신입 채용</title><script>var x=1;</script></head><body>
+<h1>가나증권 2027년 상반기 신입사원 채용</h1>
+<p>모집 부문: IB 사업부 (기업금융)</p>
+<ul><li>지원 자격: 4년제 대학 졸업(예정)자</li><li>우대: 투자자산운용사 자격증</li></ul>
+<p>접수 기간: 2027-03-02 ~ 2027-03-15 18:00, 회사 채용 홈페이지 접수</p>
+<p>자기소개서 1. 가나증권에 지원한 동기를 적어 주세요 (1,000자)</p>
+<p>자기소개서 2. 숫자로 성과를 낸 경험을 적어 주세요 (800자)</p>
+<p>전형 절차: 서류 - 인적성 - 1차 면접 - 2차 면접 - 최종 합격. 문의는 채용 담당자 메일로 해 주세요.</p>
+</body></html>"""
+
+CARD = {
+    "company": "가나증권", "title": "2027년 상반기 신입사원 채용", "job_family": "IB",
+    "employment_type": "신입", "deadline": "2027-03-15 18:00", "submit_method": "web",
+    "duties": ["기업금융"], "qualifications": ["4년제 대학 졸업(예정)자"], "preferred": ["투자자산운용사"],
+    "process": ["서류", "인적성", "1차 면접", "2차 면접"], "documents": [],
+    "essay_questions": [{"no": 1, "text": "가나증권에 지원한 동기를 적어 주세요", "char_limit": 1000},
+                        {"no": 2, "text": "숫자로 성과를 낸 경험을 적어 주세요", "char_limit": "800"}],
+    "keywords": ["밸류에이션", "IB"], "summary": "IB 신입 공고",
+}
+
+
+class CardLLM:
+    name, model = "fake", "fake-1"
+
+    def __init__(self, card=CARD, fail=False):
+        self.card, self.fail, self.prompts = card, fail, []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        if self.fail:
+            raise LLMError("연결된 AI가 없어요.")
+        self.prompts.append(prompt)
+        return Reply(text=json.dumps(self.card, ensure_ascii=False), input_tokens=100, output_tokens=50)
+
+
+def site(pages: dict[str, tuple[int, bytes, str]]):
+    def handler(req: httpx.Request):
+        code, body, ctype = pages.get(str(req.url), (404, b"", "text/html"))
+        return httpx.Response(code, content=body, headers={"content-type": ctype})
+    return httpx.MockTransport(handler)
+
+
+URL = "https://recruit.example.com/jobs/1"
+
+
+def test_canonical_drops_fragment_and_slash():
+    assert canonical("https://Recruit.Example.com/jobs/1/#apply") == URL
+
+
+def test_fetch_reads_text_without_scripts():
+    f = fetch(URL, transport=site({URL: (200, BODY.encode(), "text/html; charset=utf-8")}))
+    assert "IB 사업부" in f.text and "var x" not in f.text
+    assert f.title == "가나증권 2027 신입 채용"
+    assert not f.ocr_used
+
+
+def test_fetch_login_page_asks_for_paste():
+    with pytest.raises(FetchError, match="붙여"):
+        fetch(URL, transport=site({URL: (403, b"", "text/html")}))
+
+
+class FakeOcr:
+    name = "fake-ocr"
+
+    def recognize(self, data):
+        return [OcrLine("다라증권 리서치센터 인턴 채용", 0, 0, 100, 10),
+                OcrLine("지원 자격: 경제·경영 전공자 우대, 엑셀 가능자 " * 4, 0, 12, 100, 10),
+                OcrLine("자기소개서: 관심 있는 산업과 그 이유를 적어 주세요 (700자) " * 3, 0, 40, 100, 10)]
+
+
+def test_image_only_posting_uses_ocr():
+    img = "https://recruit.example.com/img/poster.png"
+    html = f'<html><body><img src="/img/poster.png"></body></html>'.encode()
+    f = fetch(URL, ocr=FakeOcr(), transport=site({URL: (200, html, "text/html"), img: (200, b"\x89PNG" + b"0" * 20000, "image/png")}))
+    assert f.ocr_used and "리서치센터" in f.text
+
+
+def test_clean_card_normalizes():
+    c = clean_card({"deadline": "2027.3.5 9:00 마감", "submit_method": "HWP", "essay_questions": [{"text": " 문항 ", "char_limit": "x"}, {"text": ""}]})
+    assert c["deadline"] == "2027-03-05 09:00" and c["submit_method"] == "hwp"
+    assert c["essay_questions"] == [{"no": 1, "text": "문항", "char_limit": None}]
+    assert norm_deadline("상시") is None
+
+
+def test_add_by_url_makes_card_and_questions(db):
+    llm = CardLLM()
+    pid, msg = store.add_posting(db, url=URL + "#top", transport=site({URL: (200, BODY.encode(), "text/html")}), provider=llm)
+    assert "요건 카드" in msg
+    p = store.detail(db, pid, today=date(2027, 3, 10))
+    assert p["company"] == "가나증권" and p["deadline_at"] == "2027-03-15 18:00" and p["dday"] == "D-5"
+    assert [q["char_limit"] for q in p["essays"]] == [1000, 800]
+    assert p["submit_label"] == "웹 지원"
+    # 같은 주소는 다시 읽지도, AI 를 부르지도 않는다
+    pid2, msg2 = store.add_posting(db, url=URL, provider=llm)
+    assert pid2 == pid and "이미" in msg2 and len(llm.prompts) == 1
+
+
+def test_same_body_pasted_is_grouped(db):
+    llm = CardLLM()
+    text = "다라증권 리서치 인턴 채용 공고입니다. " * 5
+    pid, _ = store.add_posting(db, text=text, provider=llm)
+    pid2, msg = store.add_posting(db, text=text + "  ", provider=llm)
+    assert pid == pid2 and "같은 내용" in msg
+
+
+def test_short_paste_rejected(db):
+    with pytest.raises(FetchError, match="짧아요"):
+        store.add_posting(db, text="공고")
+
+
+def test_without_ai_posting_is_kept_and_card_later(db):
+    pid, msg = store.add_posting(db, text="마바증권 WM 신입 채용 안내 " * 6, provider=CardLLM(fail=True))
+    assert "AI를 연결한 뒤" in msg
+    p = store.detail(db, pid)
+    assert p["card"] is None and "AI" in p["card_error"]
+    assert "요건 카드를 만들었어요" in store.refresh(db, pid, provider=CardLLM())
+    assert store.detail(db, pid)["card"]["company"] == "가나증권"
+
+
+def test_refresh_marks_change_and_keeps_answered_questions(db):
+    pages = {URL: (200, BODY.encode(), "text/html")}
+    pid, _ = store.add_posting(db, url=URL, transport=site(pages), provider=CardLLM())
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    db.execute("INSERT INTO essay_answers(essay_question_id, version, text, char_count) VALUES (?, 1, '초안', 2)", (q1,))
+    db.commit()
+    assert "그대로" in store.refresh(db, pid, transport=site(pages), provider=CardLLM())
+    changed = BODY.replace("2027-03-15", "2027-03-20")
+    new_card = dict(CARD, deadline="2027-03-20", essay_questions=[{"no": 1, "text": "입사 후 포부를 적어 주세요", "char_limit": 500}])
+    msg = store.refresh(db, pid, transport=site({URL: (200, changed.encode(), "text/html")}), provider=CardLLM(new_card))
+    assert "바뀌어서" in msg
+    p = store.detail(db, pid)
+    assert p["changed_at"] and p["deadline_at"] == "2027-03-20"
+    texts = {q["text"] for q in p["essays"]}
+    assert texts == {"입사 후 포부를 적어 주세요", "가나증권에 지원한 동기를 적어 주세요"}  # 답 쓴 문항은 남김
+
+
+def test_list_sorted_by_deadline(db):
+    for i, dl in enumerate(["2027-03-20", "2027-03-11", None, "2027-03-01"]):
+        store.add_posting(db, text=f"공고 {i} " + "본문 내용 " * 20, provider=CardLLM(dict(CARD, deadline=dl, company=f"회사{i}")))
+    v = store.list_view(db, today=date(2027, 3, 10))
+    assert [p["company"] for p in v["postings"]] == ["회사1", "회사0", "회사2", "회사3"]
+    assert v["urgent"] == 1 and v["postings"][-1]["dday"] == "마감"
+
+
+def test_pages(client, monkeypatch):
+    r = client.get("/")
+    assert "공고를 추가해 주세요" in r.text
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    assert r.status_code == 200 and "요건 카드로 정리했어요" in r.text and "1,000자 이내" in r.text
+    pid = r.url.path.rsplit("/", 1)[1]
+    r = client.post(f"/postings/{pid}/status", data={"status": "writing"})
+    assert "쓰는 중" in r.text
+    r = client.get("/")
+    assert "가나증권" in r.text and "웹 지원" in r.text
+    r = client.post("/postings", data={"url": "", "text": "짧음"})
+    assert "짧아요" in r.text
+    r = client.post(f"/postings/{pid}/delete")
+    assert "공고를 추가해 주세요" in r.text
+
+
+def test_euc_kr_page_without_header_charset():
+    page = ('<html><head><meta charset="euc-kr"><title>사아증권 채용</title></head><body><p>'
+            + "사아증권 리스크관리 신입 채용, 지원 자격과 자기소개서 문항 안내입니다. " * 6 + "</p></body></html>").encode("cp949")
+    f = fetch(URL, transport=site({URL: (200, page, "text/html")}))
+    assert f.title == "사아증권 채용" and "리스크관리" in f.text

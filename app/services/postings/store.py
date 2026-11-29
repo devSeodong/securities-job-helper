@@ -1,0 +1,224 @@
+"""F-07 공고 직접 추가(주소·붙여넣기), F-08 같은 주소 묶기·본문 변경 표시, F-09 요건 카드, T-02·T-03 화면 데이터."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import date, datetime
+
+from app.services.llm.client import LLMError, complete_json, pick_provider
+from app.services.postings import card as card_mod
+from app.services.postings.fetch import FetchError, canonical, fetch
+
+STATUS_LABEL = {"new": "새 공고", "interest": "관심", "writing": "쓰는 중", "reviewing": "검토 중",
+                "submitted": "제출", "result": "결과"}
+SUBMIT_LABEL = {"web": "웹 지원", "hwp": "한글(HWP) 양식", "hwpx": "한글(HWPX) 양식", "docx": "워드 양식", "email": "이메일 제출"}
+MIN_PASTE = 80
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def body_hash(text: str) -> str:
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+
+def add_posting(conn: sqlite3.Connection, url: str = "", text: str = "", ocr=None,
+                transport=None, provider=None) -> tuple[int, str]:
+    """(공고 id, 화면에 보일 문장). 실패하면 FetchError."""
+    url, text = (url or "").strip(), (text or "").strip()
+    curl, title, ocr_used = None, "", False
+    if url:
+        curl = canonical(url)
+        row = conn.execute("SELECT id FROM postings WHERE canonical_url = ?", (curl,)).fetchone()
+        if row:
+            return row["id"], "이미 넣은 공고예요."
+    if text:
+        if len(text) < MIN_PASTE:
+            raise FetchError("공고 본문이 너무 짧아요. 자격·문항이 있는 부분까지 붙여 넣어 주세요.")
+        added_by = "paste"
+    elif url:
+        f = fetch(curl, ocr=ocr, transport=transport)
+        text, title, ocr_used, added_by = f.text, f.title, f.ocr_used, "url"
+    else:
+        raise FetchError("공고 주소나 본문을 넣어 주세요.")
+    h = body_hash(text)
+    dup = conn.execute("SELECT id FROM postings WHERE body_hash = ?", (h,)).fetchone()
+    if dup:
+        if curl:
+            conn.execute("INSERT OR IGNORE INTO posting_sources(posting_id, source, url, fetched_at) VALUES (?, 'direct', ?, ?)",
+                         (dup["id"], curl, _now()))
+            conn.commit()
+        return dup["id"], "같은 내용의 공고가 이미 있어요."
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")[:80]
+    cur = conn.execute(
+        """INSERT INTO postings(company, title, canonical_url, body_hash, body_text, added_by, ocr_used,
+                                status, fetched_at, created_at)
+           VALUES ('', ?, ?, ?, ?, ?, ?, 'new', ?, ?)""",
+        (title or first or "제목 없는 공고", curl, h, text, added_by, int(ocr_used), _now(), _now()),
+    )
+    pid = cur.lastrowid
+    if curl:
+        conn.execute("INSERT OR IGNORE INTO posting_sources(posting_id, source, url, fetched_at) VALUES (?, 'direct', ?, ?)",
+                     (pid, curl, _now()))
+    conn.commit()
+    ok = make_card(conn, pid, provider)
+    msg = "공고를 넣고 요건 카드를 만들었어요." if ok else "공고를 넣었어요. 요건 카드는 AI를 연결한 뒤 만들 수 있어요."
+    if ocr_used:
+        msg += " 공고 이미지는 글자 인식으로 읽었으니 원문과 한 번 비교해 주세요."
+    return pid, msg
+
+
+def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
+    p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
+    have = conn.execute("SELECT body_hash FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
+    if have and have[0] == p["body_hash"]:
+        return True
+    try:
+        provider = provider or pick_provider(conn, "posting")
+        data = card_mod.clean_card(complete_json(conn, provider, "posting", card_mod.VERSION,
+                                                 card_mod.build_prompt(p["body_text"] or "")))
+    except LLMError as e:
+        conn.execute("UPDATE postings SET card_error = ? WHERE id = ?", (str(e), pid))
+        conn.commit()
+        return False
+    conn.execute(
+        """INSERT INTO requirement_cards(posting_id, body_hash, card_json, tokens, model) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(posting_id) DO UPDATE SET body_hash = excluded.body_hash, card_json = excluded.card_json,
+             tokens = excluded.tokens, model = excluded.model, created_at = datetime('now')""",
+        (pid, p["body_hash"], json.dumps(data, ensure_ascii=False), len(p["body_text"] or "") // 2,
+         f"{provider.name}:{provider.model}"),
+    )
+    conn.execute(
+        """UPDATE postings SET company = COALESCE(NULLIF(?, ''), company), title = COALESCE(NULLIF(?, ''), title),
+               job_family = NULLIF(?, ''), employment_type = NULLIF(?, ''), deadline_at = ?, submit_method = ?,
+               card_error = NULL WHERE id = ?""",
+        (data["company"], data["title"], data["job_family"], data["employment_type"], data["deadline"],
+         data["submit_method"], pid),
+    )
+    _sync_essay_questions(conn, pid, data["essay_questions"])
+    conn.commit()
+    return True
+
+
+def _sync_essay_questions(conn, pid: int, qs: list[dict]) -> None:
+    """이미 답을 쓰기 시작한 문항은 지우지 않는다. 새 문항만 더하고, 답 없는 옛 문항은 정리한다."""
+    old = {r["text"]: r for r in conn.execute("SELECT * FROM essay_questions WHERE posting_id = ?", (pid,))}
+    new_texts = {q["text"] for q in qs}
+    for text, r in old.items():
+        used = conn.execute("SELECT 1 FROM essay_answers WHERE essay_question_id = ? LIMIT 1", (r["id"],)).fetchone()
+        if text not in new_texts and not used:
+            conn.execute("DELETE FROM essay_questions WHERE id = ?", (r["id"],))
+    for q in qs:
+        if q["text"] in old:
+            conn.execute("UPDATE essay_questions SET no = ?, char_limit = ? WHERE id = ?",
+                         (q["no"], q["char_limit"], old[q["text"]]["id"]))
+        else:
+            conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit) VALUES (?, ?, ?, ?)",
+                         (pid, q["no"], q["text"], q["char_limit"]))
+
+
+def refresh(conn: sqlite3.Connection, pid: int, ocr=None, transport=None, provider=None) -> str:
+    """주소로 넣은 공고를 다시 읽는다. 본문이 바뀌었으면 표시하고 요건 카드를 다시 만든다."""
+    p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
+    if p is None:
+        raise KeyError(pid)
+    if not p["canonical_url"]:
+        made = make_card(conn, pid, provider)
+        return "요건 카드를 만들었어요." if made else (p["card_error"] or "요건 카드를 만들지 못했어요.")
+    f = fetch(p["canonical_url"], ocr=ocr, transport=transport)
+    h = body_hash(f.text)
+    conn.execute("UPDATE postings SET fetched_at = ? WHERE id = ?", (_now(), pid))
+    changed = h != p["body_hash"]
+    if changed:
+        conn.execute("UPDATE postings SET body_text = ?, body_hash = ?, changed_at = ?, ocr_used = ? WHERE id = ?",
+                     (f.text, h, _now(), int(f.ocr_used), pid))
+    conn.commit()
+    made = make_card(conn, pid, provider)
+    if changed:
+        return "공고 내용이 바뀌어서 요건 카드를 다시 만들었어요." if made else "공고 내용이 바뀌었어요. 요건 카드는 AI 연결 뒤 다시 만들 수 있어요."
+    return "공고 내용은 그대로예요." if made else (conn.execute(
+        "SELECT card_error FROM postings WHERE id = ?", (pid,)).fetchone()[0] or "요건 카드를 만들지 못했어요.")
+
+
+def set_status(conn: sqlite3.Connection, pid: int, status: str) -> None:
+    if status not in STATUS_LABEL:
+        raise ValueError(status)
+    conn.execute("UPDATE postings SET status = ? WHERE id = ?", (status, pid))
+    conn.commit()
+
+
+def remove(conn: sqlite3.Connection, pid: int) -> None:
+    """동생이 넣은 공고만 목록에서 지운다(원본 자료 파일과는 상관없다)."""
+    conn.execute("DELETE FROM postings WHERE id = ?", (pid,))
+    conn.commit()
+
+
+# 화면용 -------------------------------------------------------------------
+
+def d_day(deadline: str | None, today: date | None = None) -> tuple[int | None, str]:
+    if not deadline:
+        return None, "마감 미정"
+    today = today or date.today()
+    try:
+        d = date.fromisoformat(deadline[:10])
+    except ValueError:
+        return None, "마감 미정"
+    n = (d - today).days
+    if n < 0:
+        return n, "마감"
+    return n, "D-Day" if n == 0 else f"D-{n}"
+
+
+def _exp_links(conn, card: dict) -> int:
+    words = {w.lower() for w in card.get("keywords", []) + ([card["job_family"]] if card.get("job_family") else []) if w}
+    if not words:
+        return 0
+    n = 0
+    for r in conn.execute("SELECT title, tags_json, card_text FROM experiences"):
+        hay = " ".join([r["title"] or "", r["card_text"] or "", " ".join(json.loads(r["tags_json"] or "[]"))]).lower()
+        if any(w in hay for w in words):
+            n += 1
+    return n
+
+
+def _row(conn, r, today=None) -> dict:
+    p = dict(r)
+    p["dday_n"], p["dday"] = d_day(p["deadline_at"], today)
+    p["status_label"] = STATUS_LABEL.get(p["status"], p["status"])
+    p["submit_label"] = SUBMIT_LABEL.get(p["submit_method"] or "", "")
+    c = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (p["id"],)).fetchone()
+    p["card"] = json.loads(c[0]) if c else None
+    p["exp_links"] = _exp_links(conn, p["card"]) if p["card"] else 0
+    p["essay_count"] = conn.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (p["id"],)).fetchone()[0]
+    return p
+
+
+def list_view(conn: sqlite3.Connection, today: date | None = None) -> dict:
+    rows = [_row(conn, r, today) for r in conn.execute("SELECT * FROM postings")]
+    open_rows = [p for p in rows if p["dday_n"] is None or p["dday_n"] >= 0]
+    closed = [p for p in rows if p["dday_n"] is not None and p["dday_n"] < 0]
+    open_rows.sort(key=lambda p: (p["dday_n"] is None, p["dday_n"] if p["dday_n"] is not None else 0, -p["id"]))
+    closed.sort(key=lambda p: p["dday_n"], reverse=True)
+    return {
+        "postings": open_rows + closed,
+        "new": sum(p["status"] == "new" for p in rows),
+        "urgent": sum(p["dday_n"] is not None and 0 <= p["dday_n"] <= 7 for p in rows),
+        "writing": sum(p["status"] in ("writing", "reviewing") for p in rows),
+        "submitted": sum(p["status"] in ("submitted", "result") for p in rows),
+        "statuses": list(STATUS_LABEL.items()),
+    }
+
+
+def detail(conn: sqlite3.Connection, pid: int, today: date | None = None) -> dict | None:
+    r = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
+    if r is None:
+        return None
+    p = _row(conn, r, today)
+    p["essays"] = [dict(q) for q in conn.execute(
+        "SELECT * FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
+    p["sources"] = [dict(s) for s in conn.execute("SELECT * FROM posting_sources WHERE posting_id = ?", (pid,))]
+    p["statuses"] = list(STATUS_LABEL.items())
+    return p
