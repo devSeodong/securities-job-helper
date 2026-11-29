@@ -29,11 +29,13 @@ def versions(conn, qid: int) -> list[dict]:
     for r in conn.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (qid,)):
         d = dict(r)
         d["experience_ids"] = json.loads(d["experience_ids_json"] or "[]")
+        d["notes"] = json.loads(d["notes_json"]) if d.get("notes_json") else None
         out.append(d)
     return out
 
 
-def save(conn: sqlite3.Connection, pid: int, qid: int, text: str, experience_ids: list[int]) -> tuple[int, bool]:
+def save(conn: sqlite3.Connection, pid: int, qid: int, text: str, experience_ids: list[int],
+         source: str = "user", notes: dict | None = None) -> tuple[int, bool]:
     """(버전, 새로 저장했는지). 글과 연결이 그대로면 새 버전을 만들지 않는다."""
     _question(conn, pid, qid)
     text = (text or "").replace("\r\n", "\n").strip()
@@ -45,8 +47,10 @@ def save(conn: sqlite3.Connection, pid: int, qid: int, text: str, experience_ids
     if not text and not last:
         raise ValueError("답을 조금이라도 적어 주세요.")
     v = (last["version"] if last else 0) + 1
-    conn.execute("INSERT INTO essay_answers(essay_question_id, version, text, char_count, experience_ids_json) VALUES (?, ?, ?, ?, ?)",
-                 (qid, v, text, counts(text)["with_spaces"], json.dumps(ids)))
+    conn.execute("INSERT INTO essay_answers(essay_question_id, version, text, char_count, experience_ids_json, source, notes_json)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (qid, v, text, counts(text)["with_spaces"], json.dumps(ids), source,
+                  json.dumps(notes, ensure_ascii=False) if notes else None))
     conn.execute("UPDATE postings SET status = 'writing' WHERE id = ? AND status IN ('new', 'interest')", (pid,))
     conn.commit()
     return v, True
@@ -100,7 +104,9 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     linked = set(current["experience_ids"]) if current else set()
     exps = [dict(r) for r in conn.execute(
         "SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed' ORDER BY id")]
-    sug = {s["id"] for s in suggest(conn, q["text"], keywords)}
+    pl = conn.execute("SELECT experience_ids_json, reason FROM essay_plans WHERE essay_question_id = ?", (qid,)).fetchone()
+    plan = {"experience_ids": json.loads(pl[0]), "reason": pl[1]} if pl else None
+    sug = set(plan["experience_ids"]) if plan else {s["id"] for s in suggest(conn, q["text"], keywords)}
     for e in exps:
         e["tags"] = json.loads(e.pop("tags_json") or "[]")
         e["linked"] = e["id"] in linked
@@ -108,7 +114,13 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     exps.sort(key=lambda e: (not e["linked"], not e["suggested"], e["id"]))
     others = [dict(r) for r in conn.execute(
         "SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
-    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs,
+    gaps = [dict(r) for r in conn.execute(
+        """SELECT g.*, qq.id AS question_id, qq.status AS q_status, e.title AS exp_title FROM essay_gaps g
+           LEFT JOIN questions qq ON qq.origin = 'essay' AND qq.origin_id = g.id
+           LEFT JOIN experiences e ON e.id = g.experience_id WHERE g.essay_question_id = ? ORDER BY g.id""", (qid,))]
+    from app.services.postings.draft import gap_status
+    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "plan": plan,
+            "gaps": gaps, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others}
 
 

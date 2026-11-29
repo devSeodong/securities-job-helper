@@ -1,0 +1,107 @@
+"""F-10 AI 초안: 경험 나누기, 근거 있는 문장만, 빈 자리 → 질문 → 답 → 다시 쓰기. 가짜 AI 만 쓴다."""
+
+import json
+import re
+
+import pytest
+
+from app.services.llm.providers import Reply
+from app.services.postings import draft, essays, store
+from app.services.questions import experience as eq
+from tests.test_postings import CARD, CardLLM
+
+
+class DraftLLM:
+    """프롬프트 종류를 보고 가짜 답을 준다. 「동생 답」에 숫자가 있으면 빈 자리 없이 쓴다."""
+    name, model = "fake", "fake-1"
+
+    def __init__(self):
+        self.prompts = []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        if "어떤 경험 카드를 쓸지" in prompt:
+            e = {t.strip(): i for i, t in re.findall(r"^E(\d+) \| ([^|]+?) \|", prompt, re.M)}
+            out = {"assign": [{"no": 1, "exps": [], "why": "지원 동기 문항"},
+                              {"no": 2, "exps": ["E" + e["투자동아리 기업분석"], "E999"], "why": "숫자 성과가 있는 경험"}]}
+        elif "답: 40명" in prompt:
+            out = {"sentences": [{"text": "투자동아리에서 밸류에이션 보고서를 맡았습니다.", "src": ["E1.role"]},
+                                 {"text": "보고서는 동아리원 40명이 함께 보는 대표 자료가 되었습니다.", "src": ["A1"]}], "gaps": []}
+        elif "문항: 숫자로" in prompt:
+            out = {"sentences": [{"text": "투자동아리에서 밸류에이션 보고서를 맡았습니다.", "src": ["E1.role"]},
+                                 {"text": "보고서는 {{G1}} 대표 자료가 되었습니다.", "src": ["E1.result"]},
+                                 {"text": "이 경험으로 열정과 책임감을 배웠습니다.", "src": [], "br": True}],
+                   "gaps": [{"slot": "G1", "exp": "E1", "field": "metrics", "ask": "보고서를 몇 명이 봤나요?", "why": "성과를 숫자로"},
+                            {"slot": "G2", "exp": None, "field": "why", "ask": "가나증권을 처음 알게 된 계기는?", "why": ""}]}
+        else:
+            out = {"sentences": [{"text": "지원 동기입니다.", "src": ["P"]}], "gaps": []}
+        return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=100, output_tokens=50)
+
+
+@pytest.fixture
+def posting(db):
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 채용 " * 10, provider=CardLLM())
+    db.execute("INSERT INTO experiences(id, title, role, card_text) VALUES (1, '투자동아리 기업분석', '밸류에이션 담당', '역할: 밸류에이션 담당')")
+    db.execute("INSERT INTO experiences(id, title, card_text) VALUES (2, '카페 아르바이트', '재고 관리')")
+    db.commit()
+    q2 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+    return pid, q2
+
+
+def test_plan_assigns_and_drops_unknown_ids(db, posting):
+    pid, q2 = posting
+    out = draft.plan(db, pid, DraftLLM())
+    assert out[q2]["experience_ids"] == [1] and "숫자" in out[q2]["reason"]
+
+
+def test_draft_gaps_flags_and_questions(db, posting):
+    pid, q2 = posting
+    llm = DraftLLM()
+    r = draft.write_draft(db, pid, q2, llm)
+    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1}
+    v = essays.versions(db, q2)[0]
+    assert v["source"] == "ai" and "［빈 자리 1］" in v["text"] and "\n\n이 경험으로" in v["text"]
+    assert v["notes"]["sentences"][2]["flags"] == ["근거 없음", "추상적"]
+    assert "투자동아리" in llm.prompts[1] and "E1.role (역할): 밸류에이션 담당" in llm.prompts[1]
+    assert "카페" not in llm.prompts[1]     # 나눠 받은 경험만 보낸다
+
+    # 답변할 질문(T-04) 맨 앞에 초안 질문이 온다
+    view = eq.view(db)
+    assert view["current"]["origin"] == "essay" and view["current"]["essay_label"] == "가나증권 2번 문항"
+    gq = {q["text"]: q["id"] for q in [view["current"], *view["next"]]}
+    eq.answer(db, gq["보고서를 몇 명이 봤나요?"], "40명")
+    eq.mark(db, gq["가나증권을 처음 알게 된 계기는?"], "unknown")
+    assert db.execute("SELECT metrics FROM experiences WHERE id = 1").fetchone()[0] == "40명"   # 카드에도 저장
+    st = draft.gap_status(db, q2)
+    assert st == {"open": 0, "total": 2, "answered_since": 2}
+
+    r = draft.write_draft(db, pid, q2, llm)
+    assert r["version"] == 2 and r["gaps"] == 0
+    assert "40명" in essays.versions(db, q2)[0]["text"]
+    assert "답: 모름" in llm.prompts[-1]
+    assert draft.gap_status(db, q2)["answered_since"] == 0
+    # 같은 자료면 AI 를 다시 부르지 않는다
+    n = len(llm.prompts)
+    assert draft.write_draft(db, pid, q2, llm)["new"] is False and len(llm.prompts) == n
+
+
+def test_draft_pages(client, monkeypatch):
+    monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
+    llm = DraftLLM()
+    monkeypatch.setattr(draft, "pick_provider", lambda conn, purpose: llm)
+    r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
+    pid = r.url.path.rsplit("/", 1)[1]
+    db = client.app.state.db
+    db.execute("INSERT INTO experiences(id, title, role, card_text) VALUES (1, '투자동아리 기업분석', '밸류에이션 담당', '역할')")
+    db.commit()
+    r = client.post(f"/postings/{pid}/plan")
+    assert "문항 2개에 쓸 경험을 나눴어요" in r.text
+    q2 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+    r = client.post(f"/postings/{pid}/essays/{q2}/draft", data={"text": ""})
+    assert "빈 자리로 두고 질문을 만들었어요" in r.text and "답하러 가기 (2개)" in r.text and "근거가 약한 문장" in r.text
+    assert "AI 초안</strong>" in r.text
+    r = client.get("/questions")
+    assert "가나증권 2번 문항 초안" in r.text

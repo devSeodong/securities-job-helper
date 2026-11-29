@@ -11,7 +11,8 @@
 <div class="qlayout">
   <section class="card qcard">
     <div class="qcard__tags">
-      <a class="chip" href="/experiences/{{ c.origin_id }}">{{ c.exp_title }}</a>
+      {% if c.origin == "essay" %}<a class="chip is-blue" href="{{ c.essay_href }}">{{ c.essay_label }} 초안</a>{% endif %}
+      {% if c.exp_id %}<a class="chip" href="/experiences/{{ c.exp_id }}">{{ c.exp_title }}</a>{% endif %}
       <span class="chip is-gray">{{ c.field_label }}</span>
       {% if c.status == "later" %}<span class="chip is-warn">미뤄 둔 질문</span>{% endif %}
     </div>
@@ -40,7 +41,7 @@
     <ul class="rows">
       {% for q in v.next %}
       <li><a class="item" href="/questions?q={{ q.id }}">
-        <span class="item__body"><strong>{{ q.text }}</strong><span class="item__note is-gray">{{ q.exp_title }}{% if q.status == "later" %} · 미뤄 둠{% endif %}</span></span>
+        <span class="item__body"><strong>{{ q.text }}</strong><span class="item__note is-gray">{{ q.essay_label ~ " · " if q.essay_label }}{{ q.exp_title or "" }}{% if q.status == "later" %} · 미뤄 둠{% endif %}</span></span>
       </a></li>
       {% endfor %}
     </ul>

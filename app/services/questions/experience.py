@@ -87,13 +87,34 @@ def sync(conn: sqlite3.Connection) -> int:
 
 
 def _ordered(conn, statuses: tuple[str, ...]) -> list[dict]:
+    marks = ",".join("?" * len(statuses))
     rows = conn.execute(
-        f"""SELECT q.*, e.title AS exp_title FROM questions q JOIN experiences e ON e.id = q.origin_id
-             WHERE q.origin = 'experience' AND q.status IN ({','.join('?' * len(statuses))})""",
-        statuses,
+        f"""SELECT q.*, e.title AS exp_title, e.id AS exp_id, NULL AS posting_id, NULL AS essay_no, NULL AS company
+             FROM questions q JOIN experiences e ON e.id = q.origin_id
+             WHERE q.origin = 'experience' AND q.status IN ({marks})
+            UNION ALL
+            SELECT q.*, e.title AS exp_title, e.id AS exp_id, p.id AS posting_id, eq.no AS essay_no, p.company AS company
+             FROM questions q JOIN essay_gaps g ON g.id = q.origin_id
+             JOIN essay_questions eq ON eq.id = g.essay_question_id JOIN postings p ON p.id = eq.posting_id
+             LEFT JOIN experiences e ON e.id = g.experience_id
+             WHERE q.origin = 'essay' AND q.status IN ({marks})""",
+        statuses + statuses,
     ).fetchall()
-    # 우선순위: (공고와 이어지면 priority 가 커진다) → 경험 순서 → 한 일·이유·결과·근거 순
-    return sorted((dict(r) for r in rows), key=lambda q: (-q["priority"], q["origin_id"], STEP_ORDER.get(q["step"], 9), q["id"]))
+    out = []
+    for r in rows:
+        d = dict(r)
+        if d["origin"] == "essay":
+            d["essay_label"] = f"{d['company'] or '공고'} {d['essay_no']}번 문항"
+            d["essay_href"] = f"/postings/{d['posting_id']}/essays/{_essay_qid(conn, d['origin_id'])}"
+        out.append(d)
+    # 우선순위: 마감이 가까운 공고의 초안 질문(priority 큼) → 경험 순서 → 한 일·이유·결과·근거 순
+    # 초안 질문은 AI 가 낸 순서(질문 id)대로 묻는다
+    return sorted(out, key=lambda q: (-q["priority"], 0, 0, q["id"]) if q["origin"] == "essay"
+                  else (-q["priority"], q["exp_id"], STEP_ORDER.get(q["step"], 9), q["id"]))
+
+
+def _essay_qid(conn, gap_id: int) -> int:
+    return conn.execute("SELECT essay_question_id FROM essay_gaps WHERE id = ?", (gap_id,)).fetchone()[0]
 
 
 def view(conn: sqlite3.Connection, qid: int | None = None) -> dict:
@@ -101,7 +122,7 @@ def view(conn: sqlite3.Connection, qid: int | None = None) -> dict:
     open_qs = _ordered(conn, ("open",))
     later = _ordered(conn, ("later",))
     done = conn.execute(
-        "SELECT COUNT(*) FROM questions WHERE origin = 'experience' AND status IN ('answered', 'unknown')"
+        "SELECT COUNT(*) FROM questions WHERE origin IN ('experience', 'essay') AND status IN ('answered', 'unknown')"
     ).fetchone()[0]
     queue = open_qs + later
     current = next((q for q in queue if q["id"] == qid), None) if qid else None
@@ -109,10 +130,11 @@ def view(conn: sqlite3.Connection, qid: int | None = None) -> dict:
     total = done + len(queue)
     if current:
         current["step_label"] = STEP_LABEL.get(current["step"], "")
-        current["field_label"] = field_label(current["field"]) if current["field"] != "extra" else "보충 내용"
+        f = current["field"]
+        current["field_label"] = (field_label(f) if f in STEP_OF_FIELD else "보충 내용" if f == "extra" else "자소서 내용")
         current["existing"] = conn.execute(
-            f"SELECT {current['field']} FROM experiences WHERE id = ?", (current["origin_id"],)
-        ).fetchone()[0] if current["field"] in STEP_OF_FIELD or current["field"] == "extra" else None
+            f"SELECT {f} FROM experiences WHERE id = ?", (current["exp_id"],)
+        ).fetchone()[0] if current["exp_id"] and (f in STEP_OF_FIELD or f == "extra") else None
     return {
         "current": current,
         "next": [q for q in queue if not current or q["id"] != current["id"]][:8],
@@ -132,13 +154,15 @@ def _close_missing(conn, exp_id: int, missing: str) -> None:
 
 
 def answer(conn: sqlite3.Connection, qid: int, text: str) -> int:
-    q = conn.execute("SELECT * FROM questions WHERE id = ? AND origin = 'experience'", (qid,)).fetchone()
+    q = conn.execute("SELECT * FROM questions WHERE id = ? AND origin IN ('experience', 'essay')", (qid,)).fetchone()
     if q is None:
         raise KeyError(qid)
     text = text.strip()
     if not text:
         raise ValueError("빈 답")
     clean, _ = mask_text(text, known_names(conn))
+    if q["origin"] == "essay":
+        return _answer_essay(conn, q, clean)
     field = q["field"] if q["field"] in (*STEP_OF_FIELD, "extra") else "extra"
     old = conn.execute(f"SELECT {field} FROM experiences WHERE id = ?", (q["origin_id"],)).fetchone()[0]
     if field == "extra":
@@ -156,11 +180,14 @@ def answer(conn: sqlite3.Connection, qid: int, text: str) -> int:
 
 def mark(conn: sqlite3.Connection, qid: int, status: str) -> None:
     """status: unknown(잘 모르겠어요 → 빈 값으로 확정) | later(나중에)"""
-    q = conn.execute("SELECT * FROM questions WHERE id = ? AND origin = 'experience'", (qid,)).fetchone()
+    q = conn.execute("SELECT * FROM questions WHERE id = ? AND origin IN ('experience', 'essay')", (qid,)).fetchone()
     if q is None:
         raise KeyError(qid)
     now = datetime.now().isoformat(timespec="seconds")
-    if status == "unknown":
+    if q["origin"] == "essay":
+        if status == "unknown":
+            conn.execute("UPDATE essay_gaps SET status = 'unknown' WHERE id = ?", (q["origin_id"],))
+    elif status == "unknown":
         _close_missing(conn, q["origin_id"], q["missing"])
         _rebuild_card(conn, q["origin_id"])
     conn.execute("UPDATE questions SET status = ?, answered_at = ? WHERE id = ?", (status, now, qid))
@@ -168,4 +195,21 @@ def mark(conn: sqlite3.Connection, qid: int, status: str) -> None:
 
 
 def open_count(conn: sqlite3.Connection) -> int:
-    return conn.execute("SELECT COUNT(*) FROM questions WHERE origin = 'experience' AND status = 'open'").fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM questions WHERE origin IN ('experience', 'essay') AND status = 'open'").fetchone()[0]
+
+
+def _answer_essay(conn, q, clean: str) -> int:
+    """자소서 초안의 빈 자리 답. 경험과 이어진 질문이면 그 경험 카드 칸에도 넣는다(다음 공고에서 다시 안 묻게)."""
+    g = conn.execute("SELECT * FROM essay_gaps WHERE id = ?", (q["origin_id"],)).fetchone()
+    now = datetime.now().isoformat(timespec="seconds")
+    if g["experience_id"] and g["field"] in (*STEP_OF_FIELD, "extra"):
+        field = g["field"]
+        old = conn.execute(f"SELECT {field} FROM experiences WHERE id = ?", (g["experience_id"],)).fetchone()[0]
+        add = f"{g['ask']} → {clean}" if field == "extra" else clean
+        conn.execute(f"UPDATE experiences SET {field} = ?, updated_at = ? WHERE id = ?",
+                     (f"{old}\n{add}" if old else add, now, g["experience_id"]))
+        _rebuild_card(conn, g["experience_id"])
+    conn.execute("UPDATE essay_gaps SET status = 'answered', answer = ? WHERE id = ?", (clean, g["id"]))
+    conn.execute("UPDATE questions SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?", (clean, now, q["id"]))
+    conn.commit()
+    return g["experience_id"] or 0

@@ -19,7 +19,7 @@ def questions_page(request: Request, q: int | None = None):
     request.app.state.flash = None
     page = dict(nav_page("/questions"))
     if v["current"]:
-        page["headline"] = f"경험을 채울 질문이 {v['remaining']}개 남았어요"
+        page["headline"] = f"답할 질문이 {v['remaining']}개 남았어요"
     elif v["done"]:
         page["headline"] = "지금은 답할 질문을 모두 끝냈어요"
     else:
@@ -31,13 +31,13 @@ def questions_page(request: Request, q: int | None = None):
 def answer(request: Request, qid: int, text: str = Form("")):
     conn = request.app.state.db
     try:
-        eq.answer(conn, qid, text)
+        exp_id = eq.answer(conn, qid, text)
     except KeyError:
         return RedirectResponse("/questions", status_code=303)
     except ValueError:
         request.app.state.flash = "답을 적어 주세요. 모르면 「잘 모르겠어요」를 눌러도 돼요."
         return RedirectResponse(f"/questions?q={qid}", status_code=303)
-    request.app.state.flash = "경험 카드에 채웠어요."
+    request.app.state.flash = "경험 카드에 채웠어요." if exp_id else "답을 저장했어요. 자소서 초안을 다시 쓸 때 써요."
     return RedirectResponse("/questions", status_code=303)
 
 

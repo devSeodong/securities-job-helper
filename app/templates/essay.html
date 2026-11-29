@@ -18,8 +18,35 @@
       </span></div>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions"><button class="btn btn--primary" type="submit">저장</button>
+      <button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
+    <p class="muted">AI 초안은 경험 카드와 동생 답에 있는 사실로만 써요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.</p>
   </section>
+
+  {% if v.gaps or (v.current and v.current.notes) %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">초안에 필요한 답</h2>
+      {% if v.gap_status.open %}<a class="btn btn--primary btn--sm" href="/questions?q={{ (v.gaps|selectattr('status', 'equalto', 'open')|first).question_id }}">답하러 가기 ({{ v.gap_status.open }}개)</a>{% endif %}</div>
+    {% if v.gap_status.answered_since and not v.gap_status.open %}<p class="toast">답이 모두 모였어요. 「AI 초안 다시 쓰기」를 누르면 빈 자리를 채워서 다시 써요.</p>
+    {% elif v.gap_status.answered_since %}<p class="muted">새로 답한 {{ v.gap_status.answered_since }}개는 다시 쓸 때 들어가요.</p>{% endif %}
+    {% if v.gaps %}
+    <ol class="rows gaps">
+      {% for g in v.gaps %}
+      <li class="item"><span class="item__body"><strong class="wrap">{{ g.ask }}</strong>
+        <small>{% if g.exp_title %}{{ g.exp_title }} 카드에 저장 · {% endif %}{{ g.why or "" }}{% if g.answer %} · 답: {{ g.answer }}{% endif %}</small></span>
+        <span class="tag {{ 'tag--orange' if g.status == 'open' else 'tag--green' if g.status == 'answered' else 'tag--gray' }}">{{ {"open": "답 기다림", "answered": "답함", "unknown": "모름"}[g.status] }}</span></li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+    {% set flagged = v.current.notes.sentences|selectattr("flags")|list if v.current and v.current.notes else [] %}
+    {% if flagged %}
+    <h3 class="card__sub">근거가 약한 문장</h3>
+    <ul class="rows">{% for st in flagged %}
+      <li class="item"><span class="item__body"><span class="wrap">{{ st.text }}</span><small>{{ st.flags|join(" · ") }}. 구체적인 행동이나 숫자로 바꾸거나 지워 주세요.</small></span></li>
+    {% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endif %}
   {% if v.others|length > 1 %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">이 공고의 다른 문항</h2>
@@ -35,7 +62,8 @@
   <section class="card">
     <div class="card__head"><h2 class="card__title">쓸 경험</h2></div>
     {% if v.experiences %}
-    <p class="muted">문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. 고른 경험은 저장할 때 함께 남아요.</p>
+    {% if v.plan %}<p class="muted">AI가 공고의 문항 전체를 보고 이 문항에 나눠 준 경험이에요{% if v.plan.reason %}: {{ v.plan.reason }}{% endif %}</p>
+    {% else %}<p class="muted">문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.</p>{% endif %}
     <ul class="rows exp-pick">
       {% for e in v.experiences %}
       <li><label class="item">
@@ -58,7 +86,7 @@
     <div class="card__head"><h2 class="card__title">버전</h2></div>
     <ul class="rows">
       {% for r in v.versions %}
-      <li class="item"><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자</strong>
+      <li class="item"><span class="item__body"><strong class="wrap">{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.source == "ai" %} · AI 초안{% endif %}</strong>
         <small>{{ r.created_at }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
         {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
         <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
