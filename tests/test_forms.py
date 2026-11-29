@@ -172,3 +172,67 @@ def test_form_pages(client, tmp_path):
     assert dl.status_code == 200 and dl.content[:2] == b"PK"
     res = client.post(f"/postings/{pid}/forms", files={"file": ("a.hwp", b"x")}, follow_redirects=False)
     assert res.headers["location"].endswith("#forms")
+
+
+def _png(w=30, h=40):
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    raw = b"".join(b"\x00" + b"\xff\xff\xff" * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def make_photo_form(path):
+    d = docx.Document()
+    t = d.add_table(rows=2, cols=3)
+    for (r, c), v in {(0, 0): "사진\n(3x4)", (0, 1): "성명", (1, 1): "서명", (1, 0): ""}.items():
+        t.cell(r, c).text = v
+    t2 = d.add_table(rows=2, cols=3)
+    for c, v in enumerate(["자격증명", "취득번호", "취득일"]):
+        t2.cell(0, c).text = v
+    d.add_paragraph("위 내용은 사실과 다름없음을 확인합니다.")
+    t3 = d.add_table(rows=1, cols=1)
+    t3.cell(0, 0).text = "지원자 (인)"
+    d.save(path)
+    return path
+
+
+def test_photo_sign_cert_no(db, seeded, paths, tmp_path):
+    pid, _ = seeded
+    db.execute("UPDATE profile_fields SET value = ? WHERE key = 'cert'",
+               (json.dumps({"name": "투자자산운용사", "no": "24-123456", "date": "2024.05.01"}, ensure_ascii=False),))
+    db.commit()
+    fs = doc.read_fields(make_photo_form(tmp_path / "p.docx"))
+    kinds = {f.label: f.kind for f in fs}
+    assert kinds["증명사진"] == "photo" and kinds["서명"] == "sign"
+    fid = store.add_form(db, paths.data_dir, pid, "p.docx", (tmp_path / "p.docx").read_bytes(), MapLLM())
+    v = store.view(db, fid)
+    by = {r["label"]: r for r in v["rows"]}
+    assert by["증명사진"]["state"] == "stop" and "설정에서" in by["증명사진"]["note"]
+    assert by["취득번호 1"]["value"] == "24-123456"
+
+    store.save_image(db, paths.data_dir, "photo", "me.png", _png())
+    store.save_image(db, paths.data_dir, "sign", "s.png", _png(60, 20))
+    with pytest.raises(FormError):
+        store.save_image(db, paths.data_dir, "photo", "me.gif", b"x")
+    v = store.view(db, fid)
+    assert all(r["state"] == "filled" for r in v["rows"] if r["kind"] in ("photo", "sign"))
+    assert any(g["name"] == "사진·서명" for g in v["groups"])
+    r = store.fill(db, paths.outputs_dir, fid)
+    with zipfile.ZipFile(r["path"]) as z:
+        media = [n for n in z.namelist() if n.startswith("word/media/")]
+    assert len(media) >= 2
+    d = docx.Document(r["path"])
+    assert "사진" not in d.tables[0].cell(0, 0).text
+    assert "증명사진" not in r["check"]["empty"]
+
+
+def test_image_settings_routes(client):
+    assert client.post("/settings/images/photo", files={"file": ("a.png", _png())}, follow_redirects=False).status_code == 303
+    assert client.get("/settings/images/photo").content[:4] == b"\x89PNG"
+    assert "증명사진·서명" in client.get("/settings").text
+    client.post("/settings/images/photo/delete")
+    assert client.get("/settings/images/photo").status_code == 404

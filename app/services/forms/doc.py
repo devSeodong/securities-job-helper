@@ -27,6 +27,8 @@ SECTION_RE = re.compile(r"Contents/section(\d+)\.xml$")
 LIMIT_RE = re.compile(r"(\d[\d,]*)\s*자")
 QUESTION_RE = re.compile(r"(\?|？|하시오|하십시오|주십시오|주세요|기술|서술|작성|쓰시오|이내)")
 MAX_LABEL = 25
+PHOTO_RE = re.compile(r"^[\(\[]?\s*(증명\s*)?사\s*진\s*(부착|첨부|붙이는\s*곳)?\s*[\)\]]?(\s*\(?\s*\d\s*[x×*]\s*\d.*)?$")
+SIGN_RE = re.compile(r"\(\s*(인|서명|signature)\s*\)|^서\s*명$|^날\s*인$", re.I)
 
 
 class FormError(Exception):
@@ -37,7 +39,7 @@ class FormError(Exception):
 class FormField:
     id: str            # 파트:표:줄:칸
     label: str         # 화면에 보일 이름표 (반복 줄은 「자격증명 2」)
-    kind: str          # text | essay
+    kind: str          # text | essay | photo(증명사진 자리) | sign(서명·(인) 자리)
     required: bool = False
     limit: int | None = None
     header: str = ""   # 세로 표의 머리글 줄 전체(자격증 표인지 어학 표인지 가를 때 씀)
@@ -191,6 +193,16 @@ def read_fields(path: Path) -> list[FormField]:
         texts = [[d.text(tc) for tc in row] for row in rows]
         hidden = [[d.merged_away(tc) for tc in row] for row in rows]
         for ri, row in enumerate(texts):
+            # 사진·서명: 「사진」 칸 자체가 붙일 자리, 「(인)」「(서명)」이 든 칸은 그 뒤에 서명 이미지
+            for ci, x in enumerate(row):
+                if PHOTO_RE.match(x.replace("\n", " ")):
+                    nxt = row[ci + 1] if ci + 1 < len(row) else None
+                    target = ci + 1 if nxt == "" and not hidden[ri][ci + 1] else ci
+                    add(FormField(f"{part}:{ti}:{ri}:{target}", "증명사진", "photo"))
+                elif SIGN_RE.search(x):
+                    nxt = row[ci + 1] if ci + 1 < len(row) else None
+                    target = ci + 1 if nxt == "" and not hidden[ri][ci + 1] and not re.search(r"\(", x) else ci
+                    add(FormField(f"{part}:{ti}:{ri}:{target}", "서명", "sign"))
             # 자소서: 질문 칸 + 다음 줄 빈 칸
             if any(_is_question(x) for x in row) and ri + 1 < len(texts):
                 qtext = next(x for x in row if _is_question(x))
@@ -215,15 +227,16 @@ def read_fields(path: Path) -> list[FormField]:
                 continue
             # 가로: 이름표 → 빈 칸
             for ci in range(len(row) - 1):
-                if _is_label(row[ci]) and not row[ci + 1] and not hidden[ri][ci + 1]:
+                if (_is_label(row[ci]) and not row[ci + 1] and not hidden[ri][ci + 1]
+                        and not PHOTO_RE.match(row[ci]) and not SIGN_RE.search(row[ci])):
                     label, req = _clean_label(row[ci])
                     m = LIMIT_RE.search(row[ci])
                     add(FormField(f"{part}:{ti}:{ri}:{ci + 1}", label, "text", req, int(m.group(1).replace(",", "")) if m else None))
     return fields
 
 
-def write_copy(path: Path, values: dict[str, str], out: Path) -> int:
-    """values = {칸 id: 글}. 원본은 그대로 두고 out 에 쓴다. 넣은 칸 수."""
+def write_copy(path: Path, values: dict[str, str], out: Path, images: dict[str, tuple[Path, str]] | None = None) -> int:
+    """values = {칸 id: 글}, images = {칸 id: (이미지 파일, photo|sign)}. 원본은 그대로 두고 out 에 쓴다. 넣은 칸 수."""
     d = _Doc(path)
     n = 0
     for fid, v in values.items():
@@ -233,7 +246,46 @@ def write_copy(path: Path, values: dict[str, str], out: Path) -> int:
             continue
         d.set_text(tc, v)
         n += 1
+    if images and d.fmt == "docx":
+        for fid, (_img, kind) in images.items():   # 사진 칸의 「사진」 글자는 지우고 그 자리에 넣는다
+            if kind == "photo":
+                try:
+                    d.set_text(d.cell(fid), "")
+                except (KeyError, IndexError, ValueError):
+                    pass
     d.save(out)
+    if images and d.fmt == "docx":
+        n += _docx_images(out, images)
+    return n
+
+
+def images_supported(fmt: str) -> bool:
+    return fmt == "docx"   # HWPX 는 그림 넣기(BinData·manifest)를 아직 못 한다
+
+
+def _docx_images(out: Path, images: dict[str, tuple[Path, str]]) -> int:
+    """python-docx 로 다시 열어 칸에 그림을 넣는다(관계·미디어 파트를 python-docx 가 만든다)."""
+    import docx
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+    from docx.table import Table, _Cell
+
+    document = docx.Document(out)
+    tables = list(document.element.body.iter(qn("w:tbl")))
+    n = 0
+    for fid, (img, kind) in images.items():
+        part, ti, ri, ci = fid.rsplit(":", 3)
+        try:
+            tbl = tables[int(ti)]
+            tc = tbl.findall(qn("w:tr"))[int(ri)].findall(qn("w:tc"))[int(ci)]
+        except (IndexError, ValueError):
+            continue
+        cell = _Cell(tc, Table(tbl, document._body))
+        para = cell.paragraphs[-1] if kind == "sign" else cell.paragraphs[0]
+        size = {"height": Cm(4.0)} if kind == "photo" else {"height": Cm(1.0)}
+        para.add_run(" " if kind == "sign" and para.text else "").add_picture(str(img), **size)
+        n += 1
+    document.save(out)
     return n
 
 

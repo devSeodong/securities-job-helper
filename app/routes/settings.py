@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
+from app.services.forms import store as forms_store
+from app.services.forms.doc import FormError
 from app.services.llm import connect
 from app.services.notion import export as notion
 from app.services.notion import oauth
@@ -29,6 +31,7 @@ def settings_page(request: Request):
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
         "notion": notion_state(conn, request.app.state.paths.data_dir),
         "essay_rules": get_setting(conn, "essay.rules", "") or "",
+        "images": {k: bool(forms_store.image_path(conn, k)) for k in forms_store.IMAGE_KEYS},
     })
 
 
@@ -104,6 +107,44 @@ def essay_rules(request: Request, rules: str = Form("")):
     set_setting(request.app.state.db, "essay.rules", rules.strip() or None)
     request.app.state.db.commit()
     return _flash(request, "자소서 규칙을 저장했어요. 다음 AI 초안과 검토부터 지켜요.")
+
+
+IMAGE_NAME = {"photo": "증명사진", "sign": "서명 이미지"}
+
+
+@router.post("/settings/images/{kind}")
+async def upload_image(request: Request, kind: str, file: UploadFile = File(...)):
+    if kind not in forms_store.IMAGE_KEYS:
+        raise HTTPException(404)
+    data = await file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        return _flash(request, "5MB보다 작은 이미지를 올려 주세요.")
+    try:
+        forms_store.save_image(request.app.state.db, request.app.state.paths.data_dir, kind, file.filename or "", data)
+    except FormError as e:
+        return _flash(request, str(e))
+    return _flash(request, f"{IMAGE_NAME[kind]}을 저장했어요. 양식의 칸에 바로 들어가요.")
+
+
+@router.post("/settings/images/{kind}/delete")
+def delete_image(request: Request, kind: str):
+    if kind not in forms_store.IMAGE_KEYS:
+        raise HTTPException(404)
+    conn = request.app.state.db
+    path = forms_store.image_path(conn, kind)
+    if path:
+        path.unlink(missing_ok=True)
+    set_setting(conn, forms_store.IMAGE_KEYS[kind], None)
+    conn.commit()
+    return _flash(request, f"{IMAGE_NAME[kind]}을 지웠어요.")
+
+
+@router.get("/settings/images/{kind}")
+def show_image(request: Request, kind: str):
+    path = forms_store.image_path(request.app.state.db, kind) if kind in forms_store.IMAGE_KEYS else None
+    if not path:
+        raise HTTPException(404)
+    return FileResponse(path, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/settings/ledger")
