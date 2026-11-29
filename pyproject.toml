@@ -19,7 +19,7 @@ dependencies = [
   "openpyxl>=3.1",
   "python-pptx>=1.0",
   "pillow>=10",  # 스캔 PDF 쪽에서 이미지 꺼내기
-  "playwright>=1.45",  # F-16 웹 지원서: 동생 PC 크롬(앱 전용 프로필)을 연다
+  "playwright>=1.45",  # 스크립트로 그리는 공고 화면을 화면 없는 크롬으로 한 번 그려 읽는다(fetch.render_html)
   # Windows 내장 글자 인식 (Windows.Media.Ocr)
   "winrt-runtime; sys_platform == 'win32'",
   "winrt-Windows.Foundation; sys_platform == 'win32'",
@@ -42,7 +42,7 @@ sjh = "app.main:run"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html", "static/*", "db/migrations/*.sql"]
+app = ["templates/*.html", "static/*", "db/migrations/*.sql", "extension/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

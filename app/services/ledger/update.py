@@ -320,15 +320,29 @@ def _rebuild_card(conn, exp_id: int) -> None:
     )
 
 
-_MISSING_FIELD = {"역할": "role", "결과": "result", "숫자": "metrics", "기간": "period", "상황": "situation", "한 일": "action"}
+# 빈 칸 문장 → 그 칸. 앞에서부터 먼저 맞는 것(질문 화면 T-04 도 같은 표를 쓴다).
+MISSING_WORDS: list[tuple[tuple[str, ...], str]] = [
+    (("숫자", "수치", "몇 ", "몇명", "몇 명", "퍼센트", "%"), "metrics"),
+    (("결과", "성과", "효과", "바뀌"), "result"),
+    (("역할", "맡", "담당"), "role"),
+    (("기간", "언제", "날짜", "몇 월", "연도"), "period"),
+    (("상황", "배경", "계기", "왜 시작"), "situation"),
+    (("한 일", "했는지", "어떻게", "행동", "방법", "활동"), "action"),
+]
+
+
+def missing_field(missing: str) -> str | None:
+    for words, f in MISSING_WORDS:
+        if any(w in missing for w in words):
+            return f
+    return None
 
 
 def _filled(row, missing: str) -> bool:
-    """「결과를 숫자로」처럼 적힌 빈 칸이 그 사이 채워졌는지."""
-    for word, k in _MISSING_FIELD.items():
-        if word in missing:
-            return bool(row[k])
-    return False
+    """「어떤 활동을 했는지」처럼 적힌 빈 칸이 그 사이(다른 자료·답으로) 채워졌는지.
+    숫자 칸은 몇 개 있어도 더 보탤 수 있어서(「결과를 숫자로」) 차 있어도 계속 묻는다."""
+    f = missing_field(missing)
+    return bool(f and f != "metrics" and row[f])
 
 
 def _refresh_status(conn) -> None:
