@@ -89,16 +89,59 @@ def test_questions_page_flow(client):
     r = client.get("/questions")
     assert "아직 답할 질문이 없어요" in r.text
     add_exp(db)
-    r = client.get("/questions")
-    assert "질문이 2개 남았어요" in r.text and "질문 1 / 2" in r.text and "투자동아리 기업분석" in r.text
     qid = eq.view(db)["current"]["id"]
+    r = client.get(f"/questions?q={qid}")                       # 질문 하나씩 보기도 남아 있다
+    assert "질문이 2개 남았어요" in r.text and "질문 1 / 2" in r.text and "투자동아리 기업분석" in r.text
     r = client.post(f"/questions/{qid}/answer", data={"text": "  "})
     assert "답을 적어 주세요" in r.text
     r = client.post(f"/questions/{qid}/answer", data={"text": "팀장"})
-    assert "경험 카드에 채웠어요" in r.text and "질문 2 / 2" in r.text
+    assert "경험 카드에 채웠어요" in r.text and "채울 칸이 1개" in r.text
     qid = eq.view(db)["current"]["id"]
     r = client.post(f"/questions/{qid}/skip", data={"how": "unknown"})
     assert "모두 끝냈어요" in r.text
+
+
+def test_board_groups_by_experience(client):
+    db = client.app.state.db
+    a = add_exp(db, "카페 아르바이트", ("결과를 숫자로 알려 주세요",), category="아르바이트")
+    b = add_exp(db, "증권사 인턴", ("맡은 역할을 알려 주세요", "결과를 숫자로 알려 주세요", "그 방법을 고른 이유를 알려 주세요"),
+                category="경력·인턴")
+    v = eq.board(db)
+    assert [c["id"] for c in v["cards"]] == [b, a]              # 경력·인턴 먼저
+    assert v["cards"][0]["chips"] == ["역할", "이유", "숫자"] and v["open"] == 4
+    r = client.get("/questions")
+    assert "경험 2개에 채울 칸이 4개 있어요" in r.text and f'href="/questions/exp/{b}"' in r.text
+    assert "맡은 역할을 알려 주세요" not in r.text                 # 질문 글은 눌러야 보인다
+
+
+def test_card_form_saves_some_and_moves_on(client):
+    db = client.app.state.db
+    b = add_exp(db, "증권사 인턴", ("맡은 역할을 알려 주세요", "결과를 숫자로 알려 주세요", "그 방법을 고른 이유를 알려 주세요"),
+                category="경력·인턴", metrics="보고서 3건")
+    a = add_exp(db, "카페 아르바이트", ("결과를 숫자로 알려 주세요",), category="아르바이트")
+    r = client.get(f"/questions/exp/{b}")
+    assert "이 경험에 채울 칸이 3개 있어요" in r.text and "보고서 3건" in r.text and "경험 1 / 2" in r.text
+    ids = {q["missing"]: q["id"] for q in eq.card_form(db, b)["qs"]}
+    r = client.post(f"/questions/exp/{b}", data={"a_" + str(ids["맡은 역할을 알려 주세요"]): "리서치 보조",
+                                                 "u_" + str(ids["그 방법을 고른 이유를 알려 주세요"]): "on", "go": "next"})
+    assert "1칸 채웠어요, 1칸은 비워 둘게요" in r.text and "카페 아르바이트" in r.text   # 다음 경험으로
+    row = db.execute("SELECT role, missing_json FROM experiences WHERE id = ?", (b,)).fetchone()
+    assert row["role"] == "리서치 보조" and json.loads(row["missing_json"]) == ["결과를 숫자로 알려 주세요"]
+    r = client.post(f"/questions/exp/{b}", data={"go": "stay"})
+    assert "적은 칸이 없어요" in r.text
+    r = client.post(f"/questions/exp/{a}/skip", follow_redirects=True)
+    assert "1개는 비워 둘게요" in r.text and "증권사 인턴" in r.text
+    assert eq.board(db)["open"] == 1
+
+
+def test_cert_date_question_filled_from_credentials(db):
+    from app.db.settings import set_setting
+    set_setting(db, "profile.credentials", {"hash": "x", "version": "v", "langs": [],
+                                            "certs": [{"name": "정보처리기사", "issuer": "", "date": "2024-09"}]})
+    exp_id = add_exp(db, "자격증", ("각 자격증 취득 시기를 알려 주세요",))
+    eq.sync(db)
+    assert eq.board(db)["open"] == 0
+    assert "자격증: 정보처리기사(2024-09)" in db.execute("SELECT extra FROM experiences WHERE id = ?", (exp_id,)).fetchone()[0]
 
 
 def test_materials_page_links_to_questions(client, tmp_path):
