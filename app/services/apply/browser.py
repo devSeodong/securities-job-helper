@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Callable
 
 
+MISSING = ("창을 여는 도구(Playwright)가 아직 깔리지 않았어요. 앱 폴더에서 pip install -e . 을 한 번 실행하고 "
+           "앱을 다시 켜 주세요.")
+
+
 class BrowserError(RuntimeError):
     pass
 
@@ -41,7 +45,7 @@ class Session:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as e:   # pragma: no cover - 설치 문제
-            err = BrowserError("브라우저 조작 도구(Playwright)가 설치되지 않았어요.")
+            err = BrowserError(MISSING)
             while True:
                 fn, fut = self._q.get()
                 fut.set_exception(err)

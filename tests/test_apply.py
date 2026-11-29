@@ -218,3 +218,17 @@ def test_new_tab_links_open_in_same_tab(sess, tmp_path):
     assert n == 1 and url.endswith("post.html")           # 공고 목록: 같은 탭에서 열림
     n, url = click(form.as_uri())
     assert n == 2 and url.endswith("form.html")           # 쓰던 칸이 있는 화면: 그대로 새 탭
+def test_missing_playwright_message(client):
+    class NoTool:
+        def call(self, fn, timeout=60):
+            raise browser.BrowserError(browser.MISSING)
+
+        def is_open(self):
+            return False
+
+    browser.set_session(NoTool())
+    try:
+        r = client.post("/postings/browser/open", follow_redirects=True)
+        assert "pip install -e ." in r.text and "크롬이 깔려 있는지" not in r.text
+    finally:
+        browser.set_session(None)
