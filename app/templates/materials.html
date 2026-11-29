@@ -187,11 +187,12 @@
 
     {% if not checks.count %}<p class="muted">지금은 확인할 게 없어요.</p>{% endif %}
 
-    {% if profile.fields %}
+    {% if profile.fields or profile.creds or cred_stale %}
     <div class="subhead subhead--row"><h3 class="subhead">확인된 정보</h3>
       {% if busy("credentials") %}<span class="btn btn--weak btn--sm is-busy" data-job="credentials" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
       {% elif cred_stale %}<form method="post" action="/profile/credentials"><button class="btn btn--weak btn--sm" type="submit" title="자격·어학이 나오는 문단만 AI에 보내요">AI로 자격·어학 정리</button></form>{% endif %}
     </div>
+    {% if profile.cred_pending and cred_stale %}<p class="muted small">자격증·어학은 AI로 정리하면 여기 보여요. 오른쪽 「AI로 자격·어학 정리」를 눌러 주세요.</p>{% endif %}
     <dl id="profile" class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
       {% for f in profile.fields %}
       <div class="kv__row kv__row--edit">
@@ -223,6 +224,25 @@
       {% endfor %}
     </dl>
     {% if profile.fields|length > 8 %}<button class="more" type="button" data-toggle="kv">{{ profile.fields|length }}개 모두 보기</button>{% endif %}
+    {% if profile.creds %}{% set cr = profile.creds %}
+    {% if cr.langs %}
+    <p class="creds__label">어학 <span>{{ cr.langs|length }}</span></p>
+    <div class="langs">
+      {% for l in cr.langs %}
+      <div class="lang"><small>{{ l.test }}</small><strong>{{ l.score }}</strong><small>{{ l.date }}{% if l.mine %} · 내 답{% endif %}</small></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if cr.certs %}
+    <p class="creds__label">자격증 <span>{{ cr.certs|length }}</span></p>
+    <ul id="certs" class="certs{% if cr.certs|length > 5 %} is-collapsed{% endif %}">
+      {% for c in cr.certs %}
+      <li><span class="certs__name"><strong>{{ c.name }}</strong>{% if c.issuer %}<small>{{ c.issuer }}</small>{% endif %}</span><span class="certs__date">{{ c.date }}{% if c.mine %} · 내 답{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% if cr.certs|length > 5 %}<button class="more" type="button" data-toggle="certs">{{ cr.certs|length }}개 모두 보기</button>{% endif %}
+    {% endif %}
+    {% endif %}
     {% endif %}
   </section>
 

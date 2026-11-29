@@ -728,3 +728,23 @@ input.input--sm[type=number] { width: 90px; }
 .fulltext dd { margin: 0; white-space: pre-line; font-size: 14px; line-height: 1.6; }
 .subhead--row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 24px 0 4px; }
 .subhead--row .subhead { margin: 0; }
+
+/* 확인된 정보: 어학 타일 + 자격증 목록 */
+.creds__label { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: var(--t-gray600); }
+.creds__label span { color: var(--t-blue500, #3182f6); margin-left: 2px; }
+.langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.lang { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 8px; border-radius: 12px; background: var(--t-gray50, #f9fafb); }
+.lang strong { font-size: 20px; line-height: 1.2; }
+.lang small { font-size: 12px; color: var(--t-gray600); }
+.certs { list-style: none; margin: 0; padding: 0; }
+.certs li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--t-gray100, #f2f4f6); }
+.certs li:last-child { border-bottom: 0; }
+.certs__name { display: flex; flex-direction: column; min-width: 0; }
+.certs__name strong { font-weight: 600; font-size: 14px; word-break: keep-all; }
+.certs__name small { font-size: 12px; color: var(--t-gray500, #8b95a1); }
+.certs__date { flex-shrink: 0; font-size: 13px; color: var(--t-gray600); font-variant-numeric: tabular-nums; }
+.certs.is-collapsed li:nth-child(n+6) { display: none; }
+
+/* 경험 상세: 「자료마다 달라요」 칸이 아래 요약 숫자와 붙지 않게 */
+.ask--card { background: var(--t-white); border-radius: var(--t-radius); padding: 20px 24px; margin-bottom: 16px; box-shadow: inset 3px 0 0 var(--t-orange, #ff8a00); }
+.ask--card + .ask--card { margin-top: 0; }

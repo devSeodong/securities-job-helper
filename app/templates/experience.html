@@ -18,7 +18,7 @@
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% for c in e.conflicts %}
-<section class="card ask">
+<section class="ask ask--card">
   <p class="ask__q">{{ c.label }}, 자료마다 달라요. 어느 쪽이 맞나요?</p>
   <div class="ask__opts">
     <form method="post" action="/experience-conflicts/{{ c.id }}/resolve"><input type="hidden" name="use_new" value="0">
