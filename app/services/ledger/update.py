@@ -45,6 +45,8 @@ class LedgerSummary:
     error: str | None = None
     provider: str | None = None
     touched: set[int] = field(default_factory=set)
+    files: set[str] = field(default_factory=set)
+    new_ids: set[int] = field(default_factory=set)
 
 
 def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
@@ -115,12 +117,14 @@ def update_ledger(conn: sqlite3.Connection, provider: Provider | None = None, ma
                 if summary.batches >= max_batches:
                     break
                 summary.batches += 1
+                summary.files.update(p["file"] for p in batch)
                 try:
                     _run_batch(conn, provider, batch, summary)
                 except LLMError as e:
                     summary.error = str(e)
                     conn.commit()
                     _refresh_status(conn)
+                    _record_run(conn, summary)
                     return summary
                 conn.commit()
                 PROGRESS["done"] += 1
@@ -131,8 +135,53 @@ def update_ledger(conn: sqlite3.Connection, provider: Provider | None = None, ma
         "SELECT COUNT(*) FROM para_verdicts WHERE verdict = 'unclassified' AND tries >= ?", (MAX_TRIES,)
     ).fetchone()[0]
     _refresh_status(conn)
+    _record_run(conn, summary)
     conn.commit()
     return summary
+
+
+def _record_run(conn: sqlite3.Connection, s: LedgerSummary) -> None:
+    """화면의 「마지막 갱신」. 앱을 껐다 켜도 남게 설정에 둔다. AI 를 안 불렀으면 그대로 둔다."""
+    if not s.batches:
+        return
+    from datetime import datetime
+    from app.db.settings import set_setting
+    set_setting(conn, "ledger.last_run", {
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "classified": s.classified, "new": len(s.new_ids), "updated": len(s.touched - s.new_ids),
+        "conflicts": s.conflicts, "error": s.error,
+        "files": sorted(s.files)[:20], "file_count": len(s.files),
+        "touched": sorted(s.touched),
+    })
+    conn.commit()
+
+
+def when_text(iso: str | None, now=None) -> str:
+    """「오늘 오후 7:12」 「어제 오전 9:05」 「11월 28일 오후 3:05」"""
+    from datetime import datetime, timedelta
+    if not iso:
+        return ""
+    t = datetime.fromisoformat(iso)
+    now = now or datetime.now()
+    ampm = "오전" if t.hour < 12 else "오후"
+    clock = f"{ampm} {t.hour % 12 or 12}:{t.minute:02d}"
+    if t.date() == now.date():
+        return f"오늘 {clock}"
+    if t.date() == (now - timedelta(days=1)).date():
+        return f"어제 {clock}"
+    return f"{t.month}월 {t.day}일 {clock}"
+
+
+def last_run(conn: sqlite3.Connection) -> dict | None:
+    from app.db.settings import get_setting
+    run = get_setting(conn, "ledger.last_run")
+    if not run:
+        return None
+    parts = [f"새 경험 {run['new']}개" if run["new"] else "", f"보강 {run['updated']}개" if run["updated"] else "",
+             f"확인할 값 {run['conflicts']}개" if run["conflicts"] else ""]
+    run["when"] = when_text(run["at"])
+    run["changes"] = ", ".join(p for p in parts if p) or "바뀐 경험 없음"
+    return run
 
 
 def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], summary: LedgerSummary) -> None:
@@ -159,6 +208,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
         new_ids[str(card.get("ref") or f"N{len(new_ids) + 1}")] = cur.lastrowid
         summary.new_experiences += 1
         summary.touched.add(cur.lastrowid)
+        summary.new_ids.add(cur.lastrowid)
 
     def resolve(ref) -> int | None:
         if ref is None:
@@ -363,8 +413,13 @@ def ledger_view(conn: sqlite3.Connection) -> dict:
         e["initial"] = next((ch for ch in e["title"] if ch.isalpha()), "?")
         exps.append(e)
     counts = dict(conn.execute("SELECT verdict, COUNT(*) FROM para_verdicts GROUP BY verdict").fetchall())
+    run = last_run(conn)
+    recent = set(run["touched"]) if run else set()
+    for e in exps:
+        e["recent"] = e["id"] in recent
     return {
         "experiences": exps,
+        "last_run": run,
         "evidence": counts.get("evidence", 0),
         "none": counts.get("none", 0),
         "unclassified": conn.execute(

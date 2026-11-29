@@ -41,3 +41,27 @@ def test_every_page_loads_progress_script(client):
     r = client.get("/materials")
     assert 'id="jobbar"' in r.text and "app.js" in r.text
     assert client.get("/static/app.js").status_code == 200
+
+
+def test_last_run_is_kept_and_shown(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from app.services.ledger.update import last_run, when_text
+    folder = setup_folder(tmp_path)
+    client.post("/materials/folder", data={"folder": str(folder)})
+    monkeypatch.setattr(ledger_update, "pick_provider", lambda conn, purpose: FakeLLM())
+    client.post("/experiences/refresh")
+    run = last_run(client.app.state.db)
+    assert run["new"] == 2 and run["files"] == ["메모1.txt"] and run["when"].startswith("오늘")
+    r = client.get("/experiences")
+    assert "마지막 갱신 오늘" in r.text and "새 경험 2개" in r.text and "최근 갱신" in r.text
+    assert "갱신" in client.get("/materials").text
+
+    # 바뀐 게 없으면(AI 안 부름) 마지막 기록은 그대로
+    client.post("/experiences/refresh")
+    assert last_run(client.app.state.db)["at"] == run["at"]
+
+    now = datetime(2026, 11, 29, 19, 30)
+    assert when_text("2026-11-29T19:12:00", now) == "오늘 오후 7:12"
+    assert when_text("2026-11-28T09:05:00", now) == "어제 오전 9:05"
+    assert when_text("2026-11-20T00:05:00", now) == "11월 20일 오전 12:05"

@@ -7,6 +7,9 @@
     {% if exps %}
     <h1 class="headline">경험 <em class="num">{{ exps|length }}개</em>를 정리했어요</h1>
     <p class="sub">{% if watch.ledger == "running" %}경험 장부를 정리하고 있어요. 끝나면 화면이 저절로 바뀌어요.{% else %}근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요{% endif %}</p>
+    {% set run = ledger.last_run %}
+    {% if run %}<p class="sub small" title="{{ run.files|join(', ') }}">마지막 갱신 {{ run.when }} · {{ run.changes }} · 파일 {{ run.file_count }}개에서{% if run.error %} · 중간에 멈췄어요{% endif %}</p>{% endif %}
+    {% if ledger.pending and exps and watch.ledger != "running" %}<p class="sub small">새로 바뀐 문단 {{ "{:,}".format(ledger.pending) }}개가 {% if watch.ledger == "waiting" %}폴더가 잠잠해지면{% else %}다음 갱신 때{% endif %} 반영돼요.</p>{% endif %}
     {% elif ledger.pending %}
     <h1 class="headline">경험 장부를 만들 차례예요</h1>
     <p class="sub">문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리해요. AI를 {{ ledger.pending_calls }}번쯤 불러요.</p>
@@ -36,7 +39,7 @@
           <a class="item" href="/experiences/{{ e.id }}">
             <span class="item__avatar">{{ e.initial }}</span>
             <span class="item__body">
-              <strong>{{ e.title }}</strong>
+              <strong>{{ e.title }}{% if e.recent %} <span class="chip is-blue">최근 갱신</span>{% endif %}</strong>
               <small>{{ [e.period, e.metrics or e.result]|select|join(" · ") or "근거 문단 " ~ e.sources ~ "개" }}</small>
               {% if e.status == "orphan" %}<span class="item__note is-gray">근거 파일이 폴더에서 사라졌어요</span>
               {% elif e.open_conflicts %}<span class="item__note is-warn">자료마다 다른 값이 {{ e.open_conflicts }}개 있어요</span>
