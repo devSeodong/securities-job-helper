@@ -96,3 +96,6 @@ def test_list_shows_keywords_and_detail_page(client, monkeypatch):
 def test_short_key():
     assert gaps.short_key("기업 분석 보고서를 써 본 경험") == "기업 분석 보고서"
     assert len(gaps.short_key("아주아주아주아주아주아주긴키워드입니다")) == 14
+    assert gaps.short_key("근거 있는 판단과 보고서 작성 경험이에요.") == "근거 있는 판단과 보고서…"
+    assert gaps.short_key("근거 있는 판단", given=True) == "근거 있는 판단"
+    assert gaps.short_key("데이터가 많은 분석", given=True) == "데이터가 많은 분석"

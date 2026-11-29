@@ -104,39 +104,84 @@ class Node:
     children: list["Node"] = field(default_factory=list)
 
 
-def build_nodes(conn: sqlite3.Connection, now: datetime | None = None) -> list[Node]:
-    now = now or datetime.now()
-    exps = conn.execute("SELECT * FROM experiences ORDER BY id").fetchall()
+ICONS = {"경력·인턴": "💼", "아르바이트": "🧾", "학교·학회": "🎓", "동아리·대외활동": "🤝", "공모전·수상": "🏆",
+         "자격·어학·교육": "📜", "개인 프로젝트": "🛠️", "기타": "📌"}
+COLORS = {"경력·인턴": "blue", "아르바이트": "orange", "학교·학회": "green", "동아리·대외활동": "purple",
+          "공모전·수상": "yellow", "자격·어학·교육": "brown", "개인 프로젝트": "pink", "기타": "gray"}
+NO_CATEGORY = "아직 안 나눔"
+BODY_FIELDS = ["situation", "action", "result", "metrics"]   # 기간·역할은 표 칸(속성)으로
+
+
+@dataclass
+class Card:
+    """노션 표 한 줄 = 경험 카드 하나."""
+    id: int
+    title: str
+    category: str
+    fields: dict
+    extra: str
+    tags: list
+    missing: list
+    conflicts: int
+    files: list
+    orphan: bool
+
+
+def load_cards(conn: sqlite3.Connection) -> list[Card]:
+    from app.services.ledger.category import CATEGORIES
     open_conf = dict(conn.execute(
         "SELECT experience_id, COUNT(*) FROM experience_conflicts WHERE status = 'open' GROUP BY experience_id"
     ).fetchall())
-    nodes = [Node("quote", f"{now:%Y-%m-%d %H:%M}에 증권사 취업 도우미에서 내보냈어요. 경험 {len(exps)}개. "
-                           "앱에서 다시 내보내면 이 페이지 내용이 새로 바뀌어요.")]
-    if not exps:
-        nodes.append(Node("p", "아직 정리된 경험이 없어요."))
-    for e in exps:
-        title = e["title"] + (" (근거 자료가 폴더에서 사라졌어요)" if e["status"] == "orphan" else "")
-        nodes.append(Node("h2", title))
-        for k in CARD_ORDER:
-            if e[k]:
-                nodes.append(Node("li", f"{field_label(k)}: {e[k]}"))
-        if "extra" in e.keys() and e["extra"]:
-            nodes.append(Node("li", f"보충: {e['extra']}"))
-        tags = json.loads(e["tags_json"] or "[]")
-        if tags:
-            nodes.append(Node("li", "태그: " + ", ".join(tags)))
-        missing = json.loads(e["missing_json"] or "[]")
-        if missing:
-            nodes.append(Node("h3", "채워 주세요"))
-            nodes.extend(Node("li", m) for m in missing)
-        if open_conf.get(e["id"]):
-            nodes.append(Node("p", f"자료마다 다르게 적힌 값이 {open_conf[e['id']]}개 있어요. 앱에서 골라 주세요."))
+    cards = []
+    for e in conn.execute("SELECT * FROM experiences WHERE status != 'removed' ORDER BY id").fetchall():
         files = [Path(r[0]).name for r in conn.execute(
             """SELECT DISTINCT f.path FROM experience_sources s JOIN chunks c ON c.text_hash = s.text_hash
                  JOIN source_files f ON f.id = c.file_id
                 WHERE s.experience_id = ? AND f.dup_of_id IS NULL ORDER BY f.path""", (e["id"],))]
-        if files:
-            nodes.append(Node("p", "근거 자료: " + ", ".join(files)))
+        cat = e["category"] if "category" in e.keys() and e["category"] in CATEGORIES else NO_CATEGORY
+        cards.append(Card(
+            id=e["id"], title=e["title"], category=cat, fields={k: e[k] for k in CARD_ORDER if e[k]},
+            extra=(e["extra"] if "extra" in e.keys() else "") or "", tags=json.loads(e["tags_json"] or "[]"),
+            missing=json.loads(e["missing_json"] or "[]"), conflicts=open_conf.get(e["id"], 0), files=files,
+            orphan=e["status"] == "orphan"))
+    return cards
+
+
+def grouped(cards: list[Card]) -> list[tuple[str, list[Card]]]:
+    from app.services.ledger.category import CATEGORIES
+    order = CATEGORIES + [NO_CATEGORY]
+    return [(c, [x for x in cards if x.category == c]) for c in order if any(x.category == c for x in cards)]
+
+
+def summary_line(cards: list[Card]) -> str:
+    return " · ".join(f"{ICONS.get(c, '📄')} {c} {len(xs)}" for c, xs in grouped(cards))
+
+
+def build_nodes(conn: sqlite3.Connection, now: datetime | None = None) -> list[Node]:
+    """마크다운 사본(outputs/경험장부.md). 노션과 같은 분류 순서로 묶는다."""
+    now = now or datetime.now()
+    cards = load_cards(conn)
+    nodes = [Node("quote", f"{now:%Y-%m-%d %H:%M}에 증권사 취업 도우미에서 내보냈어요. 경험 {len(cards)}개.")]
+    if not cards:
+        nodes.append(Node("p", "아직 정리된 경험이 없어요."))
+    else:
+        nodes.append(Node("p", summary_line(cards)))
+    for cat, xs in grouped(cards):
+        nodes.append(Node("h2", f"{ICONS.get(cat, '📄')} {cat} ({len(xs)})"))
+        for c in xs:
+            nodes.append(Node("h3", c.title + (" (근거 자료가 폴더에서 사라졌어요)" if c.orphan else "")))
+            for k, v in c.fields.items():
+                nodes.append(Node("li", f"{field_label(k)}: {v}"))
+            if c.extra:
+                nodes.append(Node("li", f"보충: {c.extra}"))
+            if c.tags:
+                nodes.append(Node("li", "키워드: " + ", ".join(c.tags)))
+            for m in c.missing:
+                nodes.append(Node("li", f"채워 주세요: {m}"))
+            if c.conflicts:
+                nodes.append(Node("li", f"자료마다 다르게 적힌 값 {c.conflicts}개, 앱에서 골라 주세요"))
+            if c.files:
+                nodes.append(Node("li", "근거 자료: " + ", ".join(c.files)))
     return nodes
 
 
@@ -172,6 +217,89 @@ def to_blocks(nodes: list[Node]) -> list[dict]:
     return blocks
 
 
+def _b(kind: str, text: str = "", **extra) -> dict:
+    body = {"rich_text": _rich(text)} if kind not in ("divider",) else {}
+    body.update(extra)
+    return {"object": "block", "type": kind, kind: body}
+
+
+def _clip(text: str, n: int = MAX_TEXT) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def _option(name: str) -> str:
+    """노션 선택지 이름에는 쉼표를 못 쓰고 100자까지."""
+    return _clip(name.replace(",", " ").strip(), 100)
+
+
+def db_schema() -> dict:
+    from app.services.ledger.category import CATEGORIES
+    return {
+        "이름": {"title": {}},
+        "분류": {"select": {"options": [{"name": c, "color": COLORS.get(c, "default")} for c in CATEGORIES]
+                                       + [{"name": NO_CATEGORY, "color": "default"}]}},
+        "기간": {"rich_text": {}},
+        "역할": {"rich_text": {}},
+        "키워드": {"multi_select": {}},
+        "채울 칸": {"number": {}},
+        "다른 값": {"number": {}},
+        "근거 자료": {"rich_text": {}},
+    }
+
+
+def card_properties(c: Card) -> dict:
+    return {
+        "이름": {"title": _rich(_clip(c.title, 200))},
+        "분류": {"select": {"name": c.category}},
+        "기간": {"rich_text": _rich(_clip(c.fields.get("period", ""), 200))},
+        "역할": {"rich_text": _rich(_clip(c.fields.get("role", ""), 300))},
+        "키워드": {"multi_select": [{"name": n} for n in dict.fromkeys(_option(t) for t in c.tags) if n][:20]},
+        "채울 칸": {"number": len(c.missing)},
+        "다른 값": {"number": c.conflicts},
+        "근거 자료": {"rich_text": _rich(_clip(", ".join(c.files), 500))},
+    }
+
+
+def card_blocks(c: Card) -> list[dict]:
+    """카드 페이지 안. 칸마다 짧은 제목 + 내용, 채울 것은 체크리스트, 근거는 접어 둔다."""
+    out = []
+    if c.orphan:
+        out.append(_b("callout", "근거 자료가 폴더에서 사라졌어요.", icon={"emoji": "🗂️"}, color="gray_background"))
+    if c.conflicts:
+        out.append(_b("callout", f"자료마다 다르게 적힌 값이 {c.conflicts}개 있어요. 앱에서 골라 주세요.",
+                      icon={"emoji": "⚠️"}, color="yellow_background"))
+    for k in BODY_FIELDS:
+        if c.fields.get(k):
+            out += [_b("heading_3", field_label(k)), _b("paragraph", c.fields[k])]
+    if c.extra:
+        out += [_b("heading_3", "보충"), _b("paragraph", c.extra)]
+    if c.missing:
+        out.append(_b("heading_3", "채워 주세요"))
+        out += [_b("to_do", m, checked=False) for m in c.missing]
+    if c.files:
+        out.append(_b("toggle", f"근거 자료 {len(c.files)}개", children=[_b("bulleted_list_item", f) for f in c.files]))
+    return out
+
+
+def page_blocks(cards: list[Card], now: datetime) -> list[dict]:
+    """「경험 장부」 페이지 맨 위 3줄(늘 3개라 다시 내보낼 때 그 자리에서 고친다). 표는 이 아래."""
+    head = f"{now:%Y-%m-%d %H:%M}에 내보냈어요 · 경험 {len(cards)}개"
+    out = [_b("callout", head, icon={"emoji": "📒"}, color="blue_background")]
+    todo = sum(1 for c in cards if c.missing)
+    line = summary_line(cards) if cards else "아직 정리된 경험이 없어요."
+    out.append(_b("paragraph", line + (f"\n채울 칸이 남은 경험 {todo}개" if todo else "")))
+    out.append(_b("paragraph", "표 위 「+」에서 보드를 고르고 「분류」로 묶으면 분류별 카드로 한눈에 볼 수 있어요. "
+                                 "앱에서 다시 내보내면 바뀐 카드만 새로 고쳐요."))
+    return out
+
+
+def _card_hash(c: Card) -> str:
+    import hashlib
+    raw = json.dumps([card_properties(c), card_blocks(c), ICONS.get(c.category)], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
 # 노션 API ----------------------------------------------------------------
 
 class NotionClient:
@@ -180,15 +308,25 @@ class NotionClient:
             base_url=API, timeout=30, transport=transport,
             headers={"Authorization": f"Bearer {token}", "Notion-Version": NOTION_VERSION},
         )
+        self.backoff = 0 if transport is not None else 1   # 테스트(가짜 노션)는 기다리지 않는다
 
     def close(self) -> None:
         self.http.close()
 
     def call(self, method: str, path: str, body: dict | None = None) -> dict:
-        try:
-            r = self.http.request(method, path, json=body)
-        except httpx.HTTPError as e:
-            raise NotionError("노션에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.") from e
+        import time
+        for attempt in range(4):   # 노션은 초당 3번 정도만 받는다. 429 면 잠깐 쉬고 다시
+            try:
+                r = self.http.request(method, path, json=body)
+            except httpx.HTTPError as e:
+                raise NotionError("노션에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.") from e
+            if r.status_code != 429 or attempt == 3:
+                break
+            try:
+                wait = float(r.headers.get("Retry-After", "1"))
+            except ValueError:
+                wait = 1.0
+            time.sleep(min(wait, 10) * self.backoff)
         if r.status_code == 401:
             raise Unauthorized("노션 연결이 풀렸어요. 설정에서 노션에 다시 로그인해 주세요.")
         if r.status_code == 404:
@@ -204,9 +342,32 @@ class NotionClient:
             raise NotionError(f"노션이 요청을 받지 않았어요. ({r.status_code} {msg})".replace(" )", ")"))
         return r.json()
 
-    def append(self, block_id: str, blocks: list[dict]) -> None:
+    def append(self, block_id: str, blocks: list[dict]) -> list[str]:
+        ids = []
         for i in range(0, len(blocks), MAX_CHILDREN):
-            self.call("PATCH", f"/blocks/{block_id}/children", {"children": blocks[i:i + MAX_CHILDREN]})
+            data = self.call("PATCH", f"/blocks/{block_id}/children", {"children": blocks[i:i + MAX_CHILDREN]})
+            ids += [b["id"] for b in data.get("results", []) if "id" in b]
+        return ids
+
+    def clear(self, block_id: str, keep: set[str] = frozenset()) -> None:
+        """안의 블록을 지운다(노션 휴지통에 남는다). keep 은 남길 블록(표)."""
+        for bid in self.children(block_id):
+            if bid.replace("-", "") in {k.replace("-", "") for k in keep}:
+                continue
+            try:
+                self.call("DELETE", f"/blocks/{bid}")
+            except LookupError:
+                pass
+
+    def alive(self, kind: str, obj_id: str | None) -> dict | None:
+        """kind: pages | databases. 없거나 휴지통이면 None."""
+        if not obj_id:
+            return None
+        try:
+            o = self.call("GET", f"/{kind}/{obj_id}")
+        except LookupError:
+            return None
+        return None if o.get("archived") or o.get("in_trash") else o
 
     def children(self, block_id: str) -> list[str]:
         ids, cursor = [], None
@@ -236,6 +397,8 @@ def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> li
                 title = "".join(t.get("plain_text", "") for t in prop.get("title", []))
         if title == PAGE_TITLE and r.get("parent", {}).get("type") == "page_id":
             continue  # 우리가 만든 「경험 장부」 페이지는 부모 후보에서 뺀다
+        if r.get("parent", {}).get("type") == "database_id":
+            continue  # 표의 한 줄(경험 카드 페이지)도 뺀다
         pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url")})
     return pages
 
@@ -264,11 +427,11 @@ def export(conn: sqlite3.Connection, outputs_dir: Path, token: str | None = None
 def _export(conn, outputs_dir, token, transport, now) -> ExportResult:
     now = now or datetime.now()
     nodes = build_nodes(conn, now)
-    count = conn.execute("SELECT COUNT(*) FROM experiences").fetchone()[0]
+    cards = load_cards(conn)
     outputs_dir.mkdir(parents=True, exist_ok=True)
     md = outputs_dir / MD_NAME
     md.write_text(to_markdown(nodes), encoding="utf-8")
-    result = ExportResult(markdown_path=md, count=count)
+    result = ExportResult(markdown_path=md, count=len(cards))
 
     token = token if token is not None else load_token()
     parent = get_setting(conn, "notion.parent_id")
@@ -278,36 +441,8 @@ def _export(conn, outputs_dir, token, transport, now) -> ExportResult:
 
     client = NotionClient(token, transport)
     try:
-        blocks = to_blocks(nodes)
-        page_id = get_setting(conn, "notion.page_id")
-        page = None
-        if page_id:
-            try:
-                page = client.call("GET", f"/pages/{page_id}")
-                if page.get("archived") or page.get("in_trash"):
-                    page = None
-            except LookupError:
-                page = None
-        if page is None:
-            try:
-                page = client.call("POST", "/pages", {
-                    "parent": {"page_id": parent},
-                    "properties": {"title": {"title": _rich(PAGE_TITLE)}},
-                    "children": blocks[:MAX_CHILDREN],
-                })
-            except LookupError:
-                raise NotionError("내보낼 노션 페이지를 찾지 못했어요. 그 페이지 「연결」 메뉴에서 앱 통합을 추가해 주세요.")
-            client.append(page["id"], blocks[MAX_CHILDREN:])
-        else:
-            # 같은 페이지를 유지하고 내용만 바꾼다. 지운 블록은 노션 휴지통에 남는다.
-            for bid in client.children(page["id"]):
-                try:
-                    client.call("DELETE", f"/blocks/{bid}")
-                except LookupError:
-                    pass
-            client.append(page["id"], blocks)
-        set_setting(conn, "notion.page_id", page["id"])
-        set_setting(conn, "notion.page_url", page.get("url"))
+        page = _sync_page(conn, client, parent, cards, now)
+        _sync_rows(conn, client, cards)
         set_setting(conn, "notion.last_export", f"{now:%Y-%m-%d %H:%M}")
         result.notion_url = page.get("url")
     except NotionError as e:
@@ -316,6 +451,84 @@ def _export(conn, outputs_dir, token, transport, now) -> ExportResult:
     finally:
         client.close()
     return result
+
+
+def _sync_page(conn, client: NotionClient, parent: str, cards: list[Card], now: datetime) -> dict:
+    """「경험 장부」 페이지: 맨 위 요약 3줄 + 그 아래 경험 카드 표(인라인 데이터베이스). 링크는 유지한다."""
+    head = page_blocks(cards, now)
+    page = client.alive("pages", get_setting(conn, "notion.page_id"))
+    if page is None:
+        try:
+            page = client.call("POST", "/pages", {
+                "parent": {"page_id": parent}, "icon": {"emoji": "📒"},
+                "properties": {"title": {"title": _rich(PAGE_TITLE)}},
+            })
+        except LookupError:
+            raise NotionError("내보낼 노션 페이지를 찾지 못했어요. 그 페이지 「연결」 메뉴에서 앱 통합을 추가해 주세요.")
+        set_setting(conn, "notion.db_id", None)
+    set_setting(conn, "notion.page_id", page["id"])
+    set_setting(conn, "notion.page_url", page.get("url"))
+
+    db = client.alive("databases", get_setting(conn, "notion.db_id"))
+    head_ids = get_setting(conn, "notion.head_ids") or []
+    if db is None:
+        # 새 표: 페이지를 비우고(예전 글 목록 방식 포함) 요약 → 표 순서로 만든다
+        client.clear(page["id"])
+        head_ids = client.append(page["id"], head)
+        db = client.call("POST", "/databases", {
+            "parent": {"type": "page_id", "page_id": page["id"]}, "is_inline": True,
+            "icon": {"emoji": "🗂️"}, "title": _rich("경험 카드"), "properties": db_schema(),
+        })
+        set_setting(conn, "notion.db_id", db["id"])
+        set_setting(conn, "notion.rows", {})
+    else:
+        try:
+            if len(head_ids) != len(head):
+                raise LookupError("head")
+            for bid, blk in zip(head_ids, head):
+                t = blk["type"]
+                client.call("PATCH", f"/blocks/{bid}", {t: blk[t]})
+        except LookupError:   # 요약 줄을 동생이 지웠으면 표는 두고 요약만 다시 붙인다
+            client.clear(page["id"], keep={db["id"]})
+            head_ids = client.append(page["id"], head)
+    set_setting(conn, "notion.head_ids", head_ids)
+    return page
+
+
+def _sync_rows(conn, client: NotionClient, cards: list[Card]) -> None:
+    """경험 카드 하나 = 표 한 줄. 바뀐 카드만 고치고, 장부에서 빠진 카드는 노션 휴지통으로."""
+    db_id = get_setting(conn, "notion.db_id")
+    rows = dict(get_setting(conn, "notion.rows") or {})
+    for c in cards:
+        h, key = _card_hash(c), str(c.id)
+        r = rows.get(key)
+        if r and r.get("hash") == h:
+            continue
+        props, icon, blocks = card_properties(c), {"emoji": ICONS.get(c.category, "📄")}, card_blocks(c)
+        pid = None
+        if r:
+            try:
+                client.call("PATCH", f"/pages/{r['page']}", {"properties": props, "icon": icon, "archived": False})
+                client.clear(r["page"])
+                client.append(r["page"], blocks)
+                pid = r["page"]
+            except LookupError:
+                pid = None
+        if pid is None:
+            p = client.call("POST", "/pages", {"parent": {"database_id": db_id}, "properties": props,
+                                               "icon": icon, "children": blocks[:MAX_CHILDREN]})
+            client.append(p["id"], blocks[MAX_CHILDREN:])
+            pid = p["id"]
+        rows[key] = {"page": pid, "hash": h}
+        set_setting(conn, "notion.rows", rows)   # 중간에 끊겨도 한 일은 남긴다
+    live = {str(c.id) for c in cards}
+    for key in [k for k in rows if k not in live]:
+        try:
+            client.call("PATCH", f"/pages/{rows[key]['page']}", {"archived": True})
+        except LookupError:
+            pass
+        rows.pop(key)
+    set_setting(conn, "notion.rows", rows)
 
 
 def check(token: str, parent_id: str, transport: httpx.BaseTransport | None = None) -> None:
