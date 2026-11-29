@@ -85,12 +85,23 @@ def analyze(conn: sqlite3.Connection, job: str, provider=None) -> dict:
     return result
 
 
-def short_key(text: str, limit: int = 14) -> str:
-    """칩에 들어갈 짧은 이름. v1 결과처럼 key 가 없으면 문장 앞부분을 끊어 쓴다."""
+def short_key(text: str, limit: int = 14, *, given: bool = False) -> str:
+    """칩에 들어갈 짧은 이름. AI 가 준 key 는 그대로 쓰고(길면 낱말 단위로 줄임),
+    v1 결과처럼 key 가 없으면 문장 앞부분을 쓴다. 「있는」 같은 꾸밈말이 잘리지 않게
+    조사는 목적격(을·를)에서만 끊는다."""
     import re
-    t = re.split(r"[.,·:(]|(?:을|를|이|가|은|는|에서|으로|로) ", text.strip(), maxsplit=1)[0].strip()
-    t = t or text.strip()
-    return t if len(t) <= limit else t[:limit - 1] + "…"
+    t = text.strip()
+    if not given:
+        t = re.split(r"[.,·:(]|(?<=[을를]) ", t, maxsplit=1)[0].strip()
+        t = re.sub(r"[을를]$", "", t).strip() or text.strip()
+    if len(t) <= limit:
+        return t
+    words, out = t.split(), ""
+    for w in words:
+        if len(out) + len(w) + (1 if out else 0) > limit - 1:
+            break
+        out = f"{out} {w}" if out else w
+    return (out or t[:limit - 1]) + "…"
 
 
 def detail(conn: sqlite3.Connection, job: str) -> dict | None:
@@ -109,7 +120,8 @@ def view(conn: sqlite3.Connection) -> list[dict]:
             res = json.loads(r[2])
             for x in res["strengths"] + res["gaps"]:
                 x["exps"] = [{"ref": e, "id": e[1:], "title": titles[e]} for e in x.get("exp") or [] if e in titles]
-                x["key"] = short_key(x.get("key") or x.get("point") or x.get("need") or "")
+                x["key"] = (short_key(x["key"], given=True) if x.get("key")
+                            else short_key(x.get("point") or x.get("need") or ""))
             item.update(result=res, stale=r[1] != now, at=r[3][:16])
         out.append(item)
     return out

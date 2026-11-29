@@ -3,7 +3,7 @@
 설정에서 「노션으로 로그인」을 누르면 노션 공식 권한 화면이 열리고, 동생이 올릴 페이지를 골라 허용한다.
 노션이 127.0.0.1 의 콜백 주소로 돌려보내면 앱이 code 를 토큰으로 바꿔 keyring 에만 둔다.
 
-공개 통합의 client_id / client_secret 은 만든 사람(형)이 넣는다. 순서대로 찾는다:
+공개 통합의 client_id / client_secret 은 앱을 만드는 사람이 넣는다. 순서대로 찾는다:
   환경 변수 SJH_NOTION_CLIENT_ID / SJH_NOTION_CLIENT_SECRET
   > 데이터 폴더의 notion_oauth.json
   > 실행 파일에 같이 묶은 app/notion_oauth.json (깃에는 올리지 않는다)
