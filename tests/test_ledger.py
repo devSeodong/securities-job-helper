@@ -215,7 +215,11 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
         while time.monotonic() < end and not db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0]:
             time.sleep(0.05)
         assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
-        assert len(llm.prompts) == 1
+        assert len([p for p in llm.prompts if "분류하는 정리 담당" not in p]) == 1   # 장부는 1번
+        end = time.monotonic() + 5
+        while time.monotonic() < end and len(llm.prompts) < 2:
+            time.sleep(0.05)
+        assert "분류하는 정리 담당" in llm.prompts[-1]                            # 새 경험이 생기면 분류도 1번
     finally:
         w.stop()
 

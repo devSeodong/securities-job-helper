@@ -7,6 +7,13 @@
     <h1 class="headline">{{ e.title }}</h1>
     <p class="sub">근거 문단 {{ e.sources|length }}개{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>
   </div>
+  <form class="pagehead__actions catpick" method="post" action="/experiences/{{ e.id }}/category">
+    <label class="muted small" for="cat">분류</label>
+    <select id="cat" name="category" class="input input--sm" onchange="this.form.submit()">
+      {% if not e.category %}<option value="" selected disabled>아직 안 나눔</option>{% endif %}
+      {% for c in categories %}<option{% if c == e.category %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </form>
 </div>
 
 {% for c in e.conflicts %}

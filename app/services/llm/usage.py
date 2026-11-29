@@ -22,7 +22,8 @@ from app.services.llm.providers import LLMError
 DEFAULTS = {"budget.monthly_calls": 300, "budget.quick_only_80": True, "budget.max_tokens": 4000,
             "budget.preview": True, "llm.reuse": True}
 PURPOSE_LABEL = {"review_panel": "15인 심사", "review_quick": "빠른 검토", "essay_draft": "초안", "essay_plan": "경험 나누기",
-                 "ledger": "경험 장부", "posting": "요건 카드", "form_map": "양식 칸", "job_gaps": "직무별 빈 곳"}
+                 "ledger": "경험 장부", "posting": "요건 카드", "form_map": "양식 칸", "job_gaps": "직무별 빈 곳",
+                 "exp_category": "경험 분류"}
 TOKEN_CHOICES = (2000, 3000, 4000, 6000, 8000)
 CHARS_PER_TOKEN = 1.5      # 한국어 대략
 

@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.notion import export as notion
-from app.services.ledger import gaps
+from app.services.ledger import category, gaps
 from app.services.ledger.update import experience_detail, ledger_view, resolve_conflict, update_ledger
 from app.services.llm.providers import LLMError
 
@@ -23,7 +23,8 @@ def experiences_page(request: Request):
     from app.db.settings import get_setting
     flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(request, "experiences.html", {
-        "nav": NAV, "page": nav_page("/experiences"), "ledger": ledger_view(conn), "gaps": gaps.view(conn),
+        "nav": NAV, "page": nav_page("/experiences"), "ledger": (lv := ledger_view(conn)), "gaps": gaps.view(conn),
+        "groups": category.grouped(lv["experiences"]), "uncategorized": len(category.uncategorized(conn)),
         "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
     })
@@ -44,6 +45,31 @@ def job_gaps(request: Request, job: str):
     return RedirectResponse(f"/experiences#gap-{job}", status_code=303)
 
 
+@router.post("/experiences/categorize")
+def categorize(request: Request):
+    """분류가 없는 경험 카드를 AI 1번으로 나눈다(예전에 만든 카드용). 뒤에서 돌린다."""
+    from app.services import jobs as bg
+    from app.services.ledger import category
+
+    def work(conn):
+        n = category.classify(conn)
+        return f"경험 {n}개를 분류했어요." if n else "새로 나눌 경험이 없어요."
+
+    bg.start_for(request, "category", "AI가 경험 카드를 분류하고 있어요", work, hint="보통 20~40초 걸려요")
+    return RedirectResponse("/experiences", status_code=303)
+
+
+@router.post("/experiences/{exp_id}/category")
+def change_category(request: Request, exp_id: int, category: str = Form(...)):
+    from app.services.ledger import category as cat
+    try:
+        cat.set_category(request.app.state.db, exp_id, category)
+        request.app.state.flash = f"「{category}」로 옮겼어요."
+    except ValueError:
+        pass
+    return RedirectResponse(f"/experiences/{exp_id}", status_code=303)
+
+
 @router.post("/experiences/refresh")
 async def refresh(request: Request):
     watcher = request.app.state.watcher
@@ -59,12 +85,24 @@ async def refresh(request: Request):
     return RedirectResponse("/experiences", status_code=303)
 
 
+@router.get("/experiences/gaps/{job}", response_class=HTMLResponse)
+def gap_detail(request: Request, job: str):
+    """직무 하나의 강점·더 필요한 경험 자세히. 목록 화면에는 키워드만 둔다."""
+    g = gaps.detail(request.app.state.db, job)
+    if g is None:
+        return RedirectResponse("/experiences", status_code=303)
+    flash, request.app.state.flash = request.app.state.flash, None
+    return templates.TemplateResponse(request, "gap_detail.html",
+                                      {"nav": NAV, "page": nav_page("/experiences"), "g": g, "message": flash})
+
+
 @router.get("/experiences/{exp_id}", response_class=HTMLResponse)
 def detail(request: Request, exp_id: int):
     e = experience_detail(request.app.state.db, exp_id)
     if e is None:
         return RedirectResponse("/experiences", status_code=303)
-    return templates.TemplateResponse(request, "experience.html", {"nav": NAV, "page": nav_page("/experiences"), "e": e})
+    return templates.TemplateResponse(request, "experience.html", {"nav": NAV, "page": nav_page("/experiences"), "e": e,
+                                                               "categories": category.CATEGORIES})
 
 
 @router.post("/experience-conflicts/{conflict_id}/resolve")
