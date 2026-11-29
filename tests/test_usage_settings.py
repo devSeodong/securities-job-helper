@@ -105,3 +105,8 @@ def test_pick_folder(monkeypatch, client, tmp_path):
     monkeypatch.setattr(pick, "pick_folder", lambda: None)
     assert "직접 넣어 주세요" in client.post("/materials/pick").text
     assert "폴더 고르기" in client.get("/materials").text
+
+
+def test_css_has_version(client):
+    import re
+    assert re.search(r'app\.css\?v=[0-9a-f]{10}"', client.get("/settings").text)
