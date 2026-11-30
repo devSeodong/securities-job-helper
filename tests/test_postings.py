@@ -288,3 +288,23 @@ def test_ocr_cache_write_does_not_hold_db_lock(tmp_path):
     b = sqlite3.connect(path, timeout=0)
     b.execute("INSERT INTO settings(key, value_json) VALUES ('t', '1')")
     b.commit()
+
+
+def test_remove_posting_with_reviews_and_gap_questions(db):
+    """검토 기록·AI 호출 기록·빈 자리 질문이 있는 공고도 지워진다(예전엔 FOREIGN KEY 오류)."""
+    from app.services.postings import store
+    db.execute("INSERT INTO postings(id, company, title) VALUES (9, '가나증권', '리테일')")
+    db.execute("INSERT INTO essay_questions(id, posting_id, no, text) VALUES (91, 9, 1, '지원 동기')")
+    db.execute("INSERT INTO essay_answers(id, essay_question_id, version, text, char_count) VALUES (92, 91, 1, '답', 1)")
+    db.execute("INSERT INTO reviews(id, essay_answer_id, mode) VALUES (93, 92, 'panel15')")
+    db.execute("INSERT INTO review_events(review_id, seq, round, kind, text) VALUES (93, 1, 1, 'system', '시작')")
+    db.execute("INSERT INTO llm_calls(purpose, provider, model, review_id) VALUES ('panel', 'claude', 'x', 93)")
+    db.execute("INSERT INTO essay_gaps(id, essay_question_id, ask) VALUES (94, 91, '몇 명이었나요?')")
+    db.execute("INSERT INTO questions(id, origin, origin_id, text) VALUES (95, 'essay', 94, '몇 명이었나요?')")
+    db.execute("INSERT INTO review_issues(review_id, title, question_id) VALUES (93, '숫자 없음', 95)")
+    db.commit()
+    store.remove(db, 9)
+    assert db.execute("SELECT COUNT(*) FROM postings WHERE id = 9").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM questions WHERE id = 95").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1          # 사용량 기록은 남김
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
