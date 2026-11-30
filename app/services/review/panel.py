@@ -177,8 +177,10 @@ def length_rule(text: str, limit: int | None) -> str:
             f"고친 문장은 원래 구절보다 짧게 써서 모두 합쳐 {-room}자 이상 줄여.")
 
 
-def fix_prompt(prefix: str, issues: list[dict], length: str = "") -> str:
+def fix_prompt(prefix: str, issues: list[dict], length: str = "", facts: str = "") -> str:
     lines = [f"#{i['n']} 「{i['quote'] or '(답 전체)'}」 {i['title']}: {i['detail']}" for i in issues]
+    if facts:   # 결과 화면에서 지원자가 이 지적에 답한 사실. 이것도 근거로 쓴다
+        lines.append(f"지원자가 이 지적에 새로 알려 준 사실(이것도 근거로 써도 돼): {facts}")
     return prefix + f"""
 
 ---
@@ -607,6 +609,63 @@ def send_question(conn: sqlite3.Connection, rid: int, iid: int) -> int:
     q = conn.execute("""SELECT q.* FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id
                         JOIN essay_questions q ON q.id = a.essay_question_id WHERE r.id = ?""", (rid,)).fetchone()
     return _send_question(conn, q, iid, i["need_info"])
+
+
+def refix(conn: sqlite3.Connection, rid: int, iid: int, providers: dict[str, Provider], facts: str = "") -> bool:
+    """결과 화면에서 한 지적만 다시 고친 문장을 받는다(AI 1번). facts: 지원자가 방금 답한 사실.
+    고친 문장을 받으면 True. 그래도 사실이 모자라면 need_info 만 새 질문으로 바꾸고 False."""
+    from app.services.llm.client import complete_json
+    i = conn.execute("SELECT * FROM review_issues WHERE id = ? AND review_id = ?", (iid, rid)).fetchone()
+    quote = (i["quote"] or i["suggestion_before"]) if i is not None else None   # 빠른 검토는 suggestion_before 에 구절
+    if not quote:
+        raise KeyError(iid)
+    a = conn.execute("SELECT a.* FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id WHERE r.id = ?",
+                     (rid,)).fetchone()
+    prompt = fix_prompt(shared_prefix(conn, a), [{"n": 1, "quote": quote, "title": i["title"], "detail": i["detail"] or ""}],
+                        length_rule(a["text"], _limit(conn, a)), facts.strip())
+    data = complete_json(conn, _fixer(conn, providers), "review_panel_fix", VERSION, prompt)
+    fixes = data.get("fixes") if isinstance(data, dict) else None
+    f = next((x for x in fixes or [] if isinstance(x, dict)), {})
+    fix, need = plain(_s(f.get("fix"))), _s(f.get("need_info"))
+    if fix:
+        conn.execute("UPDATE review_issues SET suggestion_after = ?, suggestion_before = COALESCE(suggestion_before, quote) "
+                     "WHERE id = ?", (fix, iid))
+    elif need and need != i["need_info"]:
+        conn.execute("UPDATE review_issues SET need_info = ?, question_id = NULL WHERE id = ?", (need, iid))
+    conn.commit()
+    return bool(fix)
+
+
+def answer_issue(conn: sqlite3.Connection, rid: int, iid: int, text: str, providers: dict[str, Provider]) -> bool:
+    """「알려 주고 고치기」: 답은 그 질문(→ 경험 카드·장부)에 넣고, 그 사실로 이 지적의 고친 문장을 받는다."""
+    from app.services.questions import experience as eq
+    text = text.strip()
+    if not text:
+        raise ValueError("알려 줄 내용을 적어 주세요.")
+    i = conn.execute("SELECT * FROM review_issues WHERE id = ? AND review_id = ?", (iid, rid)).fetchone()
+    if i is None:
+        raise KeyError(iid)
+    qid = i["question_id"] or (send_question(conn, rid, iid) if i["need_info"] else None)
+    if qid:
+        q = conn.execute("SELECT status FROM questions WHERE id = ?", (qid,)).fetchone()
+        if q and q["status"] in ("open", "later"):
+            eq.answer(conn, qid, text)
+    if not (i["quote"] or i["suggestion_before"]):      # 답 전체를 짚은 지적은 넣을 자리가 없어 장부에만 남긴다
+        return False
+    return refix(conn, rid, iid, providers, text)
+
+
+def unknown_issue(conn: sqlite3.Connection, rid: int, iid: int) -> None:
+    """「몰라요」: 질문은 「잘 모르겠어요」로 닫고(다시 안 물음), 이 지적은 그대로 둔다."""
+    from app.services.questions import experience as eq
+    i = conn.execute("SELECT question_id FROM review_issues WHERE id = ? AND review_id = ?", (iid, rid)).fetchone()
+    if i is None:
+        raise KeyError(iid)
+    if i["question_id"]:
+        q = conn.execute("SELECT status FROM questions WHERE id = ?", (i["question_id"],)).fetchone()
+        if q and q["status"] in ("open", "later"):
+            eq.mark(conn, i["question_id"], "unknown")
+    dismiss(conn, rid, iid)
 
 
 def dismiss(conn: sqlite3.Connection, rid: int, iid: int) -> None:

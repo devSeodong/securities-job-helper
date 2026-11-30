@@ -286,6 +286,25 @@ def essay_review_page(request: Request, pid: int, qid: int):
                                       {"nav": NAV, "page": page, "v": v, "rv": rv, "message": _flash(request)})
 
 
+@router.post("/postings/{pid}/essays/{qid}/issues/{iid}/answer")
+def essay_issue_answer(request: Request, pid: int, qid: int, iid: int, text: str = Form("")):
+    """빠른 검토 「알려 주고 고치기」: 답은 장부(질문)에 넣고, 그 사실로 이 지적의 고친 문장을 받는다(AI 1번)."""
+    conn = request.app.state.db
+    providers = getattr(request.app.state, "llm_providers", None) or panel.connected(conn)
+    row = conn.execute("SELECT review_id FROM review_issues WHERE id = ?", (iid,)).fetchone()
+    try:
+        if row is None:
+            raise KeyError(iid)
+        ok = panel.answer_issue(conn, row[0], iid, text, providers)
+        request.app.state.flash = ("알려 준 내용으로 고친 문장을 만들었어요. 보고 넣어 주세요." if ok
+                                   else "알려 준 내용은 경험에 넣었어요. 다음 초안과 검토에 써요.")
+    except (KeyError, StopIteration):
+        pass
+    except (ValueError, LLMError) as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}/review#issue-{iid}", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/issues/{iid}/apply")
 def essay_apply_fix(request: Request, pid: int, qid: int, iid: int):
     try:

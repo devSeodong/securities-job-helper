@@ -15,54 +15,83 @@
 
 <div class="stat-cards">
   <div class="card stat-card"><span class="stat__label">남은 지적</span><strong class="stat__value is-red">{{ v.left|length }}개</strong></div>
-  <div class="card stat-card"><span class="stat__label">반박으로 풀림</span><strong class="stat__value is-blue">{{ v.resolved|length }}개</strong></div>
-  <div class="card stat-card"><span class="stat__label">지적 없음</span><strong class="stat__value">{{ v.result.clean or 0 }}명</strong></div>
-  <div class="card stat-card"><span class="stat__label">이번 AI 사용</span><strong class="stat__value">{{ v.result.calls or 0 }}번</strong></div>
+  <div class="card stat-card"><span class="stat__label">고친 곳</span><strong class="stat__value is-blue">{{ v.fixed|length }}개</strong></div>
+  <div class="card stat-card"><span class="stat__label">반박으로 풀림</span><strong class="stat__value">{{ v.resolved|length }}개</strong></div>
+  <div class="card stat-card"><span class="stat__label">그대로 둠</span><strong class="stat__value">{{ v.skipped|length }}개</strong></div>
 </div>
 
 {% macro raisers(i) %}<span class="stack">{% for s in i.raised_by[:6] %}<span class="avatar avatar--sm avatar--{{ s.model }}" title="{{ s.no }}번 {{ s.role_label }} · {{ s.model_label }}">{{ s.initial }}</span>{% endfor %}{% if i.raised_by|length > 6 %}<span class="avatar avatar--sm">+{{ i.raised_by|length - 6 }}</span>{% endif %}</span>{% endmacro %}
+{% macro keep(i) %}<form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss"><button class="btn btn--ghost btn--sm">그대로 둘래요</button></form>{% endmacro %}
 
 <div class="result">
   <section class="card">
-    <div class="card__head"><h2 class="card__title">남은 지적</h2></div>
-    {% if not v.left %}<p class="muted">반박을 거치고 나니 남은 지적이 없어요.</p>{% endif %}
+    <div class="card__head"><h2 class="card__title">남은 지적 {{ tip("지적마다 하나만 하면 돼요. 고친 문장이 있으면 보고 넣고, 내용이 모자라면 알려 주고, 고치고 싶지 않으면 그대로 두세요.") }}</h2></div>
+    {% if not v.left %}<p class="muted">남은 지적이 없어요.</p>{% endif %}
     <ol class="findings">
       {% for i in v.left %}
-      <li class="finding{% if sel and sel.id == i.id %} is-on{% endif %}" id="issue-{{ i.id }}">
-        <div class="finding__head"><span class="finding__no">{{ loop.index }}</span><strong class="wrap">{{ i.title }}</strong>{{ raisers(i) }}</div>
+      {% set others = i.rebuts|selectattr("stance", "ne", "agree")|list %}
+      <li class="finding" id="issue-{{ i.id }}">
+        <div class="finding__head"><span class="finding__no">{{ loop.index }}</span><strong class="wrap">{{ i.title }}</strong>
+          <span class="finding__who muted small">{{ i.raised_by|length }}명이 짚었어요</span>{{ raisers(i) }}</div>
         {% if i.quote %}<p class="finding__quote wrap">「{{ i.quote }}」</p>{% endif %}
         {% if i.detail %}<p class="finding__why">{{ i.detail|md }}</p>{% endif %}
-        <div class="finding__foot">
-          {% if i.question_id %}<span class="is-red">반박이 없어서 질문으로 보냈어요</span>
-          {% elif i.status == "partly" %}<span class="is-orange">일부 풀렸어요{% if i.rebuts %} · {{ (i.rebuts|selectattr("stance", "ne", "agree")|first or i.rebuts[0]).text }}{% endif %}</span>
-          {% elif i.need_info %}<span class="is-orange">{{ i.need_info }}</span>
-          {% else %}<span class="is-red">{{ i.raised_by|length }}명이 짚었고 반박이 없었어요</span>{% endif %}
-          <span class="finding__actions">
-            {% if not i.question_id %}
-              <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss"><button class="btn btn--ghost btn--sm">넘어가기</button></form>
-              {% if i.need_info %}<form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/question"><button class="btn btn--weak btn--sm">질문 보내기</button></form>{% endif %}
-            {% endif %}
-            {% if i.suggestion_after and not (sel and sel.id == i.id) %}<a class="btn btn--weak btn--sm" href="?issue={{ i.id }}#fix">고쳐보기</a>{% endif %}
-          </span>
+        {% if others %}<p class="finding__why is-orange small">반박도 있었어요 · {{ others[0].text|md_plain }}</p>{% endif %}
+
+        <div class="fixbox">
+        {% if i.suggestion_after and i.quote %}
+          <p class="label is-blue">이렇게 고쳐 보세요 {{ tip("경험 카드와 알려 준 내용에 있는 사실로만 고쳤어요. 넣기 전에 직접 손볼 수 있어요.") }}</p>
+          <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/apply">
+            <textarea class="box box--blue fix-edit" name="text" rows="3" aria-label="고친 문장" data-fix>{{ i.suggestion_after }}</textarea>
+            <p class="muted small fix-len" data-base="{{ v.cur_len - (i.suggestion_before or i.quote or '')|length }}" data-limit="{{ v.char_limit or '' }}"></p>
+            <div class="fixbox__btns"><button class="btn btn--primary btn--sm">이 문장으로 바꾸기</button>
+              <button class="btn btn--ghost btn--sm" formaction="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss">그대로 둘래요</button></div>
+          </form>
+        {% elif i.need_info %}
+          {% set st = i.ask.status if i.ask else "open" %}
+          <p class="label is-orange">{{ "이걸 알려 주시면 고쳐 드려요" if i.quote else "이걸 알려 주시면 다음 초안과 검토에 써요" }}</p>
+          <p class="fixbox__q">{{ i.ask.text if i.ask else i.need_info }}</p>
+          {% if st == "answered" %}
+            <p class="muted small">알려 준 내용: {{ i.ask.answer }}</p>
+            <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/answer" class="fixbox__btns">
+              <input type="hidden" name="text" value="{{ i.ask.answer }}">
+              {% if i.quote %}<button class="btn btn--primary btn--sm">이 내용으로 고치기</button>{% endif %}
+              <button class="btn btn--ghost btn--sm" formaction="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss">그대로 둘래요</button>
+            </form>
+          {% else %}
+          <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/answer">
+            <textarea class="input textarea" name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="알려 줄 내용" required></textarea>
+            <div class="fixbox__btns"><button class="btn btn--primary btn--sm">{{ "알려 주고 고치기" if i.quote else "알려 주기" }} {{ tip("알려 준 내용은 경험에도 저장돼서 다음 자소서에도 쓰여요.") }}</button>
+              <button class="btn btn--ghost btn--sm" formaction="/reviews/{{ v.id }}/issues/{{ i.id }}/unknown" formnovalidate>몰라요 · 그대로 둘래요</button></div>
+          </form>
+          {% endif %}
+        {% elif i.quote %}
+          <p class="label">반박이 엇갈려서 고친 문장을 아직 안 만들었어요</p>
+          <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/refix" class="fixbox__btns">
+            <button class="btn btn--weak btn--sm">고친 문장 받기</button>
+            <button class="btn btn--ghost btn--sm" formaction="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss">그대로 둘래요</button>
+          </form>
+        {% else %}
+          <div class="fixbox__btns">{{ keep(i) }}</div>
+        {% endif %}
         </div>
-        {% if i.ask %}{% set ask_outer = False %}{% set ask_next = "/reviews/" ~ v.id ~ "#issue-" ~ i.id %}{% include "_ask_inline.html" %}{% endif %}
+
         {% if i.rebuts %}
-        <details class="finding__talk"><summary>반박 {{ i.rebuts|length }}개 보기</summary>
+        <details class="finding__talk"><summary>심사위원 의견 {{ i.rebuts|length }}개 보기</summary>
           {% for rb in i.rebuts %}<p class="rebut rebut--{{ rb.stance }}"><b>{{ {"agree": "동의", "rebut": "반박", "partly": "일부 반박"}[rb.stance] }}</b> {{ rb.who }} · {{ rb.text|md }}{% if rb.quote %} <small>「{{ rb.quote }}」</small>{% endif %}</p>{% endfor %}
         </details>
         {% endif %}
       </li>
       {% endfor %}
     </ol>
-    {% set done = v.resolved + v.fixed + v.skipped %}
+    {% set done = v.fixed + v.resolved + v.skipped %}
     {% if done %}
     <details class="more">
-      <summary><span>반박으로 풀렸거나 넘어간 지적 {{ done|length }}개</span><span class="muted">보기 ›</span></summary>
+      <summary><span>고쳤거나 풀렸거나 그대로 둔 지적 {{ done|length }}개</span><span class="muted">보기 ›</span></summary>
       <ol class="findings">
         {% for i in done %}
         <li class="finding finding--done">
           <div class="finding__head"><strong class="wrap">{{ i.title }}</strong>
-            <span class="tag {{ 'tag--green' if i.applied_version else 'tag--blue' if i.status == 'resolved' else 'tag--gray' }}">{{ i.applied_version ~ "번째 버전에 고침" if i.applied_version else "반박으로 풀림" if i.status == "resolved" else "넘어감" }}</span></div>
+            <span class="tag {{ 'tag--green' if i.applied_version else 'tag--blue' if i.status == 'resolved' else 'tag--gray' }}">{{ i.applied_version ~ "번째 버전에 고침" if i.applied_version else "반박으로 풀림" if i.status == "resolved" else "그대로 둠" }}</span></div>
           {% if i.quote %}<p class="finding__quote wrap">「{{ i.quote }}」</p>{% endif %}
           {% for rb in i.rebuts if rb.stance != "agree" %}<p class="rebut rebut--{{ rb.stance }}">{{ rb.who }} · {{ rb.text|md }}{% if rb.quote %} <small>「{{ rb.quote }}」</small>{% endif %}</p>{% endfor %}
         </li>
@@ -73,24 +102,6 @@
   </section>
 
   <div>
-    <section class="card" id="fix">
-      <div class="card__head"><h2 class="card__title">이렇게 고쳐보세요 {{ tip("경험 카드와 답에 있는 사실로만 고쳤어요. 없는 사실은 넣지 않아요.") }}</h2></div>
-      {% if sel %}
-      <p class="label">지금</p>
-      <p class="box wrap">{{ sel.quote }}</p>
-      <p class="label is-blue">이렇게</p>
-      <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/apply">
-        <textarea class="box box--blue fix-edit" name="text" rows="4" aria-label="고친 문장" id="fix-text">{{ sel.suggestion_after }}</textarea>
-        <p class="muted small fix-len" id="fix-len" data-base="{{ v.cur_len - (sel.suggestion_before or '')|length }}" data-limit="{{ v.char_limit or '' }}"></p>
-        <button class="btn btn--primary btn--block">이 문장으로 바꾸기 {{ tip("고친 문장은 넣기 전에 직접 손볼 수 있어요. 손본 대로 새 버전에 들어가요.") }}</button>
-      </form>
-      <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/dismiss" class="fix-keep">
-        <button class="btn btn--ghost btn--block">지금 문장 그대로 둘래요</button>
-      </form>
-      {% else %}
-      <p class="muted">고친 문장을 만들 수 있는 지적이 없어요. 남은 지적은 답을 더 받아야 고칠 수 있어요.</p>
-      {% endif %}
-    </section>
     {% if v.result.interview %}
     <section class="card">
       <div class="card__head"><h2 class="card__title">면접에서 이렇게 물어볼 거예요</h2></div>
@@ -102,16 +113,18 @@
 <script>
 (() => {
   // 고친 문장을 넣으면 답 전체가 몇 자가 되는지(공백 포함). 제한을 넘으면 주황으로
-  const t = document.getElementById("fix-text"), out = document.getElementById("fix-len");
-  if (!t || !out) return;
-  const base = +out.dataset.base, limit = +out.dataset.limit || 0;
-  const draw = () => {
-    const n = base + t.value.replace(/\r\n/g, "\n").length;
-    out.textContent = limit ? `넣으면 ${n.toLocaleString()} / ${limit.toLocaleString()}자` + (n > limit ? ` · ${(n - limit).toLocaleString()}자 넘어요` : "")
-                            : `넣으면 ${n.toLocaleString()}자`;
-    out.classList.toggle("is-orange", limit > 0 && n > limit);
-  };
-  t.addEventListener("input", draw); draw();
+  document.querySelectorAll("[data-fix]").forEach((t) => {
+    const out = t.parentElement.querySelector(".fix-len");
+    if (!out) return;
+    const base = +out.dataset.base, limit = +out.dataset.limit || 0;
+    const draw = () => {
+      const n = base + t.value.replace(/\r\n/g, "\n").length;
+      out.textContent = limit ? `넣으면 ${n.toLocaleString()} / ${limit.toLocaleString()}자` + (n > limit ? ` · ${(n - limit).toLocaleString()}자 넘어요` : "")
+                              : `넣으면 ${n.toLocaleString()}자`;
+      out.classList.toggle("is-orange", limit > 0 && n > limit);
+    };
+    t.addEventListener("input", draw); draw();
+  });
 })();
 </script>
 {% endblock %}
