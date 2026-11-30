@@ -143,7 +143,6 @@ def essay_page(request: Request, pid: int, qid: int):
         v["review"] = quick.latest(request.app.state.db, qid)
         v["panel"] = panel.latest_for(request.app.state.db, qid)
         v["flow"] = essays.flow(v, v["q"].get("char_limit"))
-        v["in_review"] = essays.review_asks(v)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))
@@ -265,6 +264,24 @@ def essay_review(request: Request, pid: int, qid: int, text: str | None = Form(N
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#review", status_code=303)
 
 
+@router.get("/postings/{pid}/essays/{qid}/review", response_class=HTMLResponse)
+def essay_review_page(request: Request, pid: int, qid: int):
+    """빠른 검토 상세: 자소서 화면 검토 카드엔 총평·점수만 두고 고칠 곳·꼬리 질문은 여기서."""
+    conn = request.app.state.db
+    try:
+        v = essays.editor(conn, pid, qid)
+    except KeyError:
+        return RedirectResponse(f"/postings/{pid}", status_code=303)
+    rv = quick.latest(conn, qid)
+    if rv is None:
+        return RedirectResponse(f"/postings/{pid}/essays/{qid}#review", status_code=303)
+    page = dict(nav_page("/"))
+    left = [i for i in rv["issues"] if i["status"] != "resolved"]
+    page["headline"] = f"고칠 곳이 {len(left)}개 있어요" if left else "고칠 곳을 모두 정리했어요"
+    return templates.TemplateResponse(request, "quick_review.html",
+                                      {"nav": NAV, "page": page, "v": v, "rv": rv, "message": _flash(request)})
+
+
 @router.post("/postings/{pid}/essays/{qid}/issues/{iid}/apply")
 def essay_apply_fix(request: Request, pid: int, qid: int, iid: int):
     try:
@@ -274,4 +291,4 @@ def essay_apply_fix(request: Request, pid: int, qid: int, iid: int):
         pass
     except ValueError as e:
         request.app.state.flash = str(e)
-    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}/review", status_code=303)

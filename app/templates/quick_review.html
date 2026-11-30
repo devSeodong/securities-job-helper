@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}빠른 검토 · {{ v.posting.company or "공고" }} {{ v.q.no }}번{% endblock %}
+{% block content %}
+<a class="back" href="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}">‹ {{ v.posting.company or "공고" }} · 자소서 {{ v.q.no }}번</a>
+<div class="pagehead"><div class="pagehead__text">
+  <h1 class="headline">{{ page.headline }}</h1>
+  <p class="sub">{{ rv.version }}번째 버전을 빠르게 검토했어요{% if rv.stale %} · 그 뒤로 글이 바뀌었어요{% endif %}</p>
+</div>
+{% if rv.stale %}<div class="pagehead__actions"><form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review"><button class="btn btn--white">지금 글로 다시 검토</button></form></div>{% endif %}
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+<div class="qlayout">
+  <div>
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">고칠 곳 {{ rv.issues|length }}개</h2></div>
+    {% if not rv.issues %}<p class="muted">짚은 곳이 없어요.</p>{% endif %}
+    <ul class="rows">{% for i in rv.issues %}
+      <li class="item issue"><span class="item__body">
+        <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span> <span class="wrap">{{ i.detail|md }}</span></span>
+        {% if i.suggestion_before %}<small class="wrap">「{{ i.suggestion_before }}」</small>{% endif %}
+        {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
+        {% if i.ask %}{% set ask_outer = False %}{% set ask_next = "/postings/" ~ v.posting.id ~ "/essays/" ~ v.q.id ~ "/review" %}{% include "_ask_inline.html" %}{% endif %}
+      </span>
+      {% if i.suggestion_after and i.status != "resolved" %}<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/apply"><button class="btn btn--weak btn--sm">이렇게 고치기</button></form>
+      {% elif i.status == "resolved" %}<span class="tag tag--green">고침</span>{% endif %}</li>
+    {% endfor %}</ul>
+  </section>
+  </div>
+  <div>
+  <section class="card rcard">
+    <div class="card__head"><h2 class="card__title">총평</h2></div>
+    {% if rv.result.summary %}<p class="rcard__sum">{{ rv.result.summary|md }}</p>{% endif %}
+    <div class="scores">{% for label, n in rv.scores %}
+      <div class="score"><span class="stat__label">{{ label }}</span>
+        <span class="score__bar"><i style="width: {{ n * 20 }}%" class="{{ 'is-low' if n <= 2 }}"></i></span><strong>{{ n }}</strong></div>
+    {% endfor %}</div>
+  </section>
+  {% if rv.result.interview %}
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">면접에서 나올 꼬리 질문</h2></div>
+    <ul class="bullets">{% for x in rv.result.interview %}<li>{{ x }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  </div>
+</div>
+{% endblock %}

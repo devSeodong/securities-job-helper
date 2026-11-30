@@ -85,28 +85,28 @@ def test_review_page(client, monkeypatch):
     qid = client.app.state.db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
     client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "열심히 했습니다."})
     r = client.post(f"/postings/{pid}/essays/{qid}/review", data={"text": ""})
-    assert "빠른 검토를 마쳤어요" in r.text and "이렇게 고치기" in r.text and "꼬리 질문" in r.text
+    card = r.text[r.text.index('id="review-card"'):]
+    assert "빠른 검토를 마쳤어요" in r.text and "고칠 곳 3개 보기" in card and "이렇게 고치기" not in card   # 화면엔 총평·점수만
+    r = client.get(f"/postings/{pid}/essays/{qid}/review")                                       # 상세 화면
+    assert "고칠 곳이 3개 있어요" in r.text and "이렇게 고치기" in r.text and "꼬리 질문" in r.text
     iid = client.app.state.db.execute("SELECT id FROM review_issues WHERE suggestion_after IS NOT NULL").fetchone()[0]
     r = client.post(f"/postings/{pid}/essays/{qid}/issues/{iid}/apply", data={"text": ""})
-    assert "2번째 버전으로 저장했어요" in r.text and "그 뒤로 글이 바뀌었어요" in r.text
+    assert r.url.path.endswith("/review") and "2번째 버전으로 저장했어요" in r.text and "그 뒤로 글이 바뀌었어요" in r.text
 
 
 def test_review_question_answered_in_place(client, monkeypatch):
-    # 검토에서 나온 질문은 자소서 화면을 떠나지 않고 검토 카드에서 바로 답한다
+    # 검토에서 나온 질문은 상세 화면을 떠나지 않고 그 지적 밑에서 바로 답한다
     monkeypatch.setattr(store, "pick_provider", lambda conn, purpose: CardLLM())
     monkeypatch.setattr(quick, "pick_provider", lambda conn, purpose: ReviewLLM())
     r = client.post("/postings", data={"url": "", "text": "가나증권 IB 신입 채용 " * 10})
     pid = r.url.path.rsplit("/", 1)[1]
     qid = client.app.state.db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
     client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "열심히 했습니다."})
-    page = client.post(f"/postings/{pid}/essays/{qid}/review", data={"text": ""}).text
+    client.post(f"/postings/{pid}/essays/{qid}/review", data={"text": ""})
     ask = client.app.state.db.execute("SELECT question_id FROM review_issues WHERE question_id IS NOT NULL").fetchone()[0]
-    card = page[page.index('id="review-card"'):]
-    card = card[:card.index('<h2 class="card__title">쓸 경험')]
-    assert "보고서를 몇 명이 봤나요?" in card and f'form="askf-{ask}"' in card and "/questions?q=" not in card
-    assert f'<form id="askf-{ask}"' in page and f"/postings/{pid}/essays/{qid}#review" in page
-    r = client.post(f"/questions/{ask}/answer", data={"text": "30명이 봤어요", "next": f"/postings/{pid}/essays/{qid}#review"},
-                    follow_redirects=False)
-    assert r.headers["location"] == f"/postings/{pid}/essays/{qid}#review"
-    page = client.get(f"/postings/{pid}/essays/{qid}").text
-    assert "답: 30명이 봤어요" in page[page.index('id="review-card"'):]
+    back = f"/postings/{pid}/essays/{qid}/review"
+    page = client.get(back).text
+    assert "보고서를 몇 명이 봤나요?" in page and f'action="/questions/{ask}/answer"' in page and "/questions?q=" not in page
+    r = client.post(f"/questions/{ask}/answer", data={"text": "30명이 봤어요", "next": back}, follow_redirects=False)
+    assert r.headers["location"] == back
+    assert "답: 30명이 봤어요" in client.get(back).text

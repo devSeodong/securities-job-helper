@@ -45,7 +45,7 @@
       {% if v.rules %}<ol class="rulebar__list">{% for r in v.rules %}{% set bad = v.violations|selectattr("rule", "equalto", r)|list %}
         <li{% if bad %} class="is-bad"{% endif %}>{{ r }}{% for x in bad %} <em>「{{ x.mark }}」가 {{ x.count }}군데 있어요</em>{% endfor %}</li>{% endfor %}</ol>{% endif %}
     </details>
-    <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
+    <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="여기에 답을 적어요. 오른쪽 「쓸 경험」을 보며 직접 쓰거나, 위 「AI 초안 쓰기」로 시작해도 돼요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
       <span class="btn-group" aria-label="쓰기"><small class="btn-group__label">쓰기</small>
@@ -55,7 +55,7 @@
   </section>
 
 
-  {% set gaps = v.gaps|rejectattr("question_id", "in", v.in_review)|list %}
+  {% set gaps = v.gaps %}
   {% if gaps or (v.current and v.current.notes and v.current.notes.sentences|selectattr("flags")|list) %}
   <section class="card" id="gaps">
     <div class="card__head"><h2 class="card__title">초안에 필요한 답 {{ tip("여기서 바로 답하면 돼요. 경험과 이어진 답은 그 경험 카드에도 들어가요.") }}</h2>
@@ -99,7 +99,7 @@
   </div>
 
   <div>
-{% set ask_outer = True %}{% include "_essay_review.html" %}
+{% include "_essay_review.html" %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 문항마다 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
@@ -180,11 +180,7 @@
   });
 })();
 </script>
-{% for i in (v.review.issues if v.review else []) if i.ask and i.ask.status in ("open", "later") %}
-<form id="askf-{{ i.question_id }}" method="post" action="/questions/{{ i.question_id }}/answer" hidden>
-  <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#review"></form>
-{% endfor %}
-{% for g in v.gaps if g.status == "open" and g.question_id and g.question_id not in v.in_review %}
+{% for g in v.gaps if g.status == "open" and g.question_id %}
 <form id="gapf-{{ g.question_id }}" method="post" action="/questions/{{ g.question_id }}/answer" hidden>
   <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps"></form>
 {% endfor %}

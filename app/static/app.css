@@ -1266,3 +1266,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .ask-inline__q b { color: var(--t-orange-ink); font-weight: 700; }
 .ask-inline form { display: contents; }
 .ask-inline .gap-answer__btns { justify-content: flex-end; }
+.rcard__sum.is-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rcard__scores { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+.rcard__scores li { display: flex; justify-content: space-between; font-size: 14px; color: var(--t-gray700); padding: 4px 0; border-bottom: 1px solid var(--t-line2); }
+.rcard__scores b { color: var(--t-gray900); }
+.rcard__scores b.is-low { color: var(--t-orange-ink); }
