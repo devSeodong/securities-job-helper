@@ -305,3 +305,19 @@ def test_same_skill_rows_are_merged_into_one(db):
     assert java["숙련도"] == "중" and java["사용기간"] == "2년"
     li.reset(db)                                       # 카드마다 줄 하나만 남긴다
     assert [r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id = ?", (eid,))] == ["개인 프로젝트"]
+
+
+def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
+    """폴더 감시와 버튼이 동시에 장부를 돌려도 같은 문단을 두 번 보내지 않는다."""
+    import threading
+
+    from app.db import connect
+    read_folder(db, setup_folder(tmp_path))
+    llm = FakeLLM()
+    other = connect(paths.db_path)
+    t = threading.Thread(target=update_ledger, args=(other, llm))
+    t.start()
+    update_ledger(db, llm)
+    t.join()
+    other.close()
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts) == 1
