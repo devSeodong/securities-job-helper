@@ -80,7 +80,7 @@
 {% endif %}
 
 <section class="xgroup xgroup--jobs lsection">
-  <h2 class="xgroup__head lsection__head">관심 직무에 더 필요한 경험 <span class="muted">직무 하나에 AI를 1번 불러요. 원문과 연락처는 보내지 않아요.</span></h2>
+  <h2 class="xgroup__head lsection__head">관심 직무에 더 필요한 경험 {{ tip("직무 하나에 AI를 1번 불러요. 원문과 연락처는 보내지 않아요.") }}</h2>
   <div class="xgrid xgrid--jobs">
       {% for g in gaps %}
       <div class="card ask gap" id="gap-{{ g.job }}">

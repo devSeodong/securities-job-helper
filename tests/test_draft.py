@@ -118,3 +118,26 @@ def test_draft_uses_checked_experiences(db, posting):
     # 아무것도 체크하지 않으면 예전처럼 AI가 나눈 경험
     draft.write_draft(db, pid, q2, llm, exp_ids=[])
     assert "투자동아리" in llm.prompts[-1]
+
+
+def test_draft_title_from_rule(db, posting):
+    # 「소제목 쓰기」 규칙: AI 답의 title 이 본문 첫 줄로, 규칙은 한 줄에 / 로 이어 적어도 나뉜다
+    from app.db.settings import set_setting
+    from app.services.postings import rules
+    pid, q2 = posting
+    set_setting(db, rules.GLOBAL_KEY, "가운뎃점 쓰지 않기 / 각 문항에 소제목 작성하기 / 문단마다 개행하기")
+    assert rules.get_rules(db, pid) == ["가운뎃점 쓰지 않기", "각 문항에 소제목 작성하기", "문단마다 개행하기"]
+
+    class TitleLLM(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            out = {"title": "**[숫자로 남긴 보고서]**", "sentences": [
+                {"text": "밸류에이션 보고서를 맡았습니다.", "src": ["E1.role"]},
+                {"text": "보고서는 대표 자료가 되었습니다.", "src": ["E1.result"], "br": True}], "gaps": []}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=1, output_tokens=1)
+
+    llm = TitleLLM()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    assert "- 각 문항에 소제목 작성하기" in llm.prompts[-1] and '"title"' in llm.prompts[-1]
+    body = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()[0]
+    assert body == "[숫자로 남긴 보고서]\n밸류에이션 보고서를 맡았습니다.\n\n보고서는 대표 자료가 되었습니다."

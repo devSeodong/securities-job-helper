@@ -1116,6 +1116,18 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .lt-num small { display: block; font-size: 12px; color: var(--t-gray500); margin-top: 2px; }
 .lt-kw { width: 180px; }
 
+/* 설명 툴팁: 제목 옆 작은 ? 에 올리면 보인다 */
+.tip { position: relative; display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 6px; vertical-align: middle; flex: none;
+  border: 1px solid var(--t-line2); border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; color: var(--t-gray500);
+  cursor: help; letter-spacing: 0; }
+.tip:hover, .tip:focus { color: var(--t-gray900); border-color: var(--t-gray500); outline: none; }
+.tip::after { content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); z-index: 60;
+  width: max-content; max-width: min(320px, 80vw); padding: 10px 12px; border-radius: 6px; background: var(--t-ink); color: var(--t-on-ink);
+  font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; word-break: keep-all;
+  box-shadow: 0 6px 20px var(--t-shadow); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
+.tip:hover::after, .tip:focus::after { opacity: 1; visibility: visible; }
+.plan-reason { margin: 0 0 10px; }
+.actions { align-items: center; }   /* 버튼 줄 옆 ? 와 글이 버튼 가운데에 맞게 */
 /* 기간이 여럿이면 줄마다 한 기간, 칸 너비는 고정(옆 칸이 줄어들지 않게) */
 .lt-when { white-space: normal; width: 170px; }
 .lt-when span { display: block; white-space: nowrap; }

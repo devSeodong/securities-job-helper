@@ -174,6 +174,7 @@ def test_panel_pages(client, two):
     client.app.state.llm_providers = two
     pv = client.post(f"/postings/{pid}/essays/{qid}/panel", follow_redirects=False)     # F-19 보내기 전 미리 보기
     assert pv.status_code == 200 and "많아야 31번" in pv.text and "이대로 심사 시작" in pv.text and not two["claude"].prompts
+    assert '<pre class="box preview-text">' in pv.text      # 긴 글은 상자 안에서만 스크롤(버튼을 덮지 않게)
     res = client.post(f"/postings/{pid}/essays/{qid}/panel", data={"confirm": "1"}, follow_redirects=False)
     assert res.status_code == 303 and res.headers["location"].endswith("/live")
     rid = int(res.headers["location"].split("/")[2])
@@ -255,3 +256,10 @@ def test_streaming_fills_live_buffer(db):
 def test_readable_partial_json():
     assert panel.readable('{"issues": [{"title": "구체성", "reason": "숫자가 \\"없') == '[구체성] 숫자가 "없'
     assert panel.readable('{"answers": [{"issue": 1, "stance": "rebut", "quote": "x", "text": "카드에') == "카드에"
+
+
+def test_preview_warns_blanks(db, two):
+    from app.services.postings import essays
+    pid, qid = _setup(db)
+    essays.save(db, pid, qid, "증권사 지원 동기는 ［빈 자리 1］ 입니다. 숫자는 ［빈 자리 2］.", [1])
+    assert panel.preview(db, pid, qid, two)["blanks"] == 2

@@ -19,7 +19,14 @@ _QUOTED = re.compile(r"[\(（「『\"'“‘]([^\)）」』\"'”’]{1,4})[\)�
 
 
 def _lines(text: str | None) -> list[str]:
-    return [ln.strip(" -•\t") for ln in (text or "").splitlines() if ln.strip(" -•\t")]
+    """한 줄에 하나. 한 줄에 「가운뎃점 쓰지 않기 / 소제목 쓰기」처럼 앞뒤 띄운 / 로 이어 적어도 나눈다."""
+    out = []
+    for ln in (text or "").splitlines():
+        for part in re.split(r"\s+/\s+", ln):
+            part = part.strip(" -•\t")
+            if part and part not in out:
+                out.append(part)
+    return out
 
 
 def get_rules(conn: sqlite3.Connection, pid: int | None) -> list[str]:

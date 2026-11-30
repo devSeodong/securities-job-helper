@@ -21,12 +21,11 @@
   {% set c = p.card %}
   {% if p.roles %}
   <section class="card rolepick{% if not p.role %} is-open{% endif %}" id="role">
-    <div class="card__head"><h2 class="card__title">{% if p.role %}「{{ p.role }}」로 지원해요{% else %}이 공고엔 직무가 {{ p.roles|length }}개 있어요. 어디에 지원하나요?{% endif %}</h2></div>
+    <div class="card__head"><h2 class="card__title">{% if p.role %}「{{ p.role }}」로 지원해요{% else %}이 공고엔 직무가 {{ p.roles|length }}개 있어요. 어디에 지원하나요?{% endif %} {{ tip("고르면 요건 카드·AI 초안·검토가 그 직무 요건으로 바뀌어요.") }}</h2></div>
     <form method="post" action="/postings/{{ p.id }}/role" class="chips" data-nobusy>
       {% for r in p.roles %}<button class="pill{% if r == p.role %} is-on{% endif %}" name="role" value="{{ r }}">{{ r }}</button>{% endfor %}
       {% if p.role %}<button class="link muted" name="role" value="">선택 풀기</button>{% endif %}
     </form>
-    <p class="muted small">고르면 요건 카드·AI 초안·검토가 그 직무 요건으로 바뀌어요.</p>
   </section>
   {% endif %}
   {% if c %}
@@ -84,11 +83,10 @@
 
   <div>
   <a class="card card--link" href="/postings/{{ p.id }}/apply" id="web-apply">
-    <div class="card__head"><h2 class="card__title">웹 지원서 채우기</h2><span class="item__chev">›</span></div>
-    <p class="muted small">평소 크롬에서 지원서를 열고 확장 옆 패널로 칸을 내 자료로 채워요. 로그인 뒤 화면의 자소서 문항도 가져올 수 있어요.</p>
+    <div class="card__head"><h2 class="card__title">웹 지원서 채우기 {{ tip("평소 크롬에서 지원서를 열고 확장 옆 패널로 칸을 내 자료로 채워요. 로그인 뒤 화면의 자소서 문항도 가져올 수 있어요.") }}</h2><span class="item__chev">›</span></div>
   </a>
   <section class="card" id="forms">
-    <div class="card__head"><h2 class="card__title">지원서 양식</h2></div>
+    <div class="card__head"><h2 class="card__title">지원서 양식 {{ tip("회사가 준 DOCX·HWPX·HWP 양식을 올리면 칸을 찾아 내 자료로 채운 작성본을 새 파일로 만들어요. HWP는 서식 그대로 HWPX로 바꿔서 채워요.") }}</h2></div>
     {% if p.forms %}<ul class="rows">{% for f in p.forms %}
       <li><a class="item" href="/forms/{{ f.id }}"><span class="item__body"><strong>{{ f.name }}</strong><small>{{ f.format|upper }} · {{ (f.created_at or "")[:10] }}</small></span><span class="item__chev">›</span></a></li>
     {% endfor %}</ul>{% endif %}
@@ -96,7 +94,6 @@
       <input class="input" type="file" name="file" accept=".docx,.hwpx,.hwp" required>
       <div><button class="btn btn--weak btn--sm" type="submit">양식 올리기</button></div>
     </form>
-    <p class="muted small">회사가 준 DOCX·HWPX·HWP 양식을 올리면 칸을 찾아 내 자료로 채운 작성본을 새 파일로 만들어요. HWP는 서식 그대로 HWPX로 바꿔서 채워요.</p>
   </section>
   <section class="card" id="rules">
     <div class="card__head"><h2 class="card__title">자소서 규칙</h2><a class="btn btn--ghost btn--sm" href="/settings#essay-rules">모든 자소서 규칙</a></div>

@@ -47,8 +47,7 @@
 <h2 class="section-title" id="where">모으는 곳</h2>
 <div class="cols cols--even">
   <section class="card">
-    <div class="card__head"><h2 class="card__title">증권사 채용 페이지</h2><span class="muted small">{{ v.pages|length }}곳</span></div>
-    <p class="muted small">회사 채용 홈페이지의 공고 「목록」 화면 주소를 넣어 주세요. 하루 1번 읽고 새 공고만 보여 줘요. 사이트가 프로그램으로 읽는 걸 막아 두었으면(robots.txt) 읽지 않아요.</p>
+    <div class="card__head"><h2 class="card__title">증권사 채용 페이지 {{ tip("회사 채용 홈페이지의 공고 「목록」 화면 주소를 넣어 주세요. 하루 1번 읽고 새 공고만 보여 줘요. 사이트가 프로그램으로 읽는 걸 막아 두었으면(robots.txt) 읽지 않아요.") }}</h2><span class="muted small">{{ v.pages|length }}곳</span></div>
     {% if v.pages %}
     <ul class="fdsrc">
       {% for p in v.pages %}

@@ -48,8 +48,7 @@
 
 <section class="card switch">
   <div>
-    <h2 class="card__title">정제 없이 원문 그대로 보내기</h2>
-    <p class="muted">켜면 안내문으로 분류된 문단까지 모두 AI에 보내요. 개인정보는 그대로 가려요.</p>
+    <h2 class="card__title">정제 없이 원문 그대로 보내기 {{ tip("켜면 안내문으로 분류된 문단까지 모두 AI에 보내요. 개인정보는 그대로 가려요.") }}</h2>
   </div>
   <form method="post" action="/materials/files/{{ d.file.id }}/send-raw">
     <input type="hidden" name="on" value="{{ 0 if d.file.send_raw else 1 }}">

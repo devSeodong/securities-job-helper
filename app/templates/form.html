@@ -65,7 +65,7 @@
         {% if r.kind in ("photo", "sign") %}
         <div class="ffield__value{% if not r.image %} is-empty{% endif %}">{% if r.image %}<img class="ffield__img ffield__img--{{ r.kind }}" src="/settings/images/{{ r.kind }}" alt="{{ r.key_label }}">{% else %}{{ r.note }} <a href="/settings#images">설정으로 가기</a>{% endif %}</div>
         {% else %}
-        <div class="ffield__value wrap{% if not r.value %} is-empty{% endif %}">{{ r.value if r.value else r.note }}</div>
+        <div class="ffield__value{% if not r.value %} is-empty{% endif %}">{{ r.value if r.value else r.note }}</div>
         <details class="ffield__edit"{% if r.state == "stop" %} open{% endif %}>
           <summary>{{ "직접 입력" if r.state == "stop" else "바꾸기" }}</summary>
           <form method="post" action="/forms/{{ v.form.id }}/fields" class="ffield__form">
