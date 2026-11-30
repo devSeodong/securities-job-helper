@@ -53,7 +53,7 @@
 
 - 원본 자료 파일은 읽기만 한다. 결과는 데이터 폴더 `outputs/` 에 쓴다.
 - 연락처·주민번호·주소는 AI에 보내지 않는다. 가린 텍스트만 `chunks.text_clean` 에 둔다.
-- AI 연결은 동생의 구독 계정이다(API 키 아님). 동생 PC의 공식 CLI(Claude Code `claude -p`, Gemini CLI `gemini`)를 앱이 불러 쓰고, 로그인은 동생이 CLI로 직접 한다. 앱은 로그인 정보·토큰을 받거나 보관하지 않는다(Claude 약관). CLI는 빈 임시 폴더에서 도구 없이 실행한다 (`app/services/llm/`).
+- AI 연결은 동생의 구독 계정이다(API 키 아님). 동생 PC의 공식 CLI(Claude Code `claude -p`, Gemini CLI `gemini`, ChatGPT 는 Codex CLI `codex exec --json`)를 앱이 불러 쓰고, 로그인은 동생이 CLI로 직접 한다. 앱은 로그인 정보·토큰을 받거나 보관하지 않는다(Claude 약관). CLI는 빈 임시 폴더에서 도구 없이 실행한다 (`app/services/llm/`). Codex 는 도구를 끌 수 없어 읽기 전용·기록 없음·사용자 설정 안 읽음으로 돌리고, `codex login status` 가 ChatGPT 계정 로그인일 때만 연결로 본다(API 키 로그인은 따로 요금이 나가서 안 씀).
 - 15인 심사는 설계상 GPT·Claude·Gemini × 5역할. 로그인된 모델만 앉고 빈 자리는 남은 모델이 나눈다 (`app/services/review/seats.py`).
 - 같은 입력이면 AI를 다시 부르지 않는다(`llm_cache`). 문항 1회 검토 전송량 기본 4,000토큰 이하.
 - 하지 않는 것: 캡차 우회, 동생 확인 없는 제출, 회원 전용 카페 자동 대량 수집.
