@@ -42,6 +42,7 @@
     {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
   </div>
+  {% if exps|length > 8 %}<div class="find"><input class="input input--sm" type="search" data-find="#cards" data-find-item=".xrow" data-find-count="#cards-n" placeholder="경험 이름·키워드·성과로 찾기" aria-label="경험 찾기"><span class="find__n" id="cards-n"></span></div>{% endif %}
   {% if undigested and not uncategorized %}
   <div class="catnote">
     <p>카드 {{ undigested }}개는 같은 내용이 겹쳐 쌓여 있을 수 있어요. AI가 상황·역할·한 일·결과를 짧게 정리해 두면 상세 화면이 한눈에 보여요.</p>
@@ -97,7 +98,6 @@
           {% endif %}
         </div>
         {% if g.result %}
-        {% if g.result.summary %}<p class="gap__summary">{{ g.result.summary|replace("**", "") }}</p>{% endif %}
         {% if g.result.strengths %}
         <div class="gap__chips"><span class="gap__label">강점</span>
           {% for s in g.result.strengths[:6] %}<a class="chip is-blue" href="/experiences/gaps/{{ g.job }}#s{{ loop.index }}" title="{{ s.point }}">{{ s.key }}</a>{% endfor %}
@@ -126,6 +126,7 @@
     document.querySelectorAll("#cards .xrow").forEach((c) => {
       c.hidden = !(f === "all" || (f === "todo" ? c.hasAttribute("data-todo") : c.dataset.group === f));
     });
+    document.dispatchEvent(new Event("sjh:refilter"));
     try { sessionStorage.setItem("exp:filter", f); } catch (e) {}
   };
   btns.forEach((b) => b.addEventListener("click", () => show(b.dataset.filter)));

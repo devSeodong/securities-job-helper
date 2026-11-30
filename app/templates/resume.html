@@ -47,7 +47,8 @@
     {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}" title="{{ g.title }}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
   </nav>
 
-  <div class="rmain">
+  <div class="rmain" id="rmain">
+  {% if lines > 8 %}<div class="find"><input class="input input--sm" type="search" data-find="#rmain" data-find-item=".rtable__row, .rtable__line" data-find-group=".rtable|.rgroup" data-find-count="#rmain-n" placeholder="칸 이름·값으로 찾기 (예: 토익, 인턴, 2023)" aria-label="이력서 항목 찾기"><span class="find__n" id="rmain-n"></span></div>{% endif %}
   {% for g in groups %}{% if g.lines %}
   <section class="rgroup" id="g-{{ loop.index }}">
     <header class="rgroup__head">
@@ -59,7 +60,7 @@
       <div class="rtable__title"><h3>{{ s.key }}</h3><span>{{ s.rows|length }}줄</span></div>
       <div class="rtable__head">{% for c in s.shown %}<span>{{ c }}</span>{% endfor %}<span></span></div>
       {% for r in s.rows %}
-      <details class="rtable__row">
+      <details class="rtable__row" data-q="{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
         <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
         {{ row_form(s, r) }}
         <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
@@ -67,11 +68,11 @@
         </form>
       </details>
       {% endfor %}
-      <details class="rtable__add"><summary>+ 줄 더하기</summary>{{ row_form(s, none) }}</details>
+      <details class="rtable__add find-off"><summary>+ 줄 더하기</summary>{{ row_form(s, none) }}</details>
     </div>
     {% endfor %}
     {% if g.empty %}
-    <details class="rempty">
+    <details class="rempty find-off">
       <summary>비어 있는 묶음 {{ g.empty|length }}개 더 보기</summary>
       <div class="rempty__list">
         {% for s in g.empty %}<details class="rempty__item"><summary>+ {{ s.key }}</summary>{{ row_form(s, none) }}</details>{% endfor %}
@@ -86,13 +87,13 @@
     <header class="rgroup__head"><h2>지원서에 적었는데 칸을 못 찾은 값</h2><span class="sub small">다음 지원서에서도 같은 이름표 칸엔 앱이 채워요</span></header>
     <div class="rtable" style="--cols: 2">
       <div class="rtable__head"><span>이름표</span><span>값</span><span></span></div>
-      {% for label, v in answers %}<div class="rtable__line"><span>{{ label }}</span><span>{{ v }}</span><span></span></div>{% endfor %}
+      {% for label, v in answers %}<div class="rtable__line" data-q="칸을 못 찾은 값 {{ label }} {{ v }}"><span>{{ label }}</span><span>{{ v }}</span><span></span></div>{% endfor %}
     </div>
   </section>
   {% endif %}
 
   {% if bare %}
-  <section class="rgroup rgroup--bare">
+  <section class="rgroup rgroup--bare find-off">
     <header class="rgroup__head"><h2>아직 비어 있는 대분류 {{ bare|length }}개</h2><span class="sub small">눌러서 직접 더할 수 있어요</span></header>
     {% for g in groups %}{% if not g.lines %}
     <details class="rempty" id="g-{{ loop.index }}">

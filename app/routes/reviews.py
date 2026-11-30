@@ -27,8 +27,11 @@ def _db_path(conn):
 
 
 @router.post("/postings/{pid}/essays/{qid}/panel")
-def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0)):
+def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0),
+                text: str | None = Form(None), exp: list[str] = Form([])):
     conn = request.app.state.db
+    from app.services.postings import essays
+    essays.keep_typed(conn, pid, qid, text, exp)
     providers = _providers(request)
     try:
         if not confirm and usage.setting(conn, "budget.preview"):

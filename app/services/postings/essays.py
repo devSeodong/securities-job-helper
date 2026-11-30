@@ -32,6 +32,7 @@ def versions(conn, qid: int) -> list[dict]:
         d = dict(r)
         d["experience_ids"] = json.loads(d["experience_ids_json"] or "[]")
         d["notes"] = json.loads(d["notes_json"]) if d.get("notes_json") else None
+        d["kind"] = ("AI 글자 수 맞춤" if (d["notes"] or {}).get("fit") else "AI 초안") if d["source"] == "ai" else ""
         out.append(d)
     return out
 
@@ -56,6 +57,16 @@ def save(conn: sqlite3.Connection, pid: int, qid: int, text: str, experience_ids
     conn.execute("UPDATE postings SET status = 'writing' WHERE id = ? AND status IN ('new', 'interest')", (pid,))
     conn.commit()
     return v, True
+
+
+def keep_typed(conn: sqlite3.Connection, pid: int, qid: int, text: str | None, exp: list[str] | None = None) -> None:
+    """답 칸에 적고 저장하지 않은 채 검토·초안·글자 수 맞추기를 누르면, 적은 글을 먼저 새 버전으로 저장한다."""
+    if text is None or not text.strip():
+        return
+    try:
+        save(conn, pid, qid, text, [int(x) for x in (exp or []) if str(x).isdigit()])
+    except (KeyError, ValueError):
+        pass
 
 
 def restore(conn: sqlite3.Connection, pid: int, qid: int, version: int) -> int:
@@ -103,6 +114,7 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     keywords = card_mod.load(conn, pid).get("keywords", [])
     vs = versions(conn, qid)
     current = vs[0] if vs else None
+    last_draft = next((x for x in vs if x["kind"] == "AI 초안"), None)
     linked = set(current["experience_ids"]) if current else set()
     exps = [dict(r) for r in conn.execute(
         "SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed' ORDER BY id")]
@@ -121,7 +133,7 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
            LEFT JOIN questions qq ON qq.origin = 'essay' AND qq.origin_id = g.id
            LEFT JOIN experiences e ON e.id = g.experience_id WHERE g.essay_question_id = ? ORDER BY g.id""", (qid,))]
     from app.services.postings.draft import gap_status
-    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "plan": plan,
+    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
             "gaps": gaps, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
             "rules": (rl := rules.get_rules(conn, pid)),

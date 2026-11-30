@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 
+from app.services.clock import local
 from app.services.llm.client import complete_json, pick_provider
 
 VERSION = "digest-v1"
@@ -119,7 +120,7 @@ def get(conn: sqlite3.Connection, exp_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
     if not r or not row:
         return None
-    return {"data": json.loads(r[1]), "stale": r[0] != card_hash(row), "at": r[2][:16]}
+    return {"data": json.loads(r[1]), "stale": r[0] != card_hash(row), "at": local(r[2])}
 
 
 # AI 없이 보여 줄 때 --------------------------------------------------------

@@ -235,6 +235,7 @@
         <h2 class="card__title">내 자료 {{ o.total }}개{% if o.skipped %} <span class="muted small">뺀 파일 {{ o.skipped }}개</span>{% endif %} {{ tip("필요 없는 파일은 눌러서 「이 파일 통째로 빼기」를 누르면 AI에 안 보내요. 원본은 그대로예요.") }}</h2>
         {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" data-toggle="files">전체 보기</button>{% endif %}
       </div>
+      {% if o.files|length > 8 %}<div class="find"><input class="input input--sm" type="search" data-find="#files" data-find-item="li" data-find-count="#files-n" placeholder="파일 이름·폴더로 찾기 (예: 인턴, 확인)" aria-label="자료 찾기"><span class="find__n" id="files-n"></span></div>{% endif %}
       <ul class="rows{% if o.files|length > 6 %} is-collapsed{% endif %}" data-collapse id="files">
         {% for f in o.files %}
         <li>
@@ -325,7 +326,7 @@
   const LABEL = {{ WATCH|tojson }};
   const version = {{ watch.version }};
   const badge = document.getElementById("watch");
-  const typing = () => [...document.querySelectorAll("textarea, input[name=title]")].some(el => el.value.trim());
+  const typing = () => [...document.querySelectorAll("textarea, input[name=title], input[type=search]")].some(el => el.value.trim());
   setInterval(async () => {
     try {
       const s = await (await fetch("/materials/status")).json();

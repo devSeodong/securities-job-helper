@@ -170,6 +170,22 @@ def short_period(text: str | None) -> str:
 templates.env.filters["short_period"] = short_period
 
 
+def _local(s, fmt="%Y-%m-%d %H:%M"):
+    from app.services.clock import local
+    return local(s, fmt)
+
+
+templates.env.filters["local"] = _local
+
+
+def _when(s):
+    from app.services.clock import when
+    return when(s)
+
+
+templates.env.filters["when"] = _when
+
+
 def _static_version() -> str:
     """app.css 가 바뀌면 주소도 바뀌게(?v=…) 해서 브라우저에 남은 옛 스타일을 안 쓰게 한다."""
     import hashlib
