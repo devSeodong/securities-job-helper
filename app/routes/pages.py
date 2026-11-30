@@ -25,6 +25,21 @@ def ai_usage(request) -> str:
 
 templates.env.globals["ai_usage"] = ai_usage
 
+THEMES = ("system", "light", "dark")
+
+
+def ui_theme(request) -> str:
+    """화면 밝기: 시스템 따라 · 밝게 · 어둡게(설정 ui.theme)."""
+    try:
+        from app.db.settings import get_setting
+        t = get_setting(request.app.state.db, "ui.theme")
+        return t if t in THEMES else "system"
+    except Exception:
+        return "system"
+
+
+templates.env.globals["ui_theme"] = ui_theme
+
 
 def short_period(text: str | None) -> str:
     """카드용 짧은 기간. 괄호 속 설명을 빼고 2024.07.05 → 2024.07 처럼 날짜를 줄인다."""

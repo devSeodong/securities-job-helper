@@ -181,6 +181,15 @@ def budget(request: Request, monthly_calls: int = Form(300), max_tokens: int = F
     return _flash(request, "AI 사용 한도를 저장했어요.")
 
 
+@router.post("/settings/theme")
+def theme(request: Request, theme: str = Form("system")):
+    from app.routes.pages import THEMES
+    conn = request.app.state.db
+    set_setting(conn, "ui.theme", theme if theme in THEMES else "system")
+    conn.commit()
+    return _flash(request, {"light": "밝은 화면으로 바꿨어요.", "dark": "어두운 화면으로 바꿨어요."}.get(theme, "화면 밝기를 컴퓨터 설정에 맞췄어요."))
+
+
 @router.post("/settings/review-ai")
 def review_ai(request: Request, provider: str = Form("")):
     conn = request.app.state.db
