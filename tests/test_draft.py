@@ -26,7 +26,8 @@ class DraftLLM:
         if "어떤 경험 카드를 쓸지" in prompt:
             e = {t.strip(): i for i, t in re.findall(r"^E(\d+) \| ([^|]+?) \|", prompt, re.M)}
             out = {"assign": [{"no": 1, "exps": [], "why": "지원 동기 문항"},
-                              {"no": 2, "exps": ["E" + e["투자동아리 기업분석"], "E999"], "why": "숫자 성과가 있는 경험"}]}
+                              {"no": 2, "exps": [{"id": "E" + e["투자동아리 기업분석"], "why": "보고서 성과를 숫자로 보여 줌"}, "E999"],
+                               "why": "숫자 성과가 있는 경험"}]}
         elif "답: 40명" in prompt:
             out = {"sentences": [{"text": "투자동아리에서 밸류에이션 보고서를 맡았습니다.", "src": ["E1.role"]},
                                  {"text": "보고서는 동아리원 40명이 함께 보는 대표 자료가 되었습니다.", "src": ["A1"]}], "gaps": []}
@@ -55,6 +56,19 @@ def test_plan_assigns_and_drops_unknown_ids(db, posting):
     pid, q2 = posting
     out = draft.plan(db, pid, DraftLLM())
     assert out[q2]["experience_ids"] == [1] and "숫자" in out[q2]["reason"]
+    assert out[q2]["why"] == {"1": "보고서 성과를 숫자로 보여 줌"}                  # 경험마다 짧은 까닭
+
+
+def test_plan_reason_sits_under_each_experience(client):
+    # 고른 까닭은 ? 툴팁에 긴 글로 두지 않고, 쓸 경험 목록의 그 경험 밑에 한 줄로
+    db = client.app.state.db
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 채용 " * 10, provider=CardLLM())
+    db.execute("INSERT INTO experiences(id, title, role, card_text) VALUES (1, '투자동아리 기업분석', '밸류에이션 담당', '역할: 밸류에이션 담당')")
+    db.commit()
+    q2 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+    draft.plan(db, pid, DraftLLM())
+    page = client.get(f"/postings/{pid}/essays/{q2}").text
+    assert "AI가 고른 까닭 · 보고서 성과를 숫자로 보여 줌" in page and "고른 까닭: " not in page
 
 
 def test_draft_gaps_flags_and_questions(db, posting):

@@ -118,13 +118,15 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     linked = set(current["experience_ids"]) if current else set()
     exps = [dict(r) for r in conn.execute(
         "SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed' ORDER BY id")]
-    pl = conn.execute("SELECT experience_ids_json, reason FROM essay_plans WHERE essay_question_id = ?", (qid,)).fetchone()
-    plan = {"experience_ids": json.loads(pl[0]), "reason": pl[1]} if pl else None
+    pl = conn.execute("SELECT experience_ids_json, reason, exp_reasons_json FROM essay_plans WHERE essay_question_id = ?",
+                      (qid,)).fetchone()
+    plan = {"experience_ids": json.loads(pl[0]), "reason": pl[1], "why": json.loads(pl[2] or "{}")} if pl else None
     sug = set(plan["experience_ids"]) if plan else {s["id"] for s in suggest(conn, q["text"], keywords)}
     for e in exps:
         e["tags"] = json.loads(e.pop("tags_json") or "[]")
         e["linked"] = e["id"] in linked
         e["suggested"] = e["id"] in sug
+        e["why"] = (plan or {}).get("why", {}).get(str(e["id"]), "")
     exps.sort(key=lambda e: (not e["linked"], not e["suggested"], e["id"]))
     others = [dict(r) for r in conn.execute(
         "SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]

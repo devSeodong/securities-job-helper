@@ -412,7 +412,8 @@ a.btn { text-decoration: none; }
 .rv .btn--block { margin-top: 14px; }
 .qs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .qs li { display: flex; gap: 12px; }
-.qs b { color: var(--t-blue); }
+.qs li > span { flex: 1; min-width: 0; }
+.qs b { color: var(--t-blue); flex: none; min-width: 26px; white-space: nowrap; }
 .toast--warn { background: var(--t-orange-weak); color: var(--t-orange); }
 .md p, .md ul, .md ol { margin: 0 0 6px; } .md ul, .md ol { padding-left: 18px; } .md code { background: var(--t-gray100); padding: 0 4px; border-radius: 4px; }
 @media (max-width: 1100px) { .arena, .result { grid-template-columns: 1fr; } .panels { grid-template-columns: 1fr; } .stat-cards { grid-template-columns: repeat(2, 1fr); } }
@@ -1176,17 +1177,16 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 
 /* 목록 찾기(app.js data-find): 맞지 않는 줄·빈 묶음은 숨기고, 찾는 동안엔 접힌 목록도 다 펼친다 */
 .is-nofind { display: none !important; }
-.find { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; width: 240px; max-width: 100%; padding: 6px 2px; border-bottom: 1px solid var(--t-line2); color: var(--t-gray500); font-size: 14px; }
-.find:focus-within { border-bottom-color: var(--t-gray900); color: var(--t-gray900); }
-.find svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.find { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; width: 260px; max-width: 100%; padding: 8px 12px; background: var(--t-white); border: 1px solid var(--t-gray400); border-radius: 6px; color: var(--t-gray900); font-size: 14px; }
+.find:focus-within { border-color: var(--t-gray900); box-shadow: 0 0 0 3px color-mix(in srgb, var(--t-gray900) 10%, transparent); }
+.find svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .find input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--t-gray900); padding: 0; outline: none; }
-.find input::placeholder { color: var(--t-gray500); }
-.find__n { color: var(--t-gray500); font-size: 12px; white-space: nowrap; }
+.find input::placeholder { color: var(--t-gray600); }
+.find__n { color: var(--t-blue); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .find__n:empty { display: none; }
-.xfilter .find { align-self: center; border-bottom: 0; }
-.ltools { display: flex; align-items: center; gap: 12px; margin: 24px 0 0; padding-bottom: 4px; border-bottom: 1px solid var(--t-line); color: var(--t-gray600); font-size: 14px; }
-.ltools .find { border-bottom: 0; }
-.rside .find { width: 100%; margin: 0 0 8px; }
+.xfilter .find { align-self: center; margin-bottom: 6px; }
+.ltools { display: flex; align-items: center; gap: 12px; margin: 24px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--t-line); color: var(--t-gray600); font-size: 14px; }
+.rside .find { width: 100%; margin: 0 0 10px; }
 .card__tools { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
 .find-none { margin: 12px 0; }
 .is-finding .find-off { display: none !important; }
@@ -1216,3 +1216,25 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .ans-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ans-meta { color: var(--t-gray600); font-size: 13px; }
 .ans-meta b { color: var(--t-gray900); font-weight: 600; }
+.exp-pick__why { display: block; margin: 2px 0; font-size: 13px; color: var(--t-blue); }
+
+/* 15인 심사 카드: 편집기 오른쪽 맨 위(스크롤 없이 보이는 자리), 진한 바탕으로 눈에 띄게. 숫자 넷(남은·고친·풀림·그대로) + 정리한 비율 막대 */
+.pcard { background: var(--t-ink); color: var(--t-on-ink); border-color: var(--t-ink); }
+.pcard__head { display: flex; align-items: center; gap: 12px; }
+.pcard__mark { flex: none; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: var(--t-on-ink); color: var(--t-ink); letter-spacing: -0.5px; }
+.pcard__title h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.pcard__title small { display: block; margin-top: 2px; font-size: 13px; opacity: .72; }
+.pcard__nums { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; margin: 18px 0 12px; }
+.pcard__nums div { border-top: 1px solid color-mix(in srgb, var(--t-on-ink) 22%, transparent); padding-top: 8px; }
+.pcard__nums b { display: block; font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -0.5px; }
+.pcard__nums span { font-size: 13px; opacity: .72; }
+
+.pcard__bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--t-on-ink) 18%, transparent); overflow: hidden; }
+.pcard__bar i { display: block; height: 100%; background: var(--t-on-ink); }
+.pcard__say { margin: 12px 0 14px; font-size: 14px; line-height: 1.55; opacity: .9; }
+.pcard__btns { display: flex; flex-direction: column; gap: 8px; }
+.pcard .btn { width: 100%; font-size: 15px; padding: 12px 16px; }
+.pcard .btn--primary { background: var(--t-on-ink); color: var(--t-ink); }
+.pcard .btn--white { background: transparent; color: var(--t-on-ink); border: 1px solid color-mix(in srgb, var(--t-on-ink) 40%, transparent); }
+.pcard__nums .is-left b { color: #f0a35e; }
+:root[data-theme="dark"] .pcard__nums .is-left b { color: #b4560b; }
