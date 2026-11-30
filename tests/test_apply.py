@@ -98,10 +98,9 @@ def _seed(db):
     db.execute("INSERT INTO essay_questions(id, posting_id, no, text, char_limit) VALUES (11, 1, 1, '우리 회사에 지원한 동기를 구체적으로 작성해 주세요', 1000)")
     db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)",
                    [("name", FAKE_NAME), ("phone", FAKE_PHONE), ("email", FAKE_EMAIL), ("birth", "1999.01.05")])
-    from app.db.settings import set_setting
-    set_setting(db, "profile.credentials", {"hash": "x", "version": "v", "langs": [], "certs": [
-        {"name": "투자자산운용사", "issuer": "금융투자협회", "date": "2024-05"},
-        {"name": "SQLD", "issuer": "한국데이터산업진흥원", "date": "2025-12-12"}]})
+    from app.services.ledger import items as ledger_items   # 자격증은 중심 장부 줄에서
+    ledger_items.add(db, "자격증", {"자격증명": "투자자산운용사", "발급기관": "금융투자협회", "취득일": "2024-05"})
+    ledger_items.add(db, "자격증", {"자격증명": "SQLD", "발급기관": "한국데이터산업진흥원", "취득일": "2025-12-12"})
     db.commit()
     essays.save(db, 1, 11, "증권사의 IB 업무를 배우고 싶어 지원했습니다.", [])
 

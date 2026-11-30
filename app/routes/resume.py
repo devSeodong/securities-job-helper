@@ -30,16 +30,35 @@ def resume_page(request: Request):
         "total": sum(len(g["filled"]) + len(g["empty"]) for g in groups),
         "cov": resume.coverage(conn), "stale": resume.stale(conn),
         "answers": left, "paras": resume.paragraphs(conn),
-        "built": bool(conn.execute("SELECT 1 FROM settings WHERE key = 'resume.hash'").fetchone()),
+        "built": resume.built(conn), "calls": _calls(conn),
     })
+
+
+def _calls(conn) -> int:
+    """「장부 새로 정리」가 부를 AI 횟수 어림."""
+    from app.services.ledger import update as ledger
+    if resume.built(conn):
+        return len(ledger.batches(ledger.pending_paragraphs(conn)))
+    total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
+                         "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
+    return max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
 
 
 @router.post("/resume/build")
 def build(request: Request):
-    """경험 카드를 표준표로 나눈다(대분류 가르기 1번 + 대분류마다 1번). 뒤에서 돌린다."""
+    """중심 장부 정리: 안 읽은 문단(새 방식이면 모든 문단)을 장부 AI 가 표준표 줄·경험 카드로. 뒤에서 돌린다."""
     from app.services import jobs as bg
-    bg.start_for(request, "resume", "AI가 자료와 경험 카드를 이력서 항목으로 나누고 있어요", resume.build,
-                 hint="대분류마다 AI를 불러서 2~5분 걸려요", short="이력서 항목 정리하는 중")
+    bg.start_for(request, "resume", "AI가 자료를 읽어 장부(이력서 항목·경험 카드)를 정리하고 있어요", resume.build,
+                 hint="자료 양에 따라 몇 분에서 수십 분 걸려요", short="장부 정리하는 중")
+    return RedirectResponse("/resume", status_code=303)
+
+
+@router.post("/resume/rebuild")
+def rebuild(request: Request):
+    """처음부터 다시: 모든 문단을 새로 읽는다. 경험 카드와 내가 고친 줄은 그대로."""
+    from app.services import jobs as bg
+    bg.start_for(request, "resume", "AI가 자료를 처음부터 다시 읽어 장부를 정리하고 있어요", resume.rebuild,
+                 hint="자료 양에 따라 몇 분에서 수십 분 걸려요", short="장부 정리하는 중")
     return RedirectResponse("/resume", status_code=303)
 
 

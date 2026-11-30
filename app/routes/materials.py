@@ -57,14 +57,6 @@ def _decorate_files(files: list[dict], folder: str | None) -> list[dict]:
     return files
 
 
-def _cred_stale(conn) -> bool:
-    from app.services.profile import credentials
-    try:
-        return credentials.is_stale(conn)
-    except Exception:   # 화면은 이것 때문에 깨지지 않는다
-        return False
-
-
 def _page(request: Request, message: str | None = None, error: str | None = None) -> HTMLResponse:
     conn = request.app.state.db
     overview = materials_overview(conn)
@@ -102,7 +94,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
             "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
-            "open_questions": eq_open(conn), "cred_stale": _cred_stale(conn),
+            "open_questions": eq_open(conn),
             "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
         },
     )
@@ -184,25 +176,6 @@ def confirm_field(request: Request, field_id: int):
     except KeyError:
         request.app.state.flash = "이미 바뀐 항목이에요. 화면을 다시 확인해 주세요."
     return RedirectResponse("/materials", status_code=303)
-
-
-@router.post("/profile/credentials")
-def credentials_refresh(request: Request):
-    """자격·어학을 AI 1번으로 정리(바뀐 문단이 있을 때만). 뒤에서 돌린다."""
-    from app.services import jobs as bg
-    from app.services.profile import credentials
-
-    def work(conn):
-        r = credentials.refresh(conn, force=False)
-        if not r:
-            return "자격증·어학이 나오는 문단이 없어요."
-        from app.services.questions.experience import sync
-        sync(conn)
-        return f"자격증 {len(r['certs'])}개, 어학 {len(r['langs'])}개로 정리했어요."
-
-    bg.start_for(request, "credentials", "AI가 자격증·어학을 정리하고 있어요", work, hint="보통 15~30초 걸려요",
-                 short="자격·어학 정리하는 중")
-    return RedirectResponse("/materials#profile", status_code=303)
 
 
 @router.post("/profile/{key}/edit")

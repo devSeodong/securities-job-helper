@@ -2,8 +2,8 @@
 
 - 있는 내용만 채우고 없는 칸은 비워 둔다. 지어내지 않는다.
 - 기본 정보에서 바로 아는 칸(이름·학교·자격증·병역 …)은 앱이 옮긴다(source='auto', AI 없음).
-- 경험 카드(가린 글)는 AI 가 대분류로 먼저 가르고(1번), 대분류마다 묶음·칸으로 나눠 담는다(대분류당 1번).
-- 어느 묶음에도 안 들어간 경험 카드는 앱이 「추가 경험」으로 옮긴다. 그래서 장부에서 빠지는 경험이 없다.
+- 이 표가 곧 중심 장부의 줄이다. 장부 AI(ledger.update)가 문단을 읽고 줄을 바로 쓴다. 이력서만의 AI 는 없다.
+- 묶음을 못 받은 경험 카드는 앱이 「추가 경험」으로 옮긴다(ledger.items.place_orphans). 그래서 빠지는 경험이 없다.
 - 동생이 고친 줄은 source='user', 지운 줄은 'hidden' 으로 남고 다시 정리해도 덮지 않는다.
 - 직접 적는 대분류(우대사항·희망 조건·추천인·증빙서류)는 AI 에 보내지도, AI 가 채우지도 않는다.
 지원서 채우기(`apply.web`)·양식 채우기는 `key_for` 로 칸을 「r.묶음.번호.칸」에 맞추고 `value` 로 꺼낸다.
@@ -11,18 +11,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sqlite3
 
 from app.db.settings import get_setting, set_setting
-from app.services.llm.client import LLMError, complete_json, pick_provider
-from app.services.profile.resume_catalog import (END_COLS, GROUPS, SECTIONS, START_COLS, ai_groups, col_for, norm,
+from app.services.llm.client import LLMError
+from app.services.profile.resume_catalog import (END_COLS, GROUPS, SECTIONS, START_COLS, col_for, norm,
                                                  sections_of)
 
-VERSION = "resume-v3"   # 프롬프트를 바꾸면 올린다
-MAX_CARDS = 80
+MAX_CARDS = 2000
 EXTRA = "추가 경험"
 
 
@@ -209,9 +207,13 @@ def refresh_auto(conn: sqlite3.Connection) -> None:
                                      "입학일": one("admission"), "졸업일": one("graduation"),
                                      "졸업구분": one("grad_status"), "평점": gpa, "만점": gmax}]
              if one("school") else [])
-    cred = credentials.all_items(conn) or {}
-    certs = cred.get("certs") or [json.loads(x) for x in prof.get("cert", [])]
-    langs = cred.get("langs") or [json.loads(x) for x in prof.get("lang", [])]
+    # 자격·어학 줄은 장부 AI 가 쓴다. 여기서는 질문 답, 그리고 장부 줄이 아직 없을 때만 규칙으로 뽑은 값
+    user = credentials.user_items(conn)
+    has = lambda secs: conn.execute(   # noqa: E731
+        f"SELECT 1 FROM resume_items WHERE source IN ('ai', 'user') AND section IN ({','.join('?' * len(secs))}) LIMIT 1",
+        secs).fetchone()
+    certs = ([] if has(credentials.CERT_SECTIONS) else [json.loads(x) for x in prof.get("cert", [])]) + user["certs"]
+    langs = ([] if has(("공인외국어시험",)) else [json.loads(x) for x in prof.get("lang", [])]) + user["langs"]
     _replace(conn, "자격증", "auto", [{"자격증명": c.get("name"), "발급기관": c.get("issuer"), "취득일": c.get("date"),
                                     "등록번호": c.get("no"), "등급": c.get("grade")} for c in certs])
     _replace(conn, "공인외국어시험", "auto", [{"시험명": x.get("test"), "점수": x.get("score"), "취득일": x.get("date")}
@@ -226,215 +228,63 @@ def refresh_auto(conn: sqlite3.Connection) -> None:
 def _cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT id, title, period, role, situation, action, result, metrics, category FROM experiences "
-        "WHERE status = 'ok' ORDER BY id LIMIT ?", (MAX_CARDS,)).fetchall()
-
-
-def input_hash(conn: sqlite3.Connection) -> str:
-    h = hashlib.sha256(VERSION.encode())
-    h.update("\n".join(h_ for h_, _ in _profile_paras(conn)).encode())
-    for r in _cards(conn):
-        h.update(json.dumps([r[k] for k in r.keys()], ensure_ascii=False).encode())
-    return h.hexdigest()
+        "WHERE status != 'removed' ORDER BY id LIMIT ?", (MAX_CARDS,)).fetchall()
 
 
 def stale(conn: sqlite3.Connection) -> bool:
-    """경험 카드가 있고, 마지막으로 정리한 뒤 바뀌었으면 True."""
-    return bool(_cards(conn)) and get_setting(conn, "resume.hash") != input_hash(conn)
+    """장부를 새 방식으로 다시 읽어야 하거나 아직 안 읽은 문단이 있으면 True."""
+    from app.services.ledger import update as ledger
+    return not built(conn) or bool(ledger.pending_paragraphs(conn))
 
 
-def _card_line(r, full: bool) -> str:
-    base = f"E{r['id']} [{r['category'] or '분류 전'}] {r['title']} / 기간: {r['period'] or ''} / 역할: {(r['role'] or '')[:100]}"
-    if not full:
-        return base
-    return (base + f" / 상황: {(r['situation'] or '')[:300]} / 한 일: {(r['action'] or '')[:500]}"
-            f" / 결과: {(r['result'] or '')[:300]} / 숫자: {(r['metrics'] or '')[:150]}")
-
-
-ROUTE_PROMPT = """아래 경험 카드마다 이력서의 어느 대분류에 들어갈 내용이 있는지 골라 줘. 한 카드가 여러 대분류에 들어갈 수 있어.
-대분류: {groups}
-카드:
-{cards}
-JSON 하나만 답해: {{"E1": ["경력사항", "업무성과·경력기술"], "E2": []}}"""
-
-GROUP_PROMPT = """아래는 지원자의 경험 카드야. 이력서의 「{group}」 대분류 묶음·칸에 나눠 담아 줘.
-- 카드에 있는 내용만. 없는 칸은 빈 문자열로 두고 지어내지 마.
-- 날짜는 YYYY-MM(일까지 있으면 YYYY-MM-DD).
-- 한 카드가 여러 묶음에 들어갈 수 있어. 이 대분류에 안 맞는 카드는 빼.
-- 각 줄에 card(카드 번호 숫자)를 적어.
-묶음과 칸:
-{schema}
-카드:
-{cards}
-JSON 하나만 답해: {{"묶음 이름": [{{"card": 1, "칸 이름": "값"}}]}}"""
-
-
-# 학력·자격·어학·병역처럼 경험 카드가 아니라 이력서 원문에 있는 칸(계열·소재지·주야 …)은 원문 문단(가린 글)으로 채운다
-PROFILE_SECTIONS = ["기본정보", "취미", "특기", "병역사항", "취업자격"] + [
-    s.key for g in ("학력사항", "자격증·면허·공인시험", "어학·외국어·해외경험") for s in sections_of(g)]
-PROFILE_DROP = re.compile(r"사진|주민|휴대|전화|이메일|주소|연락")   # 가린 글이라도 이 칸은 묻지 않는다
-PROFILE_HINT = re.compile(
-    r"고등학교|고교|대학교|대학원|학과|전공|계열|학점|평점|졸업|입학|편입|복수|부전공|주간|야간|본교|분교|캠퍼스|검정고시|장학|"
-    r"병역|군필|전역|병장|육군|해군|공군|면제|자격|면허|기사|기능사|어학|외국어|TOEIC|토익|OPIc|오픽|TOEFL|TEPS|JLPT|HSK|"
-    r"유학|연수|교환학생|워킹홀리데이|영문|한자|생년|국적|취미|특기", re.I)
-PROFILE_CHARS = 12000   # 한 번에 보내는 글자(넘으면 나눠 보낸다)
-
-PROFILE_PROMPT = """아래는 취업 준비생 자료 중 경험 장부가 「경험이 아님」으로 판정한 문단이야(개인 연락처는 가려 있어).
-이 가운데 인적사항·학력·병역·자격·어학처럼 이력서 칸에 들어갈 본인 정보를 묶음·칸에 담아 줘.
-- 자료에 있는 내용만. 없는 칸은 빈 문자열로 두고 지어내지 마. 계열(인문·자연·상경 …)·소재지·주야구분처럼 적혀 있으면 꼭 옮겨.
-- 날짜는 YYYY-MM(일까지 있으면 YYYY-MM-DD).
-- 같은 학교·자격이 여러 번 나오면 한 줄로 합쳐. 학교명·자격명은 자료에 쓰인 그대로.
-- 회사·공고 안내 글, 표 머리글, 지원 동의 안내는 빼.
-- used 에는 이력서 칸에 옮긴 내용이 있는 문단 번호를 모두 적어.
-묶음과 칸:
-{schema}
-문단:
-{paras}
-JSON 하나만 답해: {{"rows": {{"묶음 이름": [{{"칸 이름": "값"}}]}}, "used": ["p1"]}}"""
-
-
-def _profile_paras(conn: sqlite3.Connection) -> list[tuple[str, str]]:
-    """(문단 해시, 가린 글). 경험 장부가 「경험 아님」으로 판정한 문단 전부. 장부를 아직 안 돌렸으면 낱말로 고른 문단."""
-    judged = conn.execute("SELECT 1 FROM para_verdicts LIMIT 1").fetchone()
-    q = """SELECT DISTINCT c.text_hash, c.text_clean FROM chunks c JOIN source_files f ON f.id = c.file_id
-             {join} WHERE f.dup_of_id IS NULL AND f.skip = 0 AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))
-             {cond} ORDER BY f.path, c.para_idx"""
-    if judged:
-        rows = conn.execute(q.format(join="JOIN para_verdicts v ON v.text_hash = c.text_hash", cond="AND v.verdict = 'none'"))
-    else:
-        rows = conn.execute(q.format(join="", cond=""))
-    seen, out = set(), []
-    for h, t in rows:
-        t = (t or "").strip()
-        if not t or h in seen or (not judged and not PROFILE_HINT.search(t)):
-            continue
-        seen.add(h)
-        out.append((h, t[:800]))
-    return out
-
-
-def _profile_schema() -> str:
-    return "\n".join(f"- {k}: {'·'.join(c for c in cols(k) if not PROFILE_DROP.search(c))}" for k in PROFILE_SECTIONS)
-
-
-def _profile_rows(conn: sqlite3.Connection, provider) -> dict[str, list[dict]]:
-    """경험이 아닌 문단 → 인적사항·학력·병역·자격·어학 줄. PROFILE_CHARS 씩 나눠 보낸다. 옮긴 문단은 resume.profile_used."""
-    paras = _profile_paras(conn)
-    batches, cur, size = [], [], 0
-    for h, t in paras:
-        if cur and size + len(t) > PROFILE_CHARS:
-            batches.append(cur)
-            cur, size = [], 0
-        cur.append((h, t))
-        size += len(t)
-    if cur:
-        batches.append(cur)
-    out: dict[str, list[dict]] = {}
-    used: set[str] = set()
-    for batch in batches:
-        data = complete_json(conn, provider, "resume_profile", VERSION, PROFILE_PROMPT.format(
-            schema=_profile_schema(), paras="\n".join(f"[p{i}] {t}" for i, (_, t) in enumerate(batch, 1))))
-        if not isinstance(data, dict):
-            continue
-        rows = data.get("rows") if isinstance(data.get("rows"), dict) else data
-        for p in data.get("used") or []:
-            m = re.match(r"p?(\d+)$", str(p).strip())
-            if m and 0 < int(m.group(1)) <= len(batch):
-                used.add(batch[int(m.group(1)) - 1][0])
-        for sec, lst in rows.items():
-            if sec not in PROFILE_SECTIONS or not isinstance(lst, list):
-                continue
-            for it in lst:
-                if isinstance(it, dict):
-                    row = {c: it.get(c, "") for c in cols(sec) if not PROFILE_DROP.search(c)}
-                    if any(str(v).strip() for v in row.values()):
-                        out.setdefault(sec, []).append(row)
-    set_setting(conn, "resume.profile_used", sorted(used))
-    return out
+def built(conn: sqlite3.Connection) -> bool:
+    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    return get_setting(conn, "ledger.version") == LEDGER_VERSION
 
 
 def paragraphs(conn: sqlite3.Connection) -> dict:
-    """화면용: 자료의 문단이 어디로 갔는지. 경험 카드 근거 · 이력서 정보 · 그 밖(안내문 등) · 아직 판정 전."""
+    """자료 문단이 장부의 어디로 갔는지: 경험 카드 · 이력서 정보(칸 줄) · 그 밖 · 아직 안 읽음."""
     c = dict(conn.execute(
-        """SELECT COALESCE(v.verdict, 'pending'), COUNT(DISTINCT c.text_hash) FROM chunks c
-             JOIN source_files f ON f.id = c.file_id LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
+        """SELECT CASE WHEN v.text_hash IS NULL THEN 'pending'
+                       WHEN v.verdict = 'evidence' AND v.experience_id IS NOT NULL THEN 'evidence'
+                       WHEN v.verdict = 'evidence' THEN 'profile' ELSE v.verdict END, COUNT(DISTINCT c.text_hash)
+             FROM chunks c JOIN source_files f ON f.id = c.file_id
+             LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
             WHERE f.dup_of_id IS NULL AND f.skip = 0 AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))
             GROUP BY 1""").fetchall())
-    used = len(get_setting(conn, "resume.profile_used") or [])
-    none = c.get("none", 0)
-    return {"total": sum(c.values()), "evidence": c.get("evidence", 0), "profile": min(used, none),
-            "other": max(none - used, 0), "pending": c.get("pending", 0) + c.get("unclassified", 0)}
-
-
-def _card_id(v, ids: set[int]) -> int | None:
-    try:
-        n = int(re.sub(r"\D", "", str(v or "")) or 0)
-    except ValueError:
-        return None
-    return n if n in ids else None
+    return {"total": sum(c.values()), "evidence": c.get("evidence", 0), "profile": c.get("profile", 0),
+            "other": c.get("none", 0), "pending": c.get("pending", 0) + c.get("unclassified", 0)}
 
 
 def build(conn: sqlite3.Connection, provider=None) -> str:
-    """경험 카드를 표준표로 나눠 담는다. 같은 카드면 캐시로 AI 를 다시 부르지 않는다."""
-    refresh_auto(conn)   # 여기서 commit 한다. AI 를 부르는 몇 분 동안 쓰기 잠금을 쥐지 않게 쓰기는 맨 끝에 한 번에
-    rows = _cards(conn)
-    if not rows and not _profile_paras(conn):
-        return "경험 카드가 아직 없어요. 「내 경험」에서 경험 장부를 먼저 만들어 주세요."
-    provider = provider or pick_provider(conn, "resume")
-    prof = _profile_rows(conn, provider)
-    ids = {r["id"] for r in rows}
-    groups = [g for g in ai_groups() if g != EXTRA]
-    route = complete_json(conn, provider, "resume_route", VERSION, ROUTE_PROMPT.format(
-        groups=", ".join(groups), cards="\n".join(_card_line(r, False) for r in rows))) if rows else {}
-    by_group: dict[str, list] = {g: [] for g in groups}
-    for k, gs in (route.items() if isinstance(route, dict) else []):
-        cid = _card_id(k, ids)
-        for g in gs if cid and isinstance(gs, list) else []:
-            if g in by_group:
-                by_group[g].append(cid)
-    placed: set[int] = set()
-    n = 0
-    results: list[tuple[str, list[dict]]] = []
-    for g in groups:
-        secs = sections_of(g)
-        got: dict[str, list[dict]] = {s.key: [] for s in secs}
-        cards = [r for r in rows if r["id"] in by_group[g]]
-        if cards:
-            schema = "\n".join(f"- {s.key}: {'·'.join(s.cols)}" for s in secs)
-            data = complete_json(conn, provider, "resume", VERSION, GROUP_PROMPT.format(
-                group=g, schema=schema, cards="\n".join(_card_line(r, True) for r in cards)))
-            for sec, lst in (data.items() if isinstance(data, dict) else []):
-                if sec not in got or not isinstance(lst, list):
-                    continue
-                for it in lst:
-                    if not isinstance(it, dict):
-                        continue
-                    exp = _card_id(it.get("card"), ids)
-                    row = {c: it.get(c, "") for c in cols(sec)}
-                    if any(str(v).strip() for v in row.values()):
-                        got[sec].append(row | {"_exp": exp})
-                        if exp:
-                            placed.add(exp)
-        for sec in got:   # 원문에서 찾은 학력·자격·어학 줄도 같은 묶음에(같은 학교·자격이면 화면에서 한 줄로 합친다)
-            got[sec] += prof.pop(sec, [])
-        results += got.items()
-        n += sum(len(lst) for lst in got.values())
-    results += prof.items()   # 경험 카드 대분류에 없는 묶음(기본정보·병역사항 …)
-    n += sum(len(v) for v in prof.values())
-    for sec, lst in results:
-        _replace(conn, sec, "ai", lst)
-    # 어느 묶음에도 안 들어간 카드는 추가 경험으로(누락 0). 동생이 고친 줄에 이미 있는 카드도 들어간 것으로 본다
-    placed |= {r[0] for r in conn.execute("SELECT DISTINCT exp_id FROM resume_items WHERE exp_id IS NOT NULL "
-                                          "AND source IN ('user', 'hidden')")}
-    extra = [{"경험명": r["title"], "유형": r["category"] or "", "시작일": "", "종료일": "", "기관": "",
-              "역할": (r["role"] or "")[:200], "내용": (r["action"] or r["situation"] or "")[:400],
-              "성과": (r["result"] or "")[:300], "_exp": r["id"]} for r in rows if r["id"] not in placed]
-    for e, r in zip(extra, [r for r in rows if r["id"] not in placed]):
-        e["시작일"], e["종료일"] = _split_period(r["period"] or "")
-    _replace(conn, EXTRA, "ai", extra)
-    set_setting(conn, "resume.hash", input_hash(conn))
+    """장부 다시 정리: 모든 문단을 새로 읽어 표준표 줄·경험 카드를 채운다(경험 카드·내가 고친 줄은 그대로).
+    이력서 항목만의 AI 는 없다. 장부가 곧 이력서 항목이다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.ledger import update as ledger
+    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    refresh_auto(conn)
+    if not built(conn) and get_setting(conn, "ledger.reset_for") != LEDGER_VERSION:   # 새 방식으로 처음 한 번만 지운다
+        ledger_items.reset(conn)
+        set_setting(conn, "ledger.reset_for", LEDGER_VERSION)
+    s = ledger.update_ledger(conn, provider)
+    if s.error:
+        return s.error
+    ledger_items.place_orphans(conn)
+    ledger_items.sync_categories(conn)
+    if not ledger.pending_paragraphs(conn):
+        set_setting(conn, "ledger.version", LEDGER_VERSION)
     conn.commit()
-    msg = f"경험 카드 {len(rows)}개를 이력서 항목 {n}줄로 정리했어요."
-    return msg + (f" 어느 묶음에도 안 맞는 {len(extra)}개는 「추가 경험」에 넣었어요." if extra else "")
+    return f"자료 문단 {s.classified:,}개를 장부에 정리했어요. 새 경험 {s.new_experiences}개, 이력서 줄 {s.items}개를 채웠어요."
+
+
+def rebuild(conn: sqlite3.Connection, provider=None) -> str:
+    """처음부터 다시: 판정을 지우고 모든 문단을 다시 읽는다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    ledger_items.reset(conn)
+    set_setting(conn, "ledger.version", "")
+    set_setting(conn, "ledger.reset_for", LEDGER_VERSION)
+    return build(conn, provider)
 
 
 def _split_period(p: str) -> tuple[str, str]:

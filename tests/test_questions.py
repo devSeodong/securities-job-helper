@@ -135,9 +135,8 @@ def test_card_form_saves_some_and_moves_on(client):
 
 
 def test_cert_date_question_filled_from_credentials(db):
-    from app.db.settings import set_setting
-    set_setting(db, "profile.credentials", {"hash": "x", "version": "v", "langs": [],
-                                            "certs": [{"name": "정보처리기사", "issuer": "", "date": "2024-09"}]})
+    from app.services.ledger import items as ledger_items
+    ledger_items.add(db, "자격증", {"자격증명": "정보처리기사", "취득일": "2024-09"})
     exp_id = add_exp(db, "자격증", ("각 자격증 취득 시기를 알려 주세요",))
     eq.sync(db)
     assert eq.board(db)["open"] == 0

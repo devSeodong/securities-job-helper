@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.services.llm.client import complete_json, pick_provider
 from app.services.llm.providers import LLMError, Provider
+from app.services.ledger import items as ledger_items
 from app.services.ledger.prompt import FIELDS, VERSION, build_prompt
 from app.services.profile import store as profile_store
 from app.services.refine.mask import mask_text
@@ -40,6 +41,7 @@ class LedgerSummary:
     classified: int = 0
     evidence: int = 0
     new_experiences: int = 0
+    items: int = 0
     conflicts: int = 0
     unclassified: int = 0
     error: str | None = None
@@ -91,7 +93,8 @@ def batches(paras: list[dict], limit: int = BATCH_TOKENS) -> list[list[dict]]:
 
 def experiences_for_prompt(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT id, title, period, role, result FROM experiences ORDER BY id"
+        "SELECT e.id, e.title, e.period, e.role, e.result, (SELECT section FROM resume_items i WHERE i.exp_id = e.id "
+        "AND i.source != 'hidden' ORDER BY i.id LIMIT 1) AS section FROM experiences e ORDER BY e.id"
     )]
 
 
@@ -189,54 +192,85 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
     by_ref = {p["p"]: p for p in paras}
     exps = experiences_for_prompt(conn)
     known_ids = {e["id"] for e in exps}
-    data = complete_json(conn, provider, "ledger", VERSION, build_prompt(exps, paras))
+    rows = ledger_items.summary_rows(conn)
+    known_items = {r["id"] for r in rows}
+    data = complete_json(conn, provider, "ledger", VERSION, build_prompt(exps, paras, rows))
     if not isinstance(data, dict):
         data = {}
     now = datetime.now().isoformat(timespec="seconds")
 
-    # 1) 새 경험
-    new_ids: dict[str, int] = {}
+    # 1) 새 줄: 이야기가 있으면 경험 카드 + 그 줄, 없으면 칸 줄만
+    new_refs: dict[str, tuple[int | None, int | None]] = {}   # N1 → (경험 id, 줄 id)
     for card in data.get("new") or []:
-        if not isinstance(card, dict) or not str(card.get("title") or "").strip():
+        if not isinstance(card, dict):
             continue
-        values = {k: _clean(card.get(k)) for k in CARD_FIELDS}
-        cur = conn.execute(
-            f"INSERT INTO experiences({', '.join(CARD_FIELDS)}, tags_json, missing_json, status, created_at, updated_at)"
-            f" VALUES ({', '.join('?' * len(CARD_FIELDS))}, ?, ?, 'ok', ?, ?)",
-            (*values.values(), _json_list(card.get("tags")), _json_list(card.get("missing")), now, now),
-        )
-        new_ids[str(card.get("ref") or f"N{len(new_ids) + 1}")] = cur.lastrowid
-        summary.new_experiences += 1
-        summary.touched.add(cur.lastrowid)
-        summary.new_ids.add(cur.lastrowid)
+        ref = str(card.get("ref") or f"N{len(new_refs) + 1}").strip()
+        section = _clean(card.get("section"))
+        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        story = card.get("story") if isinstance(card.get("story"), dict) else None
+        if story is None and _clean(card.get("title")):   # 예전 모양(카드 칸이 바로 있음)
+            story = card
+        exp_id = None
+        if story and _clean(story.get("title")):
+            values = {k: _clean(story.get(k)) for k in CARD_FIELDS}
+            exp_id = conn.execute(
+                f"INSERT INTO experiences({', '.join(CARD_FIELDS)}, tags_json, missing_json, status, category, created_at, updated_at)"
+                f" VALUES ({', '.join('?' * len(CARD_FIELDS))}, ?, ?, 'ok', ?, ?, ?)",
+                (*values.values(), _json_list(story.get("tags")), _json_list(story.get("missing")),
+                 ledger_items.category_of(section), now, now),
+            ).lastrowid
+            summary.new_experiences += 1
+            summary.touched.add(exp_id)
+            summary.new_ids.add(exp_id)
+            item_id = ledger_items.for_story(conn, exp_id, section, fields)
+        elif section in ledger_items.SECTIONS:
+            item_id = ledger_items.add(conn, section, fields)
+        else:
+            item_id = ledger_items.add(conn, ledger_items.EXTRA, fields | {"경험명": next(
+                (str(v) for v in fields.values() if v), "")}) if fields else None
+        if exp_id or item_id:
+            new_refs[ref] = (exp_id, item_id)
+            summary.items += 1
 
-    def resolve(ref) -> int | None:
-        if ref is None:
+    def resolve(ref) -> tuple[int | None, int | None] | None:
+        """E3 → (3, 그 줄), R5 → (None, 5), N1 → 새 줄. 알 수 없는 번호면 -1(다시 보낸다). null 이면 None."""
+        if ref is None or str(ref).strip().lower() in ("", "null", "none"):
             return None
         ref = str(ref).strip()
-        if ref in new_ids:
-            return new_ids[ref]
-        if ref[:1] in ("E", "e") and ref[1:].isdigit() and int(ref[1:]) in known_ids:
-            return int(ref[1:])
-        return -1  # 알 수 없는 번호 → 판정 안 된 것으로 본다
+        if ref in new_refs:
+            return new_refs[ref]
+        head, num = ref[:1].upper(), ref[1:]
+        if num.isdigit():
+            n = int(num)
+            if head == "E" and n in known_ids:
+                r = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (n,)).fetchone()
+                return (n, r[0] if r else None)
+            if head == "R" and n in known_items:
+                return (None, n)
+        return (-1, -1)
 
-    # 2) 문단 판정
+    # 2) 문단 판정: 어느 줄(경험 카드·칸 줄)의 근거인지
     answered: set[str] = set()
     for item in data.get("paragraphs") or []:
         if not isinstance(item, dict) or item.get("p") not in by_ref or item["p"] in answered:
             continue
-        exp_id = resolve(item.get("exp"))
-        if exp_id == -1:
+        target = resolve(item.get("to", item.get("exp")))
+        if target == (-1, -1):
             continue
         answered.add(item["p"])
         h = by_ref[item["p"]]["hash"]
-        if exp_id is None:
-            _set_verdict(conn, h, "none", None, _clean(item.get("why")) or "경험 아님", provider.name)
+        if target is None:
+            _set_verdict(conn, h, "none", None, _clean(item.get("why")) or "이력 아님", provider.name)
         else:
-            _set_verdict(conn, h, "evidence", exp_id, None, provider.name)
-            conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) VALUES (?, ?)", (exp_id, h))
+            exp_id, item_id = target
+            _set_verdict(conn, h, "evidence", exp_id, None, provider.name, item_id)
+            if exp_id:
+                conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) VALUES (?, ?)", (exp_id, h))
+                summary.touched.add(exp_id)
+            for t in [target] + [resolve(x) for x in (item.get("also") or []) if isinstance(item.get("also"), list)]:
+                if t and t != (-1, -1) and t[1]:
+                    ledger_items.link(conn, t[1], h)
             summary.evidence += 1
-            summary.touched.add(exp_id)
         summary.classified += 1
 
     for p in paras:  # 답에서 빠진 문단 → 다시 보낼 대상
@@ -247,15 +281,25 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
                 (p["hash"], provider.name),
             )
 
-    # 3) 이미 있는 경험에 새 사실·다른 값
+    # 3) 이미 있는 줄에 새 사실·다른 값
     for up in data.get("updates") or []:
         if not isinstance(up, dict):
             continue
-        exp_id = resolve(up.get("exp"))
-        if not exp_id or exp_id == -1:
+        target = resolve(up.get("to", up.get("exp")))
+        if not target or target == (-1, -1):
             continue
+        exp_id, item_id = target
+        fields = up.get("fields") if isinstance(up.get("fields"), dict) else {}
+        if exp_id is None:
+            if item_id and fields:
+                ledger_items.fill(conn, item_id, fields)
+                summary.items += 1
+            continue
+        section = _clean(up.get("section"))
+        if fields or section:
+            _story_section(conn, exp_id, section, fields)
         row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
-        for k, v in (up.get("add") or {}).items():
+        for k, v in (up.get("add") or {}).items() if isinstance(up.get("add"), dict) else []:
             v = _clean(v)
             if k not in CARD_FIELDS or not v:
                 continue
@@ -266,9 +310,9 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
                 merged = _append(row[k], v)
                 if merged != row[k]:
                     conn.execute(f"UPDATE experiences SET {k} = ?, updated_at = ? WHERE id = ?", (merged, now, exp_id))
-                row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
             elif row[k] != v:
                 summary.conflicts += _add_conflict(conn, exp_id, k, row[k], v, None)
+            row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
         for c in up.get("conflicts") or []:
             if isinstance(c, dict) and c.get("field") in CARD_FIELDS and _clean(c.get("new")):
                 h = by_ref.get(c.get("p"), {}).get("hash")
@@ -278,14 +322,28 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
 
     for exp_id in summary.touched:
         _rebuild_card(conn, exp_id)
+    ledger_items.place_orphans(conn)   # 줄 없는 경험 카드는 추가 경험으로(누락 0)
+    ledger_items.sync_categories(conn)
 
 
-def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | None, provider: str) -> None:
+def _story_section(conn, exp_id: int, section: str, fields: dict) -> None:
+    """경험 카드의 줄 묶음을 정한다. 추가 경험에 임시로 들어가 있던 줄은 제 묶음으로 옮긴다."""
+    r = conn.execute("SELECT id, section, source FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (exp_id,)).fetchone()
+    if r is not None and r["section"] == ledger_items.EXTRA and r["source"] == "ai" \
+            and section in ledger_items.SECTIONS and section != ledger_items.EXTRA:
+        conn.execute("UPDATE resume_items SET section = ?, data_json = '{}' WHERE id = ?", (section, r["id"]))
+    ledger_items.for_story(conn, exp_id, section, fields)
+    if cat := ledger_items.category_of(section):
+        conn.execute("UPDATE experiences SET category = ? WHERE id = ? AND category IS NULL", (cat, exp_id))
+
+
+def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | None, provider: str,
+                 item_id: int | None = None) -> None:
     conn.execute(
-        "INSERT INTO para_verdicts(text_hash, verdict, experience_id, reason, provider, tries) VALUES (?,?,?,?,?,0) "
+        "INSERT INTO para_verdicts(text_hash, verdict, experience_id, reason, provider, tries, item_id) VALUES (?,?,?,?,?,0,?) "
         "ON CONFLICT(text_hash) DO UPDATE SET verdict = excluded.verdict, experience_id = excluded.experience_id, "
-        "reason = excluded.reason, provider = excluded.provider, updated_at = datetime('now')",
-        (h, verdict, exp_id, reason, provider),
+        "reason = excluded.reason, provider = excluded.provider, item_id = excluded.item_id, updated_at = datetime('now')",
+        (h, verdict, exp_id, reason, provider, item_id),
     )
 
 

@@ -93,7 +93,7 @@ def test_user_excluded_paragraph_not_sent_but_boilerplate_is(db, tmp_path):
     llm = FakeLLM()
     update_ledger(db, llm)
     assert "(안내문으로 분류됨)" in llm.prompts[0] and "동아리 회비" in llm.prompts[0]  # 숨은 경험도 다시 본다
-    assert "서포터즈" not in llm.prompts[0]
+    assert "서포터즈 기획을" not in llm.prompts[0]
 
 
 def test_cache_means_no_second_call(db, tmp_path):
@@ -215,11 +215,12 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
         while time.monotonic() < end and not db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0]:
             time.sleep(0.05)
         assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
-        assert len([p for p in llm.prompts if "분류하는 정리 담당" not in p]) == 1   # 장부는 1번
-        end = time.monotonic() + 5
-        while time.monotonic() < end and len(llm.prompts) < 2:
-            time.sleep(0.05)
-        assert "분류하는 정리 담당" in llm.prompts[-1]                            # 새 경험이 생기면 분류도 1번
+        time.sleep(0.5)
+        assert len(llm.prompts) == 1                                  # 장부 1번. 분류·자격을 따로 부르지 않는다
+        cats = {r[0] for r in db.execute("SELECT category FROM experiences")}
+        assert cats == {"동아리·대외활동", "아르바이트"}                 # 분류는 장부 줄의 묶음에서
+        secs = {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")}
+        assert secs == {"동아리", "아르바이트"}
     finally:
         w.stop()
 
@@ -244,3 +245,41 @@ def test_boilerplate_warning_clears_once_ai_has_read_it(db, tmp_path):
     fid = db.execute("SELECT id FROM source_files").fetchone()[0]
     d = file_detail(db, fid)
     assert d["warnings"] == [] and all(c["verdict"] for c in d["chunks"])
+
+
+def test_ledger_writes_info_rows_into_resume_table(db, tmp_path):
+    """장부는 경험만이 아니라 학력·자격 같은 이력도 표준표 줄로 바로 정리한다. 같은 줄은 다른 파일에서도 하나로."""
+    from app.services.profile import credentials, resume
+    folder = setup_folder(tmp_path)
+    write(folder, "이력.txt", "가나고등학교 인문계 졸업\n\n투자자산운용사 취득(금융투자협회)")
+    read_folder(db, folder)
+    s = update_ledger(db, FakeLLM())
+    assert s.error is None
+    rows = resume.items(db)
+    hs = [r for r in rows["고등학교"] if r["_source"] != "hidden"]
+    assert len(hs) == 1 and hs[0]["학교명"] == "가나고등학교" and hs[0]["계열"] == "인문계"
+    assert credentials.all_items(db)["certs"][0]["name"] == "투자자산운용사"   # 자격 AI 없이 장부 줄에서
+    v = db.execute("SELECT verdict, experience_id, item_id FROM para_verdicts v JOIN chunks c ON c.text_hash = v.text_hash "
+                   "WHERE c.text_clean LIKE '%가나고등학교%'").fetchone()
+    assert v["verdict"] == "evidence" and v["experience_id"] is None and v["item_id"] == hs[0]["_id"]
+    assert db.execute("SELECT COUNT(*) FROM item_sources WHERE item_id = ?", (hs[0]["_id"],)).fetchone()[0] == 1
+
+    write(folder, "메모2.txt", "가나고등학교 3년 개근")   # 같은 학교 → 같은 줄(R)에 근거로 붙는다
+    read_folder(db, folder)
+    update_ledger(db, FakeLLM())
+    assert len([r for r in resume.items(db)["고등학교"] if r["_source"] != "hidden"]) == 1
+    assert db.execute("SELECT COUNT(*) FROM item_sources WHERE item_id = ?", (hs[0]["_id"],)).fetchone()[0] == 2
+    p = resume.paragraphs(db)
+    assert p["evidence"] == 2 and p["profile"] == 3 and p["other"] == 1 and p["pending"] == 0
+
+
+def test_every_story_card_has_a_resume_row(db, tmp_path):
+    """장부가 묶음을 안 준 경험 카드도 「추가 경험」 줄로 들어간다(누락 0)."""
+    from app.services.profile import resume
+    read_folder(db, setup_folder(tmp_path))
+    update_ledger(db, FakeLLM())
+    db.execute("INSERT INTO experiences(title, status) VALUES ('혼자 만든 계산기', 'ok')")
+    from app.services.ledger.items import place_orphans
+    assert place_orphans(db) == 1
+    assert resume.coverage(db)["missing"] == []
+    assert resume.items(db)["추가 경험"][0]["경험명"] == "혼자 만든 계산기"
