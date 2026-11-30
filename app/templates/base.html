@@ -10,22 +10,28 @@
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ static_v }}">
 </head>
 <body{% block bodyclass %}{% endblock %}>
-  <header class="nav">
-    <div class="nav__inner">
-      <a class="nav__brand" href="/materials"><img class="nav__logo" src="{{ url_for('static', path='logo.png') }}" alt="">커리어원장</a>
-      <nav class="nav__tabs">
-        {% for item in nav %}
-        <a href="{{ item.path }}" class="nav__tab{% if item.path == page.path %} is-active{% endif %}">{{ item.label }}</a>
-        {% endfor %}
-      </nav>
-      {% set dark = ui_theme(request) == "dark" %}
-      <form method="post" action="/settings/theme" class="nav__theme">
+  <aside class="side">
+    <a class="side__brand" href="/materials"><img class="side__logo" src="{{ url_for('static', path='logo.png') }}" alt="">커리어원장</a>
+    {% set side_counts = nav_counts(request) %}
+    {% set side_groups = [("", ["/", "/applications"]), ("장부", ["/materials", "/experiences", "/resume", "/questions"]), ("", ["/settings"])] %}
+    <nav class="side__nav">
+      {% for title, paths in side_groups %}
+      {% if title %}<p class="side__grp">{{ title }}</p>{% elif not loop.first %}<p class="side__gap"></p>{% endif %}
+      {% for item in nav if item.path in paths %}
+      <a href="{{ item.path }}" class="side__item{% if page and item.path == page.path %} is-active{% endif %}">{{ item.label }}{% if side_counts[item.path] %}<span>{{ side_counts[item.path] }}</span>{% endif %}</a>
+      {% endfor %}
+      {% endfor %}
+    </nav>
+    <div class="side__foot">
+      <p>{{ ai_usage(request) or "AI 연결 전이에요" }}</p>
+      {% set side_last = nav_last(request) %}{% if side_last %}<p>마지막 정리 {{ side_last }}</p>{% endif %}
+      {% set side_dark = ui_theme(request) == "dark" %}
+      <form method="post" action="/settings/theme" class="side__theme">
         <input type="hidden" name="next" value="{{ request.url.path }}">
-        <button class="nav__themebtn" name="theme" value="{{ 'light' if dark else 'dark' }}" type="submit" title="{{ '밝은 화면으로' if dark else '어두운 화면으로' }}" aria-label="{{ '밝은 화면으로' if dark else '어두운 화면으로' }}">{{ '☀' if dark else '☾' }}</button>
+        <button class="side__themebtn" name="theme" value="{{ 'light' if side_dark else 'dark' }}" type="submit">{{ '☀ 밝은 화면으로' if side_dark else '☾ 어두운 화면으로' }}</button>
       </form>
-      <span class="nav__usage">{{ ai_usage(request) or "AI 연결 전이에요" }}</span>
     </div>
-  </header>
+  </aside>
   <div class="busy" id="busy" hidden role="status" aria-live="polite"></div>
   <button class="totop" id="totop" type="button" aria-label="맨 위로" title="맨 위로" hidden>↑</button>
   <div class="jobchip" id="jobchip" hidden>

@@ -33,7 +33,7 @@ def test_page_groups_and_change(client):
     assert "장부 묶음대로 나누기" in r.text
     r = client.post("/experiences/categorize", follow_redirects=True)
     assert "경험 2개를 장부 묶음대로 나눴어요" in r.text
-    assert r.text.index('data-c="아르바이트" data-group') < r.text.index('data-c="동아리·대외활동" data-group')   # 정한 순서대로
+    assert r.text.index('<td class="lt-cat">아르바이트') < r.text.index('<td class="lt-cat">동아리·대외활동')   # 정한 순서대로
     assert "장부 묶음대로 나누기" not in r.text
     eid = db.execute("SELECT id FROM experiences WHERE title = '카페 아르바이트'").fetchone()[0]
     r = client.post(f"/experiences/{eid}/category", data={"category": "경력·인턴"}, follow_redirects=True)
