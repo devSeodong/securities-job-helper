@@ -19,13 +19,19 @@
         <span><strong id="c-with">{{ "{:,}".format(v.counts.with_spaces) }}</strong>{% if v.q.char_limit %} / {{ "{:,}".format(v.q.char_limit) }}자{% else %}자{% endif %}</span>
         <small>공백 빼고 <span id="c-no">{{ "{:,}".format(v.counts.no_spaces) }}</span>자 · <span id="c-bytes">{{ "{:,}".format(v.counts.bytes) }}</span>바이트</small>
       </span></div>
-    <div class="rulebar{% if v.violations %} is-warn{% endif %}">
-      <span class="rulebar__label">지킬 규칙</span>
+    {% set bad_rules = v.violations|map(attribute="rule")|unique|list %}
+    <details class="rulebar{% if bad_rules %} is-warn{% endif %}">
+      <summary class="rulebar__sum">
+        <span class="rulebar__label">지킬 규칙{% if v.rules %} <b>{{ v.rules|length }}</b>{% endif %}</span>
+        {% if bad_rules %}<span class="rulebar__bad">{% for x in v.violations[:1] %}「{{ x.rule }}」 어김 · 「{{ x.mark }}」 {{ x.count }}군데 있어요{% endfor %}{% if bad_rules|length > 1 %} 외 {{ bad_rules|length - 1 }}개{% endif %}</span>
+        {% elif v.rules %}<span class="rulebar__ok">{{ v.rules[0] }}{% if v.rules|length > 1 %} 외 {{ v.rules|length - 1 }}개{% endif %}</span>
+        {% else %}<span class="muted">아직 없어요. 적어 두면 AI 초안·고친 문장이 지키고, 검토가 어긴 곳을 짚어요.</span>{% endif %}
+        {% if v.rules %}<span class="rulebar__more" aria-label="규칙 모두 보기"></span>{% endif %}
+        <a class="rulebar__edit" href="/postings/{{ v.posting.id }}#rules">{{ "바꾸기" if v.rules else "적기" }}</a>
+      </summary>
       {% if v.rules %}<ol class="rulebar__list">{% for r in v.rules %}{% set bad = v.violations|selectattr("rule", "equalto", r)|list %}
-        <li{% if bad %} class="is-bad"{% endif %}>{{ r }}{% for x in bad %} <em>「{{ x.mark }}」가 {{ x.count }}군데 있어요</em>{% endfor %}</li>{% endfor %}</ol>
-      {% else %}<span class="muted">아직 없어요. 적어 두면 AI 초안·고친 문장이 지키고, 검토가 어긴 곳을 짚어요.</span>{% endif %}
-      <a class="rulebar__edit" href="/postings/{{ v.posting.id }}#rules">{{ "바꾸기" if v.rules else "적기" }}</a>
-    </div>
+        <li{% if bad %} class="is-bad"{% endif %}>{{ r }}{% for x in bad %} <em>「{{ x.mark }}」가 {{ x.count }}군데 있어요</em>{% endfor %}</li>{% endfor %}</ol>{% endif %}
+    </details>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
