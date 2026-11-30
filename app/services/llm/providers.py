@@ -2,7 +2,7 @@
 
 - Claude: Claude Code(`claude -p`). 동생이 자기 Claude 구독으로 직접 로그인한다.
 - Gemini: Gemini CLI(`gemini`). 동생이 자기 구글 계정(Google AI Pro 등)으로 직접 로그인한다.
-- GPT: 설계상 자리만 둔다(구독 추가 시 연결).
+- GPT: Codex CLI(`codex exec`). 동생이 자기 ChatGPT 계정으로 직접 로그인한다(`codex login`). API 키 로그인은 쓰지 않는다.
 
 앱은 로그인 정보·토큰을 받거나 보관하지 않는다. 공식 프로그램에 가린 글(text_clean)만 넘기고 답만 받는다.
 (Claude 약관: 외부 앱이 claude.ai 로그인을 받거나 토큰을 중계하는 것은 금지,
@@ -183,6 +183,51 @@ def gemini_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Reply
     return None
 
 
+def codex_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Reply | None:
+    """`codex exec --json` 의 줄들(thread.started·turn.started·item.*·turn.completed·turn.failed·error).
+    답은 agent_message 항목의 글, 사용량은 turn.completed. 「error」 줄은 다시 잇는 중 안내라 답이 끝내 없을 때만 오류로 본다."""
+    texts: dict[str, str] = {}
+    order: list[str] = []
+    last_err = ""
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = ev.get("type")
+        if kind in ("item.started", "item.updated", "item.completed"):
+            item = ev.get("item") or {}
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                key = str(item.get("id") or len(order))
+                if key not in texts:
+                    order.append(key)
+                texts[key] = item["text"]
+                on_text("\n\n".join(texts[k] for k in order if texts[k]))
+            elif item.get("type") == "error" and item.get("message"):
+                last_err = str(item["message"])
+        elif kind == "error":
+            last_err = str(ev.get("message") or last_err)
+        elif kind == "turn.failed":
+            msg = str((ev.get("error") or {}).get("message") or last_err or "알 수 없는 오류")
+            if _needs_login(msg):
+                raise LLMError("ChatGPT에 로그인이 필요해요. 설정에서 「ChatGPT 로그인」을 눌러 주세요.")
+            raise LLMError(f"ChatGPT가 답하지 못했어요: {msg[:200]}")
+        elif kind == "turn.completed":
+            usage = ev.get("usage") or {}
+            text = texts[order[-1]] if order else ""
+            cached = int(usage.get("cached_input_tokens", 0) or 0)
+            return Reply(text=text, input_tokens=max(0, int(usage.get("input_tokens", 0) or 0) - cached),
+                         output_tokens=int(usage.get("output_tokens", 0) or 0), cached_tokens=cached)
+    if last_err:
+        if _needs_login(last_err):
+            raise LLMError("ChatGPT에 로그인이 필요해요. 설정에서 「ChatGPT 로그인」을 눌러 주세요.")
+        raise LLMError(f"ChatGPT가 답하지 못했어요: {last_err[:200]}")
+    return None
+
+
 def _json_tail(stdout: str) -> dict:
     """CLI 가 앞에 안내 문구를 찍는 경우가 있어 마지막 JSON 객체를 찾는다."""
     stdout = stdout.strip()
@@ -293,4 +338,44 @@ def _gemini_tokens(stats: dict) -> dict:
     return out
 
 
-PROVIDERS = {"claude": ClaudeCli, "gemini": GeminiCli}
+class CodexCli:
+    """ChatGPT 구독으로 로그인한 Codex CLI. 빈 임시 폴더에서 읽기 전용, 기록을 남기지 않고, 사용자 설정(MCP 등)도 안 읽는다."""
+    name = "gpt"
+
+    def __init__(self, model: str = ""):
+        self.model = model or "default"
+        self._model_flag = model
+
+    def available(self) -> tuple[bool, str | None]:
+        from app.services.llm import connect
+        st = connect.status("gpt")
+        return (True, None) if st.logged_in else (False, st.note)
+
+    def _cmd(self) -> list[str]:
+        exe = which("codex")
+        if not exe:
+            raise LLMError("Codex CLI가 설치되지 않았어요.")
+        cmd = [exe, "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral",
+               "--ignore-user-config", "--color", "never"]
+        if self._model_flag:
+            cmd += ["--model", self._model_flag]
+        return cmd + ["-"]
+
+    def run(self, prompt: str) -> Reply:
+        proc = _run_cli(self._cmd(), prompt)
+        try:
+            reply = codex_stream(proc.stdout.splitlines(), lambda _t: None)
+        except LLMError:
+            raise
+        if reply is None:
+            msg = proc.stderr.strip()[-300:] or "알 수 없는 오류"
+            if _needs_login(msg):
+                raise LLMError("ChatGPT에 로그인이 필요해요. 설정에서 「ChatGPT 로그인」을 눌러 주세요.")
+            raise LLMError(f"ChatGPT가 답하지 못했어요: {msg[:200]}")
+        return reply
+
+    def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
+        return _stream_cli(self._cmd(), prompt, lambda lines: codex_stream(lines, on_text))
+
+
+PROVIDERS = {"claude": ClaudeCli, "gemini": GeminiCli, "gpt": CodexCli}

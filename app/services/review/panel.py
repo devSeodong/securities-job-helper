@@ -76,7 +76,7 @@ def _now() -> str:
 
 
 def connected(conn: sqlite3.Connection) -> dict[str, Provider]:
-    """로그인된 모델만. 설계상 GPT 자리도 있지만 지금은 공급자가 없어서 빠진다."""
+    """연결된 모델만(GPT 는 Codex CLI 에 ChatGPT 계정으로 로그인했을 때)."""
     out = {}
     for name, cls in PROVIDERS.items():
         p = cls(get_setting(conn, f"llm.model.{name}", "") or "")
