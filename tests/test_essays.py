@@ -121,7 +121,7 @@ def test_diff_fragment(client, monkeypatch):
 
 
 def test_editor_folds_long_lists(client):
-    # 쓸 경험은 10개만 보이고 찾기·더 보기, 버전은 3개만 보이고 더 보기
+    # 쓸 경험은 7개만 보이고 찾기·더 보기, 버전은 3개만 보이고 더 보기
     from app.services.postings import essays
     from tests.test_panel_review import _setup
     db = client.app.state.db
@@ -132,5 +132,5 @@ def test_editor_folds_long_lists(client):
     for i in range(5):
         essays.save(db, pid, qid, f"버전 {i} 글", [])
     page = client.get(f"/postings/{pid}/essays/{qid}").text
-    assert 'id="exp-search"' in page and "개 더 보기" in page and page.count('class="is-more" hidden') >= 4
+    assert 'id="exp-search"' in page and "8개 더 보기" in page and page.count('class="is-more" hidden') >= 8
     assert "이전 버전" in page and page.count('ver-row is-more') >= 2

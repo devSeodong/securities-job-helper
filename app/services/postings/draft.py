@@ -17,7 +17,7 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v2"
+PLAN_VERSION = "essay-plan-v3"   # v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 DRAFT_VERSION = "essay-draft-v4"   # v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
@@ -62,7 +62,9 @@ def _card_line(e) -> str:
 PLAN_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 설계를 돕는 담당이야.
 공고의 자기소개서 문항마다 어떤 경험 카드를 쓸지 골라 줘.
 - 문항이 묻는 것에 가장 잘 맞는 경험을 1~2개 고른다. 공고의 하는 일·자격·핵심 낱말과 이어지는 경험을 먼저.
-- 한 경험을 여러 문항에 쓰지 않도록 나눈다. 꼭 겹쳐야 하면 why 에 이유를 적는다.
+- 한 경험은 한 문항에만 쓴다. 회사·프로젝트·활동이 같은 카드(예: 같은 회사 재직 카드와 그 회사에서 한 프로젝트 카드)도
+  같은 경험으로 보고 한 문항에만 넣는다. 문항마다 서로 다른 면(직무 역량, 협업, 극복, 동기)을 보여 줄 경험을 고른다.
+- 「이미 정한 문항」의 경험은 바꾸지 않고, 다른 문항에 다시 쓰지 않는다. 답할 문항만 assign 에 적는다.
 - 지원 동기·입사 후 포부처럼 경험이 꼭 필요하지 않은 문항은 이어지는 경험이 있을 때만 고르고, 없으면 [].
 - 카드에 없는 내용을 지어내지 않는다.
 - 경험마다 이 문항에 고른 까닭을 25자 안의 짧은 말로 적는다(예: "고객 응대 개선을 숫자로 보여 줌"). 문장으로 늘어놓지 않는다.
@@ -70,8 +72,39 @@ JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자
 """
 
 
+def _answer_exps(conn, qid: int) -> list[int]:
+    r = conn.execute("SELECT experience_ids_json FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1",
+                     (qid,)).fetchone()
+    return [int(x) for x in json.loads(r[0] or "[]")] if r else []
+
+
+def taken(conn, pid: int, qid: int) -> dict[int, int]:
+    """이 문항에서 쓰지 않을 경험 id → 그 경험을 가진 문항 번호. AI 호출 없음.
+
+    앞 번호 문항이 먼저다: 앞 문항의 답·나눈 경험, 뒤 문항의 나눈 경험을 비킨다(뒤 문항의 답은 이 문항에 비킨다)."""
+    me = conn.execute("SELECT no FROM essay_questions WHERE id = ? AND posting_id = ?", (qid, pid)).fetchone()
+    if me is None:
+        return {}
+    mine_pl = plan_for(conn, qid)
+    mine = set(mine_pl["experience_ids"] if mine_pl else []) | set(_answer_exps(conn, qid))
+    out: dict[int, int] = {}
+    for o in conn.execute("SELECT id, no FROM essay_questions WHERE posting_id = ? AND id != ? ORDER BY no, id", (pid, qid)):
+        pl = plan_for(conn, o["id"])
+        ids = list(pl["experience_ids"]) if pl else []
+        if (o["no"], o["id"]) < (me["no"], qid):
+            ids += _answer_exps(conn, o["id"])
+        else:
+            ids = [i for i in ids if i not in mine]          # 뒤 문항은 이 문항이 이미 가진 경험을 비킨다
+        for i in ids:
+            out.setdefault(int(i), o["no"])
+    return out
+
+
 def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
-    """문항 id → {experience_ids, reason}. 결과는 essay_plans 에 저장한다."""
+    """문항 id → {experience_ids, reason}. 결과는 essay_plans 에 저장한다.
+
+    답을 쓴 문항은 그 답의 경험으로 고정하고(앞 번호가 먼저, 앞에서 쓴 경험은 뒤에서 빠진다), 나머지 문항만 AI 1번으로
+    고른다. AI 답에서도 한 경험은 한 문항에만 남긴다(앞 번호 먼저)."""
     p, card = _posting(conn, pid)
     qs = conn.execute("SELECT * FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,)).fetchall()
     exps = conn.execute("SELECT id, title, card_text FROM experiences WHERE status != 'removed' ORDER BY id").fetchall()
@@ -79,22 +112,36 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
         return {}
     if not exps:
         raise LLMError("경험 카드가 아직 없어요. 내 자료에서 경험 장부를 먼저 만들어 주세요.")
-    prompt = "\n".join([
-        PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card), "", "문항:",
-        *[f"{q['no']}. {q['text']}" + (f" ({q['char_limit']}자)" if q["char_limit"] else "") for q in qs],
-        "", "경험 카드:", *[_card_line(e) for e in exps],
-    ])
-    provider = provider or pick_provider(conn, "essay")
-    data = complete_json(conn, provider, "essay_plan", PLAN_VERSION, prompt)
     valid = {e["id"] for e in exps}
-    by_no = {q["no"]: q for q in qs}
-    out = {}
+    used: set[int] = set()
+    fixed: dict[int, list[int]] = {}
+    for q in qs:
+        ids = [i for i in _answer_exps(conn, q["id"]) if i in valid and i not in used]
+        if ids:
+            fixed[q["id"]] = ids
+            used |= set(ids)
+    todo = [q for q in qs if q["id"] not in fixed]
+    data = {}
+    if todo:
+        title = {e["id"]: e["title"] for e in exps}
+        prompt = "\n".join([
+            PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card), "", "답할 문항:",
+            *[f"{q['no']}. {q['text']}" + (f" ({q['char_limit']}자)" if q["char_limit"] else "") for q in todo],
+            "", "이미 정한 문항(바꾸지 않음):",
+            *([f"{q['no']}. {q['text']} → " + ", ".join(f"E{i} {title[i]}" for i in fixed[q['id']]) for q in qs if q["id"] in fixed]
+              or ["(없음)"]),
+            "", "경험 카드:", *[_card_line(e) for e in exps],
+        ])
+        provider = provider or pick_provider(conn, "essay")
+        data = complete_json(conn, provider, "essay_plan", PLAN_VERSION, prompt)
+    by_no = {q["no"]: q for q in todo}
+    got: dict[int, tuple[list[int], dict, str]] = {}
     for a in (data.get("assign") or []) if isinstance(data, dict) else []:
         try:
             q = by_no.get(int(a.get("no")))
         except (TypeError, ValueError):
             continue
-        if q is None:
+        if q is None or q["id"] in got:
             continue
         ids, whys = [], {}
         for x in a.get("exps") or []:
@@ -104,7 +151,20 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
                 ids.append(int(m.group(1)))
                 if str(w or "").strip():
                     whys[str(m.group(1))] = str(w).strip()[:40]
-        why = str(a.get("why") or "").strip()
+        got[q["id"]] = (ids, whys, str(a.get("why") or "").strip())
+    old = {r["essay_question_id"]: json.loads(r["exp_reasons_json"] or "{}")
+           for r in conn.execute("SELECT essay_question_id, exp_reasons_json FROM essay_plans")}
+    out = {}
+    for q in qs:                                  # 앞 번호부터: 한 경험은 한 문항에만
+        if q["id"] in fixed:
+            ids, whys, why = fixed[q["id"]], {k: v for k, v in old.get(q["id"], {}).items() if int(k) in fixed[q["id"]]}, "이미 쓴 답의 경험"
+        elif q["id"] in got:
+            ids, whys, why = got[q["id"]]
+            ids = [i for i in ids if i not in used]
+            used |= set(ids)
+            whys = {k: v for k, v in whys.items() if int(k) in ids}
+        else:
+            continue
         conn.execute("""INSERT INTO essay_plans(essay_question_id, experience_ids_json, reason, exp_reasons_json, created_at)
                         VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(essay_question_id) DO UPDATE SET experience_ids_json = excluded.experience_ids_json,
@@ -202,14 +262,19 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     provider = provider or pick_provider(conn, "essay")
     picked = sorted({int(i) for i in exp_ids or []
                      if conn.execute("SELECT 1 FROM experiences WHERE id = ?", (int(i),)).fetchone()})
+    # 다른 문항에 이미 쓴 경험은 빼고 쓴다(앞 번호 문항이 먼저). 빼고 남은 게 없으면 AI가 나눈 경험으로
+    tk = taken(conn, pid, qid)
+    dropped = [(i, tk[i]) for i in picked if i in tk]
+    picked = [i for i in picked if i not in tk]
     if picked:
         exp_ids = picked
     else:
         pl = plan_for(conn, qid)
-        if pl is None:
+        if pl is None or not [i for i in pl["experience_ids"] if i not in tk]:
             plan(conn, pid, provider)
             pl = plan_for(conn, qid) or {"experience_ids": [], "reason": ""}
-        exp_ids = pl["experience_ids"]
+        tk = taken(conn, pid, qid)
+        exp_ids = [i for i in pl["experience_ids"] if i not in tk]
     notes = _notes(conn, qid)
     data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes))
     if not isinstance(data, dict):
@@ -254,8 +319,10 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
                   "notes": [n["id"] for n in notes],
                   "model": f"{provider.name}:{provider.model}"}
     ver, new = essays.save(conn, pid, qid, body, exp_ids, source="ai", notes=notes_json)
+    names = {r[0]: r[1] for r in conn.execute("SELECT id, title FROM experiences")}
     return {"version": ver, "new": new, "gaps": len(gap_ids),
-            "flagged": sum(1 for s in sentences if s["flags"])}
+            "flagged": sum(1 for s in sentences if s["flags"]),
+            "dropped": [{"title": names.get(i, f"경험 {i}"), "no": no} for i, no in dropped]}
 
 
 def _add_gap(conn, pid, q, exp_id, field, step, ask, why) -> int:

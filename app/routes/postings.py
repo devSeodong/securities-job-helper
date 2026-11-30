@@ -231,6 +231,8 @@ def _draft_message(r: dict) -> str:
             msg += f" 자료에 없는 내용 {r['gaps']}개는 빈 자리로 두고 질문을 만들었어요."
         if r["flagged"]:
             msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
+    for d in r.get("dropped") or []:
+        msg += f" 「{d['title']}」은 {d['no']}번 문항에 썼던 경험이라 빼고 썼어요."
     return msg
 
 
@@ -249,7 +251,7 @@ def essay_fit(request: Request, pid: int, qid: int, text: str | None = Form(None
             msg += f" 아직 {r['after'] - r['limit']:,}자 넘어요. 한 번 더 누르거나 직접 줄여 주세요."
         return msg
 
-    bg.start_for(request, f"fit:{pid}:{qid}", "AI가 글자 수에 맞게 줄이고 있어요", work, hint="보통 20~40초 걸려요", short="글자 수 맞추는 중")
+    bg.start_for(request, f"fit:{pid}:{qid}", "AI가 글자 수에 맞게 줄이고 있어요", work, hint="보통 10~30초 걸려요", short="글자 수 맞추는 중")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 
