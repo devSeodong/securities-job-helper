@@ -1106,3 +1106,12 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   .xstat b { font-size: 32px; }
   .xfilter { gap: 4px 16px; }
 }
+
+/* 장부 표는 한 줄에 짧게: 제목 두 줄, 요약 한 줄, 성과 두 개 */
+.lt-what { min-width: 260px; }
+.lt-what b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lt-what span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
+.lt-num { width: 260px; }
+.lt-num span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.lt-num small { display: block; font-size: 12px; color: var(--t-gray500); margin-top: 2px; }
+.lt-kw { width: 180px; }

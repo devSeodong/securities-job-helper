@@ -16,14 +16,54 @@ from app.services.llm.providers import LLMError
 router = APIRouter()
 
 
+def _short(text: str, n: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1].rstrip(" ,·;") + "…"
+
+
+def metric_bits(text: str | None) -> list[str]:
+    """숫자 칸을 ; · 줄바꿈으로 나눠 숫자가 든 조각만(괄호 설명은 뺌). 「피어 12개사」처럼 무엇의 숫자인지 남긴다."""
+    import re
+    out: list[str] = []
+    for part in re.split(r"[;\n·•]|,\s|(?<=[다요])\.\s", text or ""):
+        p = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip(" .,-")
+        if not re.search(r"\d", p):
+            continue
+        p = _short(p, 30)
+        if not any(p in o or o in p for o in out):
+            out.append(p)
+    return out
+
+
+def table_rows(conn, exps: list[dict]) -> None:
+    """장부 표 한 줄에 들어갈 짧은 글: 한 줄 요약과 숫자 성과 두 개만(긴 글은 상세 화면에)."""
+    for e in exps:
+        dg = digest.get(conn, e["id"])
+        d = (dg or {}).get("data") or {}
+        role = digest.lines(e.get("role"), 1)
+        e["brief"] = _short(d.get("one_line") or (role[0] if role else ""), 40)
+        nums = []
+        for x in d.get("numbers") or []:
+            if not isinstance(x, dict):
+                continue
+            val = f"{x['before']} → {x['after']}" if x.get("before") and x.get("after") else (x.get("value") or "")
+            if val:
+                nums.append(_short(f"{x.get('label') or ''} {val}".strip(), 28))
+        if not nums:
+            nums = metric_bits(e.get("metrics") or e.get("result"))
+        e["nums"], e["nums_more"] = nums[:2], max(0, len(nums) - 2)
+
+
 @router.get("/experiences", response_class=HTMLResponse)
 def experiences_page(request: Request):
     """내 경험: 경험 카드, 자료마다 다른 값, 관심 직무별 더 필요한 경험."""
     conn = request.app.state.db
     from app.db.settings import get_setting
     flash, request.app.state.flash = request.app.state.flash, None
+    lv = ledger_view(conn)
+    table_rows(conn, lv["experiences"])
     return templates.TemplateResponse(request, "experiences.html", {
-        "nav": NAV, "page": nav_page("/experiences"), "ledger": (lv := ledger_view(conn)), "gaps": gaps.view(conn),
+        "nav": NAV, "page": nav_page("/experiences"), "ledger": lv, "gaps": gaps.view(conn),
         "groups": category.grouped(lv["experiences"]), "uncategorized": len(category.uncategorized(conn)),
         "undigested": len(digest.stale_ids(conn)),
         "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,

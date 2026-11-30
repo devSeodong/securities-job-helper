@@ -64,9 +64,9 @@
   {% for e in grp.exps %}
   <tr class="xrow" data-href="/experiences/{{ e.id }}" data-group="cat-{{ gi }}"{% if e.missing or e.open_conflicts %} data-todo{% endif %}>
     <td class="lt-when">{{ e.period|short_period or "기간 없음" }}</td>
-    <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.role %}<span>{{ e.role }}</span>{% endif %}</td>
+    <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.brief %}<span>{{ e.brief }}</span>{% endif %}</td>
     <td class="lt-cat">{{ grp.name }}</td>
-    <td class="lt-num">{{ e.metrics|numbold if e.metrics else "" }}</td>
+    <td class="lt-num">{% for n in e.nums %}<span>{{ n|numbold }}</span>{% endfor %}{% if e.nums_more %}<small>외 {{ e.nums_more }}개</small>{% endif %}</td>
     <td class="lt-kw">{{ e.tags[:3]|join(", ") }}</td>
     <td class="lt-gap">{% if e.open_conflicts %}<a href="/experiences/{{ e.id }}">다른 값 {{ e.open_conflicts }}</a>{% elif e.missing %}<a href="/questions/exp/{{ e.id }}" title="{{ e.missing|join(' · ') }}">{{ e.missing|length }}칸 채우기</a>{% else %}<span class="is-none">—</span>{% endif %}</td>
   </tr>
