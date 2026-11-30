@@ -18,7 +18,7 @@ from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v1"
-DRAFT_VERSION = "essay-draft-v2"   # v2: 문장에 마크다운 금지
+DRAFT_VERSION = "essay-draft-v3"   # v2: 문장에 마크다운 금지, v3: 소제목(title)·문단 나누기, 지원자 규칙 우선
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -124,11 +124,15 @@ DRAFT_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 초안을 쓰
    빈 자리를 두고 gaps 에 동생에게 물을 질문을 적는다. 질문 하나에 하나만, 동생이 바로 답할 수 있게 구체적으로.
    이미 「동생 답」에서 답한 것은 다시 묻지 않는다. 「모름」으로 답한 것은 그 내용 없이 쓴다.
 4. 「열정」「최선을 다해」「소통 능력」「많이 배웠다」처럼 근거 없는 꾸밈말로 문장을 채우지 않는다. 행동과 결과로 보여 준다.
-5. 합니다체. 글자 수 제한이 있으면 공백 포함 제한의 85~100% 안에서. 문단을 나누려면 그 문장에 "br": true.
+5. 합니다체. 글자 수 제한이 있으면 공백 포함 제한의 85~100% 안에서(소제목도 글자 수에 든다).
+   새 문단을 시작하는 문장에 "br": true 를 단다(첫 문장 빼고).
 6. 「동생 답」의 표현과 낱말은 되도록 살린다(동생의 글처럼 들리게).
 7. 문장은 지원서에 그대로 붙여 넣는 글이라 마크다운(**, -, # 같은 기호)을 쓰지 않는다.
+8. 소제목·제목은 sentences 가 아니라 title 에 한 줄로 적는다. 아래 「지원자가 정한 자소서 규칙」이 소제목을 쓰라고 하면
+   반드시 title 을 채우고(모양도 그 규칙대로), 그런 규칙이 없으면 title 은 "".
+9. 「지원자가 정한 자소서 규칙」의 문체·모양·문단 규칙은 위 5·7·8보다 앞선다. 다만 1(사실만)은 늘 지킨다.
 JSON 하나만 답해:
-{"sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
+{"title": "", "sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
  "gaps": [{"slot": "G1", "exp": "E3 또는 null", "field": "metrics|result|role|action|situation|period|why|evidence|other",
            "ask": "동생에게 물을 질문", "why": "이 답이 왜 필요한지 한 줄"}]}
 """
@@ -220,9 +224,12 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
             paras.append([])
         paras[-1].append(text)
     body = "\n\n".join(" ".join(pa) for pa in paras if pa).strip()
+    title = " ".join(essays.plain(str(data.get("title") or "")).split())
+    if body and title:
+        body = f"{title}\n{body}"
     if not body:
         raise LLMError("AI가 초안을 쓰지 못했어요. 잠시 뒤 다시 시도해 주세요.")
-    notes_json = {"sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
+    notes_json = {"title": title, "sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
                   "notes": [n["id"] for n in notes],
                   "model": f"{provider.name}:{provider.model}"}
     ver, new = essays.save(conn, pid, qid, body, exp_ids, source="ai", notes=notes_json)

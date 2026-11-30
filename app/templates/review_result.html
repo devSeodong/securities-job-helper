@@ -74,13 +74,12 @@
 
   <div>
     <section class="card" id="fix">
-      <div class="card__head"><h2 class="card__title">이렇게 고쳐보세요</h2></div>
+      <div class="card__head"><h2 class="card__title">이렇게 고쳐보세요 {{ tip("경험 카드와 답에 있는 사실로만 고쳤어요. 없는 사실은 넣지 않아요.") }}</h2></div>
       {% if sel %}
       <p class="label">지금</p>
       <p class="box wrap">{{ sel.quote }}</p>
       <p class="label is-blue">이렇게</p>
       <p class="box box--blue wrap">{{ sel.suggestion_after }}</p>
-      <p class="muted small">경험 카드와 답에 있는 사실로만 고쳤어요. 없는 사실은 넣지 않아요.</p>
       <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/apply"><button class="btn btn--primary btn--block">이 문장으로 바꾸기</button></form>
       {% else %}
       <p class="muted">고친 문장을 만들 수 있는 지적이 없어요. 남은 지적은 답을 더 받아야 고칠 수 있어요.</p>

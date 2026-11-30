@@ -14,10 +14,10 @@
   <div class="card stat-card"><span class="stat__label">한 번에 보내는 양</span><strong class="stat__value">약 {{ "{:,}".format(pv.tokens) }}토큰</strong></div>
   <div class="card stat-card"><span class="stat__label">이번 달 사용</span><strong class="stat__value">{{ pv.month.calls }}{% if pv.month.limit %} / {{ pv.month.limit }}{% endif %}번</strong></div>
 </div>
+{% if pv.blanks %}<p class="notice notice--warn">글에 아직 빈 자리가 {{ pv.blanks }}곳 있어요. 빈 자리를 채우고 심사하면 지적이 덜 겹쳐요. <a href="/postings/{{ pid }}/essays/{{ qid }}">자소서로 돌아가기</a></p>{% endif %}
 <section class="card">
-  <div class="card__head"><h2 class="card__title">보낼 내용</h2><span class="muted small">{{ pv.models|join(" · ") }}에 보내요. 연락처·주소는 가린 글이에요</span></div>
-  <p class="muted small">15명이 모두 같은 앞부분을 받고, 맨 뒤에 맡은 역할만 달라요.</p>
-  <pre class="box wrap preview-text">{{ pv.prefix }}</pre>
+  <div class="card__head"><h2 class="card__title">보낼 내용 {{ tip("15명이 모두 같은 앞부분을 받고, 맨 뒤에 맡은 역할만 달라요.") }}</h2><span class="muted small">{{ pv.models|join(" · ") }}에 보내요. 연락처·주소는 가린 글이에요</span></div>
+  <pre class="box preview-text">{{ pv.prefix }}</pre>
   <form method="post" action="/postings/{{ pid }}/essays/{{ qid }}/panel" class="actions">
     <input type="hidden" name="confirm" value="1">
     <a class="btn btn--ghost" href="/postings/{{ pid }}/essays/{{ qid }}">그만두기</a>

@@ -47,8 +47,7 @@
 
 {% if not folder %}
 <section class="card stack">
-  <h2 class="card__title">취업 준비 자료가 있는 폴더를 알려 주세요</h2>
-  <p class="muted">이력서, 자소서, 성적표, 메모, 사진까지 폴더째 읽어요. 하위 폴더도 다 봐요.</p>
+  <h2 class="card__title">취업 준비 자료가 있는 폴더를 알려 주세요 {{ tip("이력서, 자소서, 성적표, 메모, 사진까지 폴더째 읽어요. 하위 폴더도 다 봐요.") }}</h2>
   <form method="post" action="/materials/pick" id="folder"><button class="btn btn--primary" type="submit">폴더 고르기</button></form>
   <details class="muted">
     <summary>경로를 직접 넣을게요</summary>
@@ -233,10 +232,9 @@
 
     <section class="card">
       <div class="card__head">
-        <h2 class="card__title">내 자료 {{ o.total }}개{% if o.skipped %} <span class="muted small">뺀 파일 {{ o.skipped }}개</span>{% endif %}</h2>
+        <h2 class="card__title">내 자료 {{ o.total }}개{% if o.skipped %} <span class="muted small">뺀 파일 {{ o.skipped }}개</span>{% endif %} {{ tip("필요 없는 파일은 눌러서 「이 파일 통째로 빼기」를 누르면 AI에 안 보내요. 원본은 그대로예요.") }}</h2>
         {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" data-toggle="files">전체 보기</button>{% endif %}
       </div>
-      <p class="muted small">필요 없는 파일은 눌러서 「이 파일 통째로 빼기」를 누르면 AI에 안 보내요. 원본은 그대로예요.</p>
       <ul class="rows{% if o.files|length > 6 %} is-collapsed{% endif %}" data-collapse id="files">
         {% for f in o.files %}
         <li>
@@ -267,8 +265,7 @@
 
     {# 5. 바로 넣기: 메모·사진을 폴더에 파일로 저장하고 바로 읽는다 #}
     <section class="card">
-      <div class="card__head"><h2 class="card__title">바로 넣기</h2></div>
-      <p class="muted">메모와 사진은 취업 폴더의 메모/ · 사진/ 에 파일로 저장되고 바로 읽혀요.</p>
+      <div class="card__head"><h2 class="card__title">바로 넣기 {{ tip("메모와 사진은 취업 폴더의 메모/ · 사진/ 에 파일로 저장되고 바로 읽혀요.") }}</h2></div>
       <form method="post" action="/materials/memo" class="memo">
         <input class="input" name="title" placeholder="제목 (예: 동아리 회계 정리한 일)">
         <textarea class="input textarea" name="body" rows="4" placeholder="생각난 경험을 적어 주세요. 날짜, 숫자, 내가 한 일을 적으면 더 좋아요." required></textarea>

@@ -206,6 +206,7 @@ def preview(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, P
     m = usage.month(conn)
     return {"seats": seat_counts(seats) if seats else {}, "n_seats": len(seats), "max_calls": max_calls(len(seats)),
             "prefix": prefix, "tokens": round(len(prefix) / usage.CHARS_PER_TOKEN), "month": m,
+            "blanks": a["text"].count("［빈 자리"),
             "models": [MODEL_LABEL.get(k, k) for k in MODELS if k in providers]}
 
 

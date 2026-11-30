@@ -11,7 +11,57 @@ from app.config import resource_dir
 router = APIRouter()
 templates = Jinja2Templates(directory=resource_dir() / "templates")
 from app.routes.markdown import md  # noqa: E402
-templates.env.filters["md"] = md
+
+FIELD_NAMES = {"situation": "상황", "role": "역할", "action": "한 일", "result": "결과", "metrics": "숫자", "extra": "보충",
+               "title": "제목", "period": "기간"}
+
+
+def exp_names(conn, text: str | None) -> str:
+    """AI 글 속 「E20」「E2.role」 같은 경험 번호를 경험 이름으로 바꾼다(프롬프트에서 카드를 E번호로 부르기 때문)."""
+    import re
+    text = text or ""
+    pat = re.compile(r"(?<![0-9A-Za-z_])E(\d{1,5})(?:\.([a-z_]+))?(?![0-9A-Za-z_])")
+    ids = {int(m.group(1)) for m in pat.finditer(text)}
+    if not ids or conn is None:
+        return text
+    q = ",".join("?" * len(ids))
+    titles = {r[0]: r[1] for r in conn.execute(f"SELECT id, title FROM experiences WHERE id IN ({q})", tuple(ids))}
+
+    def name(m):
+        t = titles.get(int(m.group(1)))
+        if not t:
+            return m.group(0)
+        t = t if len(t) <= 24 else t[:23].rstrip() + "…"
+        f = FIELD_NAMES.get(m.group(2) or "")
+        return f"「{t}」" + (f" {f}" if f else "")
+    return pat.sub(name, text)
+
+
+from jinja2 import pass_context  # noqa: E402
+
+
+@pass_context
+def md_names(ctx, text):
+    """|md 와 같고, 경험 번호는 이름으로."""
+    try:
+        conn = ctx["request"].app.state.db
+    except Exception:
+        conn = None
+    return md(exp_names(conn, text) if text else text)
+
+
+templates.env.filters["md"] = md_names
+
+
+def tip(text: str):
+    """설명 글은 화면에 늘어놓지 않고 ? 에 올리면(또는 눌러 포커스하면) 보이게."""
+    from markupsafe import Markup, escape
+    t = escape(text)
+    return Markup(f'<span class="tip" tabindex="0" role="note" aria-label="{t}" data-tip="{t}">?</span>')
+
+
+templates.env.globals["tip"] = tip
+templates.env.filters["md_plain"] = md
 
 
 def ai_usage(request) -> str:

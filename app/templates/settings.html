@@ -16,8 +16,7 @@
 <div class="setgrid">
 <div class="setgrid__col">
 <section class="card" id="llm">
-  <div class="card__head"><h2 class="card__title">AI 연결</h2></div>
-  <p class="muted">쓰고 있는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.</p>
+  <div class="card__head"><h2 class="card__title">AI 연결 {{ tip("쓰고 있는 구독으로 공식 프로그램에 직접 로그인해요. 앱은 로그인 정보를 보관하지 않고, 가린 글만 넘겨요.") }}</h2></div>
   <ul class="rows">
     {% for a in ais %}
     <li class="item">
@@ -57,8 +56,7 @@
 </section>
 
 <section class="card" id="budget">
-  <div class="card__head"><h2 class="card__title">비용 아끼기</h2>{% if usage.limit %}<span class="tag {{ 'tag--red' if usage.over80 else 'tag--blue' }}">이번 달 {{ usage.percent }}%</span>{% endif %}</div>
-  <p class="muted small">구독으로 쓰니 호출마다 돈이 나가진 않지만, 구독에도 사용 한도가 있어서 호출 수로 아껴요. 같은 내용을 다시 보내 지난 답을 쓴 건 세지 않아요.</p>
+  <div class="card__head"><h2 class="card__title">비용 아끼기 {{ tip("구독으로 쓰니 호출마다 돈이 나가진 않지만, 구독에도 사용 한도가 있어서 호출 수로 아껴요. 같은 내용을 다시 보내 지난 답을 쓴 건 세지 않아요.") }}</h2>{% if usage.limit %}<span class="tag {{ 'tag--red' if usage.over80 else 'tag--blue' }}">이번 달 {{ usage.percent }}%</span>{% endif %}</div>
   <div class="meter">
     <div class="meter__head"><span>한 달 한도</span><span><b class="is-blue">{{ "{:,}".format(usage.calls) }}번</b>{% if usage.limit %} / {{ "{:,}".format(usage.limit) }}번{% endif %}</span></div>
     {% if usage.limit %}<div class="bar"><span style="width: {{ usage.percent }}%"></span></div>{% endif %}
@@ -80,8 +78,7 @@
 
 <div class="setgrid__col">
 <section class="card" id="extension">
-  <div class="card__head"><h2 class="card__title">크롬 확장</h2><span class="muted small">{% if ext_seen %}마지막 연결 {{ ext_seen[5:16]|replace("T", " ") }}{% else %}아직 연결 안 됨{% endif %}</span></div>
-  <p class="muted small">평소 쓰는 크롬 옆 패널에서 지원서 칸을 채우고 공고를 저장해요. 확장은 이 PC 안의 앱하고만 말해요. 처음 한 번만 깔면 돼요.</p>
+  <div class="card__head"><h2 class="card__title">크롬 확장 {{ tip("평소 쓰는 크롬 옆 패널에서 지원서 칸을 채우고 공고를 저장해요. 확장은 이 PC 안의 앱하고만 말해요. 처음 한 번만 깔면 돼요.") }}</h2><span class="muted small">{% if ext_seen %}마지막 연결 {{ ext_seen[5:16]|replace("T", " ") }}{% else %}아직 연결 안 됨{% endif %}</span></div>
   <ol class="extsteps">
     <li>크롬 주소창에 <code>chrome://extensions</code> 를 넣어 열어요</li>
     <li>오른쪽 위 「개발자 모드」를 켜요</li>
@@ -123,8 +120,7 @@
 <div class="setgrid__col">
 
 <section class="card" id="essay-rules">
-  <div class="card__head"><h2 class="card__title">자소서 규칙</h2></div>
-  <p class="muted">모든 자소서에 지킬 규칙을 한 줄에 하나씩 적어 주세요. AI 초안과 고친 문장은 이 규칙을 지켜서 쓰고, 검토할 때는 어긴 곳도 짚어요. 공고마다 더할 규칙은 공고 화면에서 적어요.</p>
+  <div class="card__head"><h2 class="card__title">자소서 규칙 {{ tip("모든 자소서에 지킬 규칙을 한 줄에 하나씩 적어 주세요. AI 초안과 고친 문장은 이 규칙을 지켜서 쓰고, 검토할 때는 어긴 곳도 짚어요. 공고마다 더할 규칙은 공고 화면에서 적어요.") }}</h2></div>
   <form method="post" action="/settings/essay-rules" class="memo">
     <textarea class="input textarea" name="rules" rows="4" placeholder="가운뎃점(·) 쓰지 않기&#10;합니다체로 쓰기&#10;영어 약어는 처음 한 번 풀어 쓰기">{{ essay_rules }}</textarea>
     <div><button class="btn btn--primary" type="submit">저장</button></div>
@@ -132,8 +128,7 @@
 </section>
 
 <section class="card" id="images">
-  <div class="card__head"><h2 class="card__title">증명사진·서명</h2></div>
-  <p class="muted">한 번 올려 두면 지원서 양식의 사진 칸과 서명 칸에 이미지로 들어가요. 이 컴퓨터에만 두고 AI에는 보내지 않아요.</p>
+  <div class="card__head"><h2 class="card__title">증명사진·서명 {{ tip("한 번 올려 두면 지원서 양식의 사진 칸과 서명 칸에 이미지로 들어가요. 이 컴퓨터에만 두고 AI에는 보내지 않아요.") }}</h2></div>
   <div class="imgset">
     {% for kind, name in [("photo", "증명사진"), ("sign", "서명")] %}
     <div class="imgset__item">
