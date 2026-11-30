@@ -1,4 +1,6 @@
-# 증권사 취업 도우미
+# 커리어원장
+
+(예전 이름: 증권사 취업 도우미. 데이터 폴더 `SecuritiesJobHelper`·레포 이름은 그대로 둔다)
 
 동생 한 명이 쓰는 로컬 Windows 앱. 실행 파일을 열면 127.0.0.1에 FastAPI 서버가 뜨고 기본 브라우저에 화면이 열린다.
 
@@ -58,7 +60,7 @@
 
 ## 실행 파일
 
-- `packaging/sjh.spec`(PyInstaller): 윈도우에서 `pyinstaller packaging/sjh.spec` → `dist/증권사취업도우미/증권사취업도우미.exe`. 아이콘은 `packaging/icon.ico`(맥 `icon.icns`, 원본 `icon.png`), 브라우저 탭은 `static/favicon.png`. templates·static·migrations·extension·`notion_oauth.json`(있으면)을 묶는다
+- `packaging/sjh.spec`(PyInstaller): 윈도우에서 `pyinstaller packaging/sjh.spec` → `dist/커리어원장/커리어원장.exe`. 아이콘은 `packaging/icon.ico`(맥 `icon.icns`, 원본 `icon.png`), 브라우저 탭은 `static/favicon.png`. templates·static·migrations·extension·`notion_oauth.json`(있으면)을 묶는다
 
 ## 명령
 

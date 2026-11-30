@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}증권사 취업 도우미{% endblock %}</title>
+  <title>{% block title %}커리어원장{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', path='favicon.png') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ static_v }}">
@@ -11,7 +11,7 @@
 <body{% block bodyclass %}{% endblock %}>
   <header class="nav">
     <div class="nav__inner">
-      <a class="nav__brand" href="/materials"><span class="nav__logo">취</span>취업도우미</a>
+      <a class="nav__brand" href="/materials"><img class="nav__logo" src="{{ url_for('static', path='logo.png') }}" alt="">커리어원장</a>
       <nav class="nav__tabs">
         {% for item in nav %}
         <a href="{{ item.path }}" class="nav__tab{% if item.path == page.path %} is-active{% endif %}">{{ item.label }}</a>
