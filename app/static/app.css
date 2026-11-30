@@ -1141,8 +1141,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .arena > .card:nth-child(1) { grid-area: answer; }
 .arena > .card:nth-child(2) { grid-area: talk; }
 .arena > div:nth-child(3) { grid-area: side; }
-.arena > .card:nth-child(1) > .answer { max-height: 168px; overflow-y: auto; padding-right: 6px; }
-.arena > .card:nth-child(2) > .talk { height: max(360px, calc(100vh - 470px)); max-height: none; }
+.arena > .card:nth-child(1) > .answer { max-height: 300px; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; padding-right: 6px; }
+.arena > .card:nth-child(2) > .talk { height: max(560px, calc(100vh - 300px)); max-height: none; }
 @media (max-width: 1100px) { .arena { grid-template-areas: "answer" "talk" "side"; } .arena > .card:nth-child(2) > .talk { height: auto; max-height: 60vh; } }
 .gap-item { align-items: flex-start; }
 .gap-answer textarea { flex: 1; min-width: 0; }
@@ -1150,7 +1150,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .gap-answer__btns { display: flex; gap: 6px; flex: none; }
 @media (max-width: 640px) { .gap-answer { flex-direction: column; align-items: stretch; } }
 /* 답 상자 안 쟁점 구절은 글 흐름을 끊지 않게 글줄 안에서 칠한다 */
-.arena .answer { position: relative; }
+.arena .answer { position: relative; min-width: 0; }
 .arena .hl { display: inline; padding: 2px 3px; margin: 0; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .arena .hl small { display: inline; font-size: 11px; margin-right: 4px; vertical-align: 1px; }
 .fix-len { margin: 6px 0 10px; }
