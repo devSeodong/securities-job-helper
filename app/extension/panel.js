@@ -100,6 +100,8 @@ function say(t) { $("msg").textContent = t; }
 // ---------------------------------------------------------------- 이 화면 읽기
 async function read() {
   if (!st.pid) return say("먼저 어느 공고에 지원하는지 골라 주세요.");
+  if (st.reading) return;
+  st.reading = true;
   $("read").disabled = true;
   say("화면의 칸을 읽고 내 자료와 맞추고 있어요. 보통 5~30초 걸려요.");
   try {
@@ -118,7 +120,7 @@ async function read() {
     $("essays").hidden = !j.essays_added;
   } catch (e) {
     say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
-  } finally { $("read").disabled = false; }
+  } finally { $("read").disabled = false; setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
 }
 
 const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
@@ -217,6 +219,7 @@ const PICK = {
   none: (v) => `「${v}」로 찾지 못했어요. 검색 창에서 직접 골라 주세요`,
   nopopup: (v) => `검색 버튼을 눌러 「${v}」를 찾아 골라 주세요`,
   picked: (v) => `「${v}」를 골랐어요. 창에서 맞게 들어갔는지 확인해 주세요`,
+  off: (v) => `아직 꺼진 칸이에요. 앞의 구분을 고른 뒤 「${v}」를 찾아 골라 주세요`,
 };
 
 async function fill_rows(rows) {
@@ -227,6 +230,7 @@ async function fill_rows(rows) {
   }
   let ok = 0, miss = 0;
   const picks = [];   // 검색 창에서 못 고른 칸 → 직접 고르게 짚는다
+  st.filling = true;   // 앱이 넣으면서 켜진 칸 때문에 다시 읽지 않게
   for (const g of groups) {
     const res = (await call(g.fid, "fillSteps", g.items).catch(() => null)) || {};
     for (const it of g.items) {
@@ -236,6 +240,7 @@ async function fill_rows(rows) {
       miss++;
     }
   }
+  setTimeout(() => { st.filling = false; }, 2500);   // 넣은 뒤 1초 모아 오는 알림까지 무시
   return { ok, miss, picks };
 }
 
@@ -275,6 +280,11 @@ function next(i, value) {
 chrome.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "sjh-done" && sender.tab && sender.tab.id === st.tabId) next(m.step, m.value);
   if (m && m.type === "sjh-typed" && sender.tab && sender.tab.id === st.tabId) remember(m.sjh, m.value);
+  // 칸이 켜지거나 새로 생김: 한 번 읽은 화면이고 앱이 채우는 중이 아니면 다시 읽는다
+  if (m && m.type === "sjh-dom" && sender.tab && sender.tab.id === st.tabId && st.watch && !st.filling && !st.reading && !st.guiding) {
+    say("새 칸이 생겼어요. 다시 읽어 올게요.");
+    read();
+  }
 });
 
 async function fill_all() {
