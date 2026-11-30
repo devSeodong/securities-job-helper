@@ -82,7 +82,7 @@
         {% if g.status == "open" and g.question_id %}
         {# 화면 전체가 답 저장 form 안이라 form 을 겹치지 않고, 아래(바깥)의 빈 form 에 form= 으로 묶는다 #}
         <span class="gap-answer">
-          <textarea form="gapf-{{ g.question_id }}" name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="답"></textarea>
+          <textarea class="input textarea" form="gapf-{{ g.question_id }}" name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="답"></textarea>
           <span class="gap-answer__btns"><button form="gapf-{{ g.question_id }}" class="btn btn--primary btn--sm" type="submit">저장</button>
             <button form="gapf-{{ g.question_id }}" class="btn btn--ghost btn--sm" type="submit" formaction="/questions/{{ g.question_id }}/skip" name="how" value="unknown">몰라요</button></span>
         </span>{% endif %}</span>
