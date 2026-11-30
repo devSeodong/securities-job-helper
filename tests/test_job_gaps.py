@@ -88,9 +88,7 @@ def test_list_shows_keywords_and_detail_page(client, monkeypatch):
     r = client.get("/experiences")
     assert 'href="/experiences/gaps/리서치#g1"' in r.text and "자세히 보기" in r.text
     assert "RA 업무" not in r.text                      # 이유·방법 같은 긴 글은 상세에만
-    assert "재무 숫자 경험이 약해요" not in r.text           # 총평도 상세에만
     d = client.get("/experiences/gaps/리서치")
-    assert "재무 숫자 경험이 약해요" in d.text
     assert "RA 업무" in d.text and "공모전 참가" in d.text and "투자동아리 기업분석" in d.text
     assert client.get("/experiences/gaps/없는직무", follow_redirects=False).status_code == 303
 

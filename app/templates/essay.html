@@ -128,9 +128,8 @@
 
   <div>
   <section class="card">
-    <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 공고의 문항 전체를 보고 이 문항에 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
+    <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 공고의 문항 전체를 보고 이 문항에 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요." ~ ((" 고른 까닭: " ~ (v.plan.reason|md|striptags)) if v.plan.reason else "")) }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
-    {% if v.plan and v.plan.reason %}<div class="muted small plan-reason">{{ v.plan.reason|md }}</div>{% endif %}
     {% set exps = v.experiences %}{# 이미 체크·추천 순 #}
     {% if exps|length > 10 %}<input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">{% endif %}
     <ul class="rows exp-pick" id="exp-pick">

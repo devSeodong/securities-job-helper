@@ -49,8 +49,7 @@
 <div class="qlayout{% if not v.postings %} qlayout--empty{% endif %}">
   {% if v.postings %}
   <section class="card">
-    <div class="card__head"><h2 class="card__title">공고</h2></div>
-    {% if v.postings|length > 5 %}<div class="find"><input class="input input--sm" type="search" data-find="#plist" data-find-item=".prow" data-find-count="#plist-n" placeholder="회사·직무·진행 단계로 찾기" aria-label="공고 찾기"><span class="find__n" id="plist-n"></span></div>{% endif %}
+    <div class="card__head"><h2 class="card__title">공고</h2>{% if v.postings|length > 1 %}{{ finder("#plist", ".prow", "회사·직무 찾기") }}{% endif %}</div>
     <ul class="rows" id="plist">
       {% for p in v.postings %}
       <li class="prow" data-q="{{ (p.company or '') ~ ' ' ~ p.title ~ ' ' ~ (p.job_family or '') ~ ' ' ~ (p.employment_type or '') ~ ' ' ~ (p.status_label or '') ~ ' ' ~ (p.submit_label or '') }}"><a class="item" href="/postings/{{ p.id }}">

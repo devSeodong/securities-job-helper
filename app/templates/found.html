@@ -26,7 +26,7 @@
 
 {% if v["items"] %}
 <section class="card">
-  {% if v["items"]|length > 5 %}<div class="find"><input class="input input--sm" type="search" data-find="#found" data-find-item=".fdrow" data-find-count="#found-n" placeholder="회사·직무·출처로 찾기" aria-label="찾은 공고에서 찾기"><span class="find__n" id="found-n"></span></div>{% endif %}
+  {% if v["items"]|length > 1 %}<div class="card__head"><h2 class="card__title">찾은 공고 {{ v["items"]|length }}개</h2>{{ finder("#found", ".fdrow", "회사·직무 찾기") }}</div>{% endif %}
   <ul class="rows" id="found">
     {% for f in v["items"] %}
     <li class="fdrow" data-q="{{ (f.company or '') ~ ' ' ~ f.title ~ ' ' ~ f.source_name ~ ' ' ~ (f.meta or '') }}">
