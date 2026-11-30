@@ -371,3 +371,35 @@ def test_nav_theme_button_returns_to_page(client):
     assert 'value="light"' in client.get("/experiences").text                    # 지금 어두우니 버튼은 밝게로
     r = client.post("/settings/theme", data={"theme": "light", "next": "//evil.example"}, follow_redirects=False)
     assert r.headers["location"] == "/settings"
+
+
+GATED_SEARCH = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<section><h3>고등학교</h3>
+<label><input type="radio" name="hs.type" value="" checked>작성안함</label>
+<label><input type="radio" name="hs.type" value="01">졸업</label>
+<div><label for="hsn">학교명</label><input id="hsn" name="hs.schoolName" readonly>
+  <button type="button" id="find" disabled>학교검색</button></div>
+<div><label for="loc">학교소재지</label><select id="loc" name="hs.location" disabled><option value="">선택</option><option>서울</option></select></div>
+</section>
+<script>
+for (const r of document.querySelectorAll('[name="hs.type"]'))
+  r.addEventListener('change', () => { for (const i of document.querySelectorAll('#find, #loc')) i.disabled = !r.value; });
+</script></body></html>"""
+
+
+def test_school_search_waits_for_the_choice_that_turns_it_on(page, tmp_path):
+    """「졸업 구분」을 안 고르면 학교검색이 안 눌린다: 앱은 헛누르지 않고 학교·소재지를 「꺼진 칸」으로 돌려주고,
+    구분 칸을 짚고 기다렸다가 고르면 돌아온다(그다음 패널이 다시 채운다)."""
+    fields = _open(page, tmp_path, GATED_SEARCH)
+    by = {f["name"]: f for f in fields}
+    items = [{"sjh": by["hs.schoolName"]["sjh"], "value": "가나고등학교"},
+             {"sjh": by["hs.location"]["sjh"], "value": "서울"}]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items)", items)
+    assert set(res.values()) == {"off"}
+    page.evaluate("""(sjh) => { window.__done = null; window.__sjh.waitOn(sjh, '먼저 골라 주세요').then(v => window.__done = v); }""",
+                  by["hs.schoolName"]["sjh"])
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => window.__done") is None                       # 아직 안 골랐으니 기다린다
+    page.check('input[name="hs.type"][value="01"]')
+    page.wait_for_function("() => window.__done === true", timeout=5000)
+    assert page.evaluate("() => !document.getElementById('find').disabled")

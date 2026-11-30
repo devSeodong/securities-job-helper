@@ -189,7 +189,7 @@ function draw() {
     head.className = "step__head";
     const who = document.createElement("span");
     who.className = "who" + (s.who === "app" ? " is-app" : "");
-    who.textContent = s.who === "app" ? "앱" : "직접";
+    who.textContent = s.who === "app" ? "앱" : s.who === "wait" ? "먼저" : "직접";
     const lab = document.createElement("span");
     lab.className = "step__label";
     lab.textContent = s.who === "app" ? s.rows.map((r) => r.label).join(" · ") : label(s.rows[0]);
@@ -197,7 +197,8 @@ function draw() {
     li.append(head);
     const why = document.createElement("p");
     why.className = "step__why";
-    why.textContent = s.who === "app" ? `${s.rows.length}칸을 내 자료로 채워요` : tip(s.rows[0]);
+    why.textContent = s.who === "app" ? `${s.rows.length}칸을 내 자료로 채워요`
+      : s.who === "wait" ? "앞의 구분 칸(졸업 구분 등)을 고르면 이어서 채워요" : tip(s.rows[0]);
     li.append(why);
     if (i === st.now && s.who === "me") {
       const acts = document.createElement("div");
@@ -239,18 +240,20 @@ async function fill_rows(rows) {
   }
   let ok = 0, miss = 0;
   const picks = [];   // 검색 창에서 못 고른 칸 → 직접 고르게 짚는다
+  const offs = [];    // 아직 꺼진 칸(앞의 「졸업 구분」 같은 칸을 골라야 켜짐) → 그 칸을 고르면 이어서 채운다
   st.filling = true;   // 앱이 넣으면서 켜진 칸 때문에 다시 읽지 않게
   for (const g of groups) {
     const res = (await call(g.fid, "fillSteps", g.items).catch(() => null)) || {};
     for (const it of g.items) {
       if (res[it.sjh] === "ok") { ok++; continue; }
       const r = rows.find((x) => x.sjh === it.sjh);
+      if (r && res[it.sjh] === "off") { offs.push(r); continue; }
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
       miss++;
     }
   }
   setTimeout(() => { st.filling = false; }, 2500);   // 넣은 뒤 1초 모아 오는 알림까지 무시
-  return { ok, miss, picks };
+  return { ok, miss, picks, offs };
 }
 
 async function run(i) {
@@ -263,11 +266,23 @@ async function run(i) {
     return say("여기까지 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
   }
   const s = st.steps[i];
+  if (s.who === "wait") {
+    // 꺼진 칸: 켜는 앞 칸을 짚고 기다렸다가, 고르면 그 칸들을 다시 앱이 채운다
+    say("짚은 칸을 먼저 골라 주세요. 고르면 꺼져 있던 칸을 이어서 채울게요.");
+    const r = s.rows[0];
+    const on = await call(st.frames[r.sjh], "waitOn", r.sjh, `이것부터 골라 주세요 · 고르면 「${(r.label || "").slice(0, 20)}」부터 이어서 채울게요`).catch(() => false);
+    if (i !== st.now) return;
+    st.steps[i] = on ? { who: "app", rows: s.rows, tries: (s.tries || 0) + 1 }
+                     : { who: "me", rows: [{ ...s.rows[0], status: "ask", why: PICK.off(s.rows[0].value) }] };
+    return run(i);
+  }
   if (s.who === "app") {
     say(`앱이 ${s.rows.length}칸을 채우고 있어요.`);
-    const { miss, picks } = await fill_rows(s.rows);
+    const { miss, picks, offs } = await fill_rows(s.rows);
     s.done = true;
     if (picks.length) st.steps.splice(i + 1, 0, ...picks.map((r) => ({ who: "me", rows: [r] })));
+    if (offs.length && (s.tries || 0) < 2) st.steps.splice(i + 1, 0, { who: "wait", rows: offs, tries: s.tries || 0 });
+    else if (offs.length) st.steps.splice(i + 1, 0, ...offs.map((r) => ({ who: "me", rows: [{ ...r, status: "ask", why: PICK.off(r.value) }] })));
     if (miss) say(`${miss}칸은 넣지 못했어요(선택지가 맞지 않거나 화면이 바뀜). 창에서 직접 확인해 주세요.`);
     return run(i + 1);
   }
@@ -300,10 +315,11 @@ async function fill_all() {
   const rows = st.steps.filter((s) => s.who === "app").flatMap((s) => s.rows);
   if (!rows.length) return say("앱이 채울 칸이 없어요. 주황색 칸을 직접 해 주세요.");
   say(`앱이 ${rows.length}칸을 채우고 있어요.`);
-  const { ok, miss: m0, picks } = await fill_rows(rows);
-  const miss = m0 + picks.length;
+  const { ok, miss: m0, picks, offs } = await fill_rows(rows);
+  const miss = m0 + picks.length + offs.length;
   st.steps.forEach((s) => { if (s.who === "app") s.done = true; });
   for (const r of picks) st.steps.push({ who: "me", rows: [r] });
+  for (const r of offs) st.steps.push({ who: "me", rows: [{ ...r, status: "ask", why: PICK.off(r.value) }] });
   draw();
   await api("/ext/filled", { pid: st.pid }).catch(() => {});
   say(`${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요. 창에서 직접 확인해 주세요.` : "") + " 주황색 칸은 직접 해 주세요.");
