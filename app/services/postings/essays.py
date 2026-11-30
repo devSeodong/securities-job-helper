@@ -221,13 +221,13 @@ def plain(text: str) -> str:
     return _MD_MARKS.sub("", text).strip()
 
 
-STEPS = ("쓰기", "빠른 검토", "15인 심사", "마무리")
+STEPS = ("쓰기", "빠른 검토", "모의 심사", "마무리")
 
 
 def flow(v: dict, limit: int | None = None) -> dict:
     """자소서 화면 맨 위 단계 막대와 「지금 할 일」 하나. AI 호출 없음.
 
-    쓰기 → 빠른 검토 → 15인 심사 → 마무리. 막대는 어디까지 왔는지를, 할 일은 지금 먼저 할 것 하나를 보여 준다
+    쓰기 → 빠른 검토 → 모의 심사 → 마무리. 막대는 어디까지 왔는지를, 할 일은 지금 먼저 할 것 하나를 보여 준다
     (답할 질문이 남았거나 글자 수가 넘으면 그게 먼저). 검토는 한 번 받으면 다음 단계로 넘어가고,
     AI 초안을 다시 쓰면(새 초안이 검토한 버전보다 뒤) 그 검토는 다시 받을 차례가 된다."""
     cur, rv, pv = v.get("current"), v.get("review"), v.get("panel")
@@ -267,9 +267,9 @@ def flow(v: dict, limit: int | None = None) -> dict:
     elif pv and pv.get("status") == "failed":
         act = ("지난 심사가 멈췄어요. 받은 답은 그대로 쓰고 이어서 해요.", "이어서 심사", f"{base}/panel", "submit", "")
     elif not panel_ok:
-        act = ("AI 심사위원 15명이 읽고 서로 반박해서 고칠 곳만 남겨요.", "15인 심사 받기", f"{base}/panel", "submit", "")
+        act = ("AI 심사위원들이 읽고 서로 반박해서 고칠 곳만 남겨요.", "모의 심사 받기", f"{base}/panel", "submit", "")
     elif pv.get("left"):
-        act = (f"15인 심사에서 {pv['left']}곳이 남았어요. 고친 문장을 넣거나 넘기면 돼요.",
+        act = (f"모의 심사에서 {pv['left']}곳이 남았어요. 고친 문장을 넣거나 넘기면 돼요.",
                f"남은 곳 {pv['left']}곳 고치기", f"/reviews/{pv['id']}", "link", "")
     else:
         act = ("이 문항은 다 정리했어요. 다른 문항과 함께 한 번에 훑어보세요.", "전체 미리보기", f"/postings/{pid}/preview", "link", "")

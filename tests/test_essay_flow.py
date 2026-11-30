@@ -28,7 +28,7 @@ def test_flow_steps_in_order():
     assert now(d) == "빠른 검토" and d["action"].endswith("/review") and d["tab"] == "quick"
     rv = {"id": 5, "version": 3}
     d = flow(v(CUR, rv), 800)
-    assert now(d) == "15인 심사" and d["label"] == "15인 심사 받기" and d["tab"] == "quick"   # 방금 받은 빠른 검토를 보여 줌
+    assert now(d) == "모의 심사" and d["label"] == "모의 심사 받기" and d["tab"] == "quick"   # 방금 받은 빠른 검토를 보여 줌
     pv = {"id": 9, "version": 3, "status": "running"}
     assert flow(v(CUR, rv, pv))["label"] == "진행 보기"
     pv = {"id": 9, "version": 3, "status": "done", "left": 4}
@@ -42,9 +42,9 @@ def test_flow_steps_in_order():
 def test_flow_review_once_is_enough_until_redraft():
     # 고친 문장을 넣어 버전이 올라도 다시 검토하라고 붙잡지 않는다. AI 초안을 새로 쓰면 다시 검토할 차례
     rv = {"id": 5, "version": 3}
-    assert now(flow(v({"version": 4, "source": "user"}, rv))) == "15인 심사"
+    assert now(flow(v({"version": 4, "source": "user"}, rv))) == "모의 심사"
     assert now(flow(v({"version": 6, "source": "ai"}, rv, draft={"version": 6}))) == "빠른 검토"
-    # 15인 심사를 먼저 받았으면 빠른 검토는 건너뛴 것으로 본다
+    # 모의 심사를 먼저 받았으면 빠른 검토는 건너뛴 것으로 본다
     pv = {"id": 9, "version": 3, "status": "done", "left": 0}
     assert now(flow(v(CUR, None, pv))) == "마무리"
 
@@ -53,4 +53,4 @@ def test_flow_open_question_does_not_rewind_steps():
     # 검토에서 나온 질문이 남아도 막대는 온 데까지 그대로, 할 일만 질문 답하기
     pv = {"id": 9, "version": 3, "status": "done", "left": 2}
     d = flow(v(CUR, {"id": 5, "version": 3}, pv, gaps={"open": 1, "total": 1, "answered_since": 0}))
-    assert now(d) == "15인 심사" and d["label"] == "질문 1개 답하기"
+    assert now(d) == "모의 심사" and d["label"] == "질문 1개 답하기"

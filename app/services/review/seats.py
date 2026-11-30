@@ -1,4 +1,4 @@
-"""15인 모의 심사 자리 배치.
+"""모의 심사 자리 배치.
 
 설계는 세 모델(GPT·Claude·Gemini) × 다섯 역할 = 15석이다.
 실제 심사에는 설정에서 로그인된 모델만 앉고, 빠진 모델의 자리는 남은 모델이 나눠 맡는다.
@@ -18,6 +18,15 @@ MODELS: tuple[str, ...] = ("gpt", "claude", "gemini")
 ROLES: tuple[str, ...] = ("team_lead", "hr", "risk", "executive", "peer")
 SEATS_PER_ROLE = 3
 TOTAL_SEATS = len(ROLES) * SEATS_PER_ROLE  # 15
+MIN_SEATS = 2   # 반박하려면 적어도 두 명
+
+
+def clamp(n) -> int:
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return TOTAL_SEATS
+    return max(MIN_SEATS, min(TOTAL_SEATS, n))
 
 
 @dataclass(frozen=True)
@@ -27,8 +36,9 @@ class Seat:
     model: str
 
 
-def allocate_seats(connected: list[str] | tuple[str, ...] | set[str]) -> list[Seat]:
-    """연결된 모델로 15석을 채운다. 연결된 모델이 없으면 ValueError."""
+def allocate_seats(connected: list[str] | tuple[str, ...] | set[str], size: int = TOTAL_SEATS) -> list[Seat]:
+    """연결된 모델로 size 석(2~15)을 채운다. 연결된 모델이 없으면 ValueError.
+    자리는 (회차, 역할) 순서로 앞에서부터 잘라서, 5명 이상이면 다섯 역할이 다 앉고 모델도 돌아가며 앉는다."""
     active = [m for m in MODELS if m in set(connected)]
     unknown = set(connected) - set(MODELS)
     if unknown:
@@ -42,7 +52,7 @@ def allocate_seats(connected: list[str] | tuple[str, ...] | set[str]) -> list[Se
         for role in ROLES:
             seats.append(Seat(no=len(seats) + 1, role=role, model=active[i % len(active)]))
             i += 1
-    return seats
+    return seats[:clamp(size)]
 
 
 def seat_counts(seats: list[Seat]) -> dict[str, int]:

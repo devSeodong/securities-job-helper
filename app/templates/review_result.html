@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}15인 모의 심사 결과 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
+{% block title %}모의 심사 결과 · {{ v.company or "공고" }} {{ v.no }}번{% endblock %}
 {% block bodyclass %} class="rv"{% endblock %}
 {% block content %}
-{# 피그마 T-05b 15인 모의 심사 · 결과 #}
+{# 피그마 T-05b 모의 심사 · 결과 #}
 <div class="pagehead">
   <div class="pagehead__text">
     <a class="back" href="/postings/{{ v.pid }}/essays/{{ v.qid }}">‹ {{ v.company or "공고" }} · 자소서 {{ v.no }}번</a>

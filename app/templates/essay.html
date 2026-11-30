@@ -145,7 +145,7 @@
 </form>
 <script>
 (() => {
-  // 검토 카드: 빠른 검토 · 15인 심사 탭
+  // 검토 카드: 빠른 검토 · 모의 심사 탭
   const openTab = name => {
     document.querySelectorAll("[data-rtab]").forEach(x => { const on = x.dataset.rtab === name; x.classList.toggle("is-on", on); x.setAttribute("aria-selected", on); });
     document.querySelectorAll("[data-rpane]").forEach(p => p.hidden = p.dataset.rpane !== name);

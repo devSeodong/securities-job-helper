@@ -193,7 +193,7 @@ def test_panel_pages(client, two):
     assert page.status_code == 200 and "고칠 부분이 <em class=\"is-red\">2개</em> 남았어요" in page.text and "반박으로 풀림" in page.text
     assert "이 문장으로 바꾸기" in page.text
     editor = client.get(f"/postings/{pid}/essays/{qid}")
-    assert "15인 심사" in editor.text and f"/reviews/{rid}" in editor.text
+    assert "모의 심사" in editor.text and f"/reviews/{rid}" in editor.text
 
     iid = next(i["id"] for i in panel.view(db, rid)["left"] if i["quote"])
     res = client.post(f"/reviews/{rid}/issues/{iid}/apply", follow_redirects=False)
@@ -317,13 +317,13 @@ def test_editor_left_count_follows_fixes(client, two):
 
 
 def test_editor_one_review_card_with_tabs(client, two):
-    # 두 검토는 오른쪽 검토 카드 하나의 탭. 심사 전에도 「15인 심사 받기」 자리가 있고, 마지막으로 받은 검토 탭이 열린다
+    # 두 검토는 오른쪽 검토 카드 하나의 탭. 심사 전에도 「모의 심사 받기」 자리가 있고, 마지막으로 받은 검토 탭이 열린다
     db = client.app.state.db
     pid, qid = _setup(db)
     page = client.get(f"/postings/{pid}/essays/{qid}").text
     card = page[page.index('id="review-card"'):]
     assert 'data-rtab="quick"' in card and 'data-rtab="panel"' in card
-    assert "빠른 검토 받기" in card and "15인 심사 받기" in card and card.index('id="panel"') < card.index("쓸 경험")
+    assert "빠른 검토 받기" in card and "모의 심사 받기" in card and card.index('id="panel"') < card.index("쓸 경험")
     assert 'aria-label="검토"' not in page                            # 답 칸 아래 검토 버튼 묶음은 없앰
     r = panel.start(db, pid, qid, two)
     panel.run(db, r["id"], two)
@@ -331,3 +331,24 @@ def test_editor_one_review_card_with_tabs(client, two):
     assert "남은 곳 고치러 가기" in page and 'rcard__pane is-left' in page and "답안 작성" in page
     assert 'data-rpane="panel">' in page                              # 15인 탭이 열려 있음(hidden 없음)
     assert "곳 남음" in page and 'id="flow"' in page
+
+def test_panel_size_choice(client, two):
+    """심사위원 수를 2~15명 중 고르면 그만큼만 앉고, 고른 수는 다음에도 남는다."""
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    client.app.state.llm_providers = two
+    editor = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'name="size"' in editor and '<option value="15" selected>' in editor and "모의 심사 받기" in editor
+    pv = client.post(f"/postings/{pid}/essays/{qid}/panel", data={"size": "5"}, follow_redirects=False)
+    assert "많아야 11번" in pv.text and 'name="size" value="5"' in pv.text
+    res = client.post(f"/postings/{pid}/essays/{qid}/panel", data={"confirm": "1", "size": "5"}, follow_redirects=False)
+    rid = int(res.headers["location"].split("/")[2])
+    t = panel._ACTIVE.get(rid)
+    if t:
+        t.join(timeout=20)
+    v = panel.view(db, rid)
+    assert v["status"] == "done" and len(v["seats"]) == 5
+    assert len({s["role"] for s in v["seats"]}) == 5
+    solos = [p for llm in two.values() for p in llm.prompts if "혼자 읽고" in p]
+    assert len(solos) == 5
+    assert panel.size_of(db) == 5                                     # 다음 심사도 5명으로

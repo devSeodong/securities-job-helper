@@ -1,11 +1,11 @@
-{# 자소서 화면 오른쪽 검토 카드: 빠른 검토 · 15인 심사를 한 카드의 탭으로. 큰 답 저장 form 안이라 버튼은 formaction #}
+{# 자소서 화면 오른쪽 검토 카드: 빠른 검토 · 모의 심사를 한 카드의 탭으로. 큰 답 저장 form 안이라 버튼은 formaction #}
 {% set rv = v.review %}{% set pv = v.panel %}{% set jk = v.posting.id ~ ":" ~ v.q.id %}
 {% if v.current %}
 <section class="card rcard" id="review-card">
-  <div class="card__head"><h2 class="card__title">검토 {{ tip("빠른 검토는 AI 한 명이 바로 점수와 고칠 문장을 줘요. 15인 심사는 AI 심사위원 15명이 따로 읽고 서로 반박해서, 반박을 이겨 낸 지적만 남겨요. 보통 빠른 검토로 다듬고 마지막에 15인 심사를 받아요.") }}</h2></div>
+  <div class="card__head"><h2 class="card__title">검토 {{ tip("빠른 검토는 AI 한 명이 바로 점수와 고칠 문장을 줘요. 모의 심사는 AI 심사위원 2~15명(고를 수 있어요)이 따로 읽고 서로 반박해서, 반박을 이겨 낸 지적만 남겨요. 보통 빠른 검토로 다듬고 마지막에 모의 심사를 받아요.") }}</h2></div>
   <nav class="segtabs rcard__tabs" role="tablist">
     <button class="segtabs__item{% if v.flow.tab == 'quick' %} is-on{% endif %}" type="button" role="tab" data-rtab="quick" aria-selected="{{ 'true' if v.flow.tab == 'quick' else 'false' }}">빠른 검토 <small>{{ rv.version ~ "번째" if rv else "아직" }}</small></button>
-    <button class="segtabs__item{% if v.flow.tab == 'panel' %} is-on{% endif %}" type="button" role="tab" data-rtab="panel" aria-selected="{{ 'true' if v.flow.tab == 'panel' else 'false' }}">15인 심사 <small{% if pv and pv.status == 'done' and pv.left %} class="is-left"{% endif %}>{% if not pv %}아직{% elif pv.status == "done" %}{{ pv.left ~ "곳 남음" if pv.left else "정리함" }}{% elif pv.status == "failed" %}멈춤{% else %}하는 중{% endif %}</small></button>
+    <button class="segtabs__item{% if v.flow.tab == 'panel' %} is-on{% endif %}" type="button" role="tab" data-rtab="panel" aria-selected="{{ 'true' if v.flow.tab == 'panel' else 'false' }}">모의 심사 <small{% if pv and pv.status == 'done' and pv.left %} class="is-left"{% endif %}>{% if not pv %}아직{% elif pv.status == "done" %}{{ pv.left ~ "곳 남음" if pv.left else "정리함" }}{% elif pv.status == "failed" %}멈춤{% else %}하는 중{% endif %}</small></button>
   </nav>
 
   <div class="rcard__pane" id="review" data-rpane="quick"{% if v.flow.tab != 'quick' %} hidden{% endif %}>
@@ -39,7 +39,7 @@
     <p class="pcard__say">{% if pv.left %}지적 {{ pv.total }}개 중 {{ pv.left }}곳이 남았어요. 결과 화면에서 고친 문장을 넣거나 넘길 수 있어요.{% else %}지적 {{ pv.total }}개를 모두 정리했어요.{% endif %}</p>
     <div class="pcard__btns">
       <a class="btn btn--white" href="/reviews/{{ pv.id }}">{{ "남은 곳 고치러 가기 ›" if pv.left else "결과 보기 ›" }}</a>
-      {% if pv.version != v.current.version %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">지금 글로 다시 심사</button>{% endif %}
+      {% if pv.version != v.current.version %}<label class="pcard__size">심사위원 <select name="size" aria-label="심사위원 수">{% for n in range(2, 16) %}<option value="{{ n }}"{% if n == v.panel_size %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>명</label><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">지금 글로 다시 심사</button>{% endif %}
     </div>
     {% elif pv and pv.status in ("running", "queued", "paused") %}
     <p class="pcard__say">심사위원들이 토론하고 있어요.</p>
@@ -48,8 +48,8 @@
     <p class="pcard__say">지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.</p>
     <div class="pcard__btns"><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">이어서 심사</button></div>
     {% else %}
-    <p class="pcard__say">AI 심사위원 15명이 따로 읽고 서로 반박해요. 반박을 이겨 낸 지적만 남기고 고친 문장까지 만들어 줘요.</p>
-    <div class="pcard__btns"><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사 받기</button></div>
+    <p class="pcard__say">AI 심사위원들이 따로 읽고 서로 반박해요. 반박을 이겨 낸 지적만 남기고 고친 문장까지 만들어 줘요.</p>
+    <div class="pcard__btns"><label class="pcard__size">심사위원 <select name="size" aria-label="심사위원 수">{% for n in range(2, 16) %}<option value="{{ n }}"{% if n == v.panel_size %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>명</label><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">모의 심사 받기</button></div>
     {% endif %}
   </div>
 </section>

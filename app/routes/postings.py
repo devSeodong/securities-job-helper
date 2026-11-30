@@ -143,6 +143,8 @@ def essay_page(request: Request, pid: int, qid: int):
         v["review"] = quick.latest(request.app.state.db, qid)
         v["panel"] = panel.latest_for(request.app.state.db, qid)
         v["flow"] = essays.flow(v, v["q"].get("char_limit"))
+        from app.services.review import panel as _panel
+        v["panel_size"] = _panel.size_of(request.app.state.db)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))

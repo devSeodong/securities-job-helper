@@ -60,3 +60,13 @@ def test_rebuttal_with_single_model_uses_other_roles():
     picked = rebuttal_candidates(seats, raiser)
     assert len(picked) == 2
     assert all(s.role != raiser.role for s in picked)
+
+
+def test_size_picks_first_seats_covering_roles_first():
+    from app.services.review.seats import ROLES
+    seats = allocate_seats(["claude", "gemini"], 5)
+    assert len(seats) == 5 and {s.role for s in seats} == set(ROLES)       # 5명이면 다섯 역할이 하나씩
+    assert {s.model for s in seats} == {"claude", "gemini"}
+    assert len(allocate_seats(["claude"], 1)) == 2                          # 반박하려면 적어도 둘
+    assert len(allocate_seats(["claude"], 99)) == 15
+    assert [s.no for s in allocate_seats(["claude"], 3)] == [1, 2, 3]

@@ -276,7 +276,7 @@ class ClaudeCli:
 
 
     def run_stream(self, prompt: str, on_text: Callable[[str], None]) -> Reply:
-        """글자가 나오는 대로 on_text 로 알린다(15인 심사 실시간 화면)."""
+        """글자가 나오는 대로 on_text 로 알린다(모의 심사 실시간 화면)."""
         exe = which("claude")
         if not exe:
             raise LLMError("Claude Code가 설치되지 않았어요.")
