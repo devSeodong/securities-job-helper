@@ -153,8 +153,8 @@ def latest(conn: sqlite3.Connection, qid: int) -> dict | None:
     return d
 
 
-def apply_fix(conn: sqlite3.Connection, pid: int, qid: int, issue_id: int) -> int:
-    """고친 문장을 지금 글에 넣어 새 버전을 만든다."""
+def apply_fix(conn: sqlite3.Connection, pid: int, qid: int, issue_id: int, text: str | None = None) -> int:
+    """고친 문장을 지금 글에 넣어 새 버전을 만든다. text: 화면에서 손본 문장(없으면 AI가 고친 문장 그대로)."""
     i = conn.execute("SELECT * FROM review_issues WHERE id = ?", (issue_id,)).fetchone()
     if i is None or not i["suggestion_before"] or not i["suggestion_after"]:
         raise KeyError(issue_id)
@@ -162,7 +162,8 @@ def apply_fix(conn: sqlite3.Connection, pid: int, qid: int, issue_id: int) -> in
                        "ORDER BY version DESC LIMIT 1", (qid,)).fetchone()
     if cur is None or i["suggestion_before"] not in cur["text"]:
         raise ValueError("고칠 문장이 지금 글에 없어요. 이미 고쳤을 수 있어요.")
-    text = cur["text"].replace(i["suggestion_before"], i["suggestion_after"], 1)
+    after = essays.plain(" ".join((text or "").split())) or i["suggestion_after"]
+    text = cur["text"].replace(i["suggestion_before"], after, 1)
     ver, _ = essays.save(conn, pid, qid, text, json.loads(cur["experience_ids_json"] or "[]"))
     conn.execute("UPDATE review_issues SET status = 'resolved', applied_version = ? WHERE id = ?", (ver, issue_id))
     conn.commit()

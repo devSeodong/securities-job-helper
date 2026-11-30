@@ -155,11 +155,11 @@ def issue_dismiss(request: Request, rid: int, iid: int):
 
 
 @router.post("/reviews/{rid}/issues/{iid}/apply")
-def apply_fix(request: Request, rid: int, iid: int):
+def apply_fix(request: Request, rid: int, iid: int, text: str = Form("")):
     conn = request.app.state.db
     try:
         v = panel.view(conn, rid)
-        ver = quick.apply_fix(conn, v["pid"], v["qid"], iid)
+        ver = quick.apply_fix(conn, v["pid"], v["qid"], iid, text)
         request.app.state.flash = f"고친 문장을 넣어 {ver}번째 버전으로 저장했어요."
     except KeyError:
         pass

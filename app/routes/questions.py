@@ -84,7 +84,7 @@ def card_skip(request: Request, exp_id: int):
 
 
 @router.post("/questions/{qid}/answer")
-def answer(request: Request, qid: int, text: str = Form("")):
+def answer(request: Request, qid: int, text: str = Form(""), next: str = Form("")):
     conn = request.app.state.db
     try:
         exp_id = eq.answer(conn, qid, text)
@@ -92,13 +92,13 @@ def answer(request: Request, qid: int, text: str = Form("")):
         return RedirectResponse("/questions", status_code=303)
     except ValueError:
         request.app.state.flash = "답을 적어 주세요. 모르면 「잘 모르겠어요」를 눌러도 돼요."
-        return RedirectResponse(f"/questions?q={qid}", status_code=303)
+        return RedirectResponse(_back(next) or f"/questions?q={qid}", status_code=303)
     request.app.state.flash = "경험 카드에 채웠어요." if exp_id else "답을 저장했어요. 자소서 초안을 다시 쓸 때 써요."
-    return RedirectResponse(_after(conn), status_code=303)
+    return RedirectResponse(_back(next) or _after(conn), status_code=303)
 
 
 @router.post("/questions/{qid}/skip")
-def skip(request: Request, qid: int, how: str = Form("later")):
+def skip(request: Request, qid: int, how: str = Form("later"), next: str = Form("")):
     conn = request.app.state.db
     status = "unknown" if how == "unknown" else "later"
     try:
@@ -107,7 +107,12 @@ def skip(request: Request, qid: int, how: str = Form("later")):
         pass
     request.app.state.flash = ("이 칸은 비워 둘게요. 다시 묻지 않아요." if status == "unknown"
                                else "나중에 다시 물어볼게요.")
-    return RedirectResponse(_after(conn), status_code=303)
+    return RedirectResponse(_back(next) or _after(conn), status_code=303)
+
+
+def _back(next: str) -> str:
+    """자소서 화면처럼 다른 화면에서 답했으면 그 화면으로 돌아간다(앱 안 주소만)."""
+    return next if next.startswith("/") and not next.startswith("//") and "\\" not in next else ""
 
 
 def _after(conn) -> str:
