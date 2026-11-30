@@ -951,3 +951,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .xsum--wide .xstat > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xsum--wide .xstat--wide { grid-column: span 2; }
 @media (max-width: 720px) { .xsum--wide .xstat--wide { grid-column: auto; } .xsum--wide .xstat > * { white-space: normal; } }
+.xsum--wide .xstat { padding: 18px 22px; gap: 6px; }
+.xsum--wide .xstat span { font-size: 15px; }
+.xsum--wide .xstat b { font-size: 32px; line-height: 1.2; }
+.xsum--wide .xstat b small { font-size: 17px; margin-left: 4px; }
+.xsum--wide .xstat em { font-size: 14px; }
