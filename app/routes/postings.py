@@ -232,6 +232,24 @@ def _draft_message(r: dict) -> str:
     return msg
 
 
+@router.post("/postings/{pid}/essays/{qid}/fit")
+def essay_fit(request: Request, pid: int, qid: int):
+    """글자 수 제한을 넘은 답을 AI 1번으로 줄여 새 버전으로. 뒤에서 돌린다."""
+    from app.services.postings import fit
+
+    def work(conn):
+        r = fit.fit(conn, pid, qid)
+        if not r["limit"] or r["before"] <= r["limit"]:
+            return "글자 수가 이미 제한 안이에요."
+        msg = f"{r['before']:,}자를 {r['after']:,}자로 줄여 {r['version']}번째 버전으로 저장했어요."
+        if r["after"] > r["limit"]:
+            msg += f" 아직 {r['after'] - r['limit']:,}자 넘어요. 한 번 더 누르거나 직접 줄여 주세요."
+        return msg
+
+    bg.start_for(request, f"fit:{pid}:{qid}", "AI가 글자 수에 맞게 줄이고 있어요", work, hint="보통 20~40초 걸려요", short="글자 수 맞추는 중")
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/review")
 def essay_review(request: Request, pid: int, qid: int):
     def work(conn):
