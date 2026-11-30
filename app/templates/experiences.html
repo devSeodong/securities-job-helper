@@ -41,7 +41,7 @@
     <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length }}</b></button>
     {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
-    {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험 찾기") }}{% endif %}
+    {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험 이름·키워드로 찾기") }}{% endif %}
   </div>
   {% if undigested and not uncategorized %}
   <div class="catnote">

@@ -308,4 +308,19 @@ def test_editor_left_count_follows_fixes(client, two):
         client.post(f"/reviews/{r['id']}/issues/{i['id']}/dismiss")
     assert panel.latest_for(db, qid)["left"] == 0
     page = client.get(f"/postings/{pid}/essays/{qid}").text
-    assert "남은 지적을 모두 정리했어요" in page and "고칠 곳 0곳" not in page
+    assert "개를 모두 정리했어요" in page and 'class="card pcard"' in page        # 남은 곳이 없으면 주황 표시 없음
+    d = panel.latest_for(db, qid)
+    assert d["kept"] == len(left) and d["total"] == d["rebutted"] + d["applied"] + d["kept"] + d["left"]
+
+
+def test_editor_panel_card_on_top_right(client, two):
+    # 15인 심사 카드는 편집기 오른쪽 맨 위. 심사 전에도 「15인 심사 받기」로 자리가 있다
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    right = page[page.index('id="panel"'):]
+    assert "15인 심사 받기" in right and right.index('id="panel"') < right.index("쓸 경험")
+    r = panel.start(db, pid, qid, two)
+    panel.run(db, r["id"], two)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "남은 곳 고치러 가기" in page and 'pcard is-left' in page and "답안 작성" in page

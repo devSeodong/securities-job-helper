@@ -17,7 +17,7 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v1"
+PLAN_VERSION = "essay-plan-v2"
 DRAFT_VERSION = "essay-draft-v3"   # v2: 문장에 마크다운 금지, v3: 소제목(title)·문단 나누기, 지원자 규칙 우선
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
@@ -65,7 +65,8 @@ PLAN_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 설계를 돕�
 - 한 경험을 여러 문항에 쓰지 않도록 나눈다. 꼭 겹쳐야 하면 why 에 이유를 적는다.
 - 지원 동기·입사 후 포부처럼 경험이 꼭 필요하지 않은 문항은 이어지는 경험이 있을 때만 고르고, 없으면 [].
 - 카드에 없는 내용을 지어내지 않는다.
-JSON 하나만 답해: {"assign": [{"no": 1, "exps": ["E3"], "why": "한 줄 이유"}]}
+- 경험마다 이 문항에 고른 까닭을 25자 안의 짧은 말로 적는다(예: "고객 응대 개선을 숫자로 보여 줌"). 문장으로 늘어놓지 않는다.
+JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자 안 까닭"}], "why": "한 줄 이유"}]}
 """
 
 
@@ -95,17 +96,21 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
             continue
         if q is None:
             continue
-        ids = []
+        ids, whys = [], {}
         for x in a.get("exps") or []:
-            m = re.fullmatch(r"E?(\d+)", str(x).strip())
+            ref, w = (x.get("id"), x.get("why")) if isinstance(x, dict) else (x, "")
+            m = re.fullmatch(r"E?(\d+)", str(ref or "").strip())
             if m and int(m.group(1)) in valid and int(m.group(1)) not in ids:
                 ids.append(int(m.group(1)))
+                if str(w or "").strip():
+                    whys[str(m.group(1))] = str(w).strip()[:40]
         why = str(a.get("why") or "").strip()
-        conn.execute("""INSERT INTO essay_plans(essay_question_id, experience_ids_json, reason, created_at) VALUES (?, ?, ?, ?)
+        conn.execute("""INSERT INTO essay_plans(essay_question_id, experience_ids_json, reason, exp_reasons_json, created_at)
+                        VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(essay_question_id) DO UPDATE SET experience_ids_json = excluded.experience_ids_json,
-                          reason = excluded.reason, created_at = excluded.created_at""",
-                     (q["id"], json.dumps(ids), why, _now()))
-        out[q["id"]] = {"experience_ids": ids, "reason": why}
+                          reason = excluded.reason, exp_reasons_json = excluded.exp_reasons_json, created_at = excluded.created_at""",
+                     (q["id"], json.dumps(ids), why, json.dumps(whys, ensure_ascii=False), _now()))
+        out[q["id"]] = {"experience_ids": ids, "reason": why, "why": whys}
     conn.commit()
     return out
 

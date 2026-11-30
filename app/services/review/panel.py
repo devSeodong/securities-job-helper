@@ -686,6 +686,11 @@ def latest_for(conn: sqlite3.Connection, qid: int) -> dict | None:
         return None
     d = dict(row)
     # 결과 화면의 「남은 지적」과 같은 기준(고친 문장을 넣었거나 넘어간 지적은 뺀다). 심사 끝난 때의 숫자를 쓰지 않는다.
-    d["left"] = conn.execute("""SELECT COUNT(*) FROM review_issues WHERE review_id = ? AND status != 'resolved'
-                                AND applied_version IS NULL AND COALESCE(dismissed, 0) = 0""", (d["id"],)).fetchone()[0]
+    c = conn.execute("""SELECT COUNT(*),
+                          SUM(status = 'resolved'),
+                          SUM(status != 'resolved' AND applied_version IS NOT NULL),
+                          SUM(status != 'resolved' AND applied_version IS NULL AND COALESCE(dismissed, 0) = 1),
+                          SUM(status != 'resolved' AND applied_version IS NULL AND COALESCE(dismissed, 0) = 0)
+                        FROM review_issues WHERE review_id = ?""", (d["id"],)).fetchone()
+    d["total"], d["rebutted"], d["applied"], d["kept"], d["left"] = (int(x or 0) for x in c)
     return d
