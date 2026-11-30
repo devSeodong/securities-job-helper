@@ -34,7 +34,7 @@
   <tbody>
   {% for g in b.cards %}
   <tr class="xrow{% if g.all_later %} is-later{% endif %}" data-href="/questions/exp/{{ g.id }}">
-    <td class="lt-when">{{ g.period|short_period or "기간 없음" }}</td>
+    <td class="lt-when">{% for x in g.period|period_lines %}<span>{% set m = x|period_split %}{% if m[0] %}<small>{{ m[0] }}</small>{% endif %}{{ m[1] }}</span>{% else %}기간 없음{% endfor %}</td>
     <td class="lt-what"><a href="/questions/exp/{{ g.id }}"><b>{{ g.title }}</b></a>{% if g.all_later %}<span>미뤄 둔 경험</span>{% endif %}</td>
     <td class="lt-cat">{{ g.category }}</td>
     <td class="lt-kw">{{ g.chips|join(" · ") }}</td>

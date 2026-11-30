@@ -91,6 +91,23 @@ def numbold(text: str | None):
 templates.env.filters["numbold"] = numbold
 
 
+def period_lines(text: str | None) -> list[str]:
+    """표의 기간 칸: 「인턴 2026.07 ~ 2026.10, 정규직 2026.10 ~ 재직 중」을 기간마다 한 줄로."""
+    import re
+    return [p.strip() for p in re.split(r"\s*[,;\n]\s*", short_period(text)) if p.strip()]
+
+
+def period_split(line: str) -> tuple[str, str]:
+    """「인턴 2026.07 ~ 2026.10」 → ("인턴", "2026.07 ~ 2026.10"). 이름표는 위 줄, 날짜는 한 줄로."""
+    import re
+    m = re.match(r"^(\D*?)\s*(\d.*)$", line)
+    return (m.group(1).strip(), m.group(2)) if m and m.group(1).strip() else ("", line)
+
+
+templates.env.filters["period_lines"] = period_lines
+templates.env.filters["period_split"] = period_split
+
+
 def short_period(text: str | None) -> str:
     """카드용 짧은 기간. 괄호 속 설명을 빼고 2024.07.05 → 2024.07 처럼 날짜를 줄인다."""
     import re

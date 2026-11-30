@@ -90,3 +90,12 @@ def test_list_uses_digest_and_hides_long_text(client, monkeypatch):
     client.post(f"/experiences/{eid}/digest")
     r = client.get("/experiences")
     assert "문서 검사 모듈 개발" in r.text            # AI 한 줄 요약이 있으면 그걸 쓴다
+
+
+def test_period_lines():
+    from app.routes.pages import period_lines
+    assert period_lines("인턴 2026.07 ~ 2026.10, 정규직 2026.10 ~ 재직 중") == ["인턴 2026.07 ~ 2026.10", "정규직 2026.10 ~ 재직 중"]
+    assert period_lines("2024/03 ~ 2025/02") == ["2024/03 ~ 2025/02"] and period_lines(None) == []
+    from app.routes.pages import period_split
+    assert period_split("정규직 2026.10 ~ 재직 중") == ("정규직", "2026.10 ~ 재직 중")
+    assert period_split("2025.07 ~ 2025.08") == ("", "2025.07 ~ 2025.08")
