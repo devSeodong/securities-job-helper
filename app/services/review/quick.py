@@ -16,16 +16,18 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-VERSION = "quick-review-v2"   # v2: 고친 문장에 마크다운 금지
+VERSION = "quick-review-v3"   # v2: 고친 문장에 마크다운 금지, v3: 증권사 고정 빼고 공고 기준·초점과 나열
 MAX_PROMPT_CHARS = 6_000      # 한국어 기준 대략 4,000토큰
 KINDS = {"fit": "문항 적합", "specific": "구체성", "job": "직무 연결", "structure": "구성", "fact": "사실 확인",
          "style": "문장"}
 SEVERITY = ("high", "mid", "low")
 
-INSTRUCTIONS = """너는 증권사 채용 서류 심사위원이야. 지원자의 자기소개서 답 하나를 빠르게 검토해.
+INSTRUCTIONS = """너는 아래 공고 회사의 채용 서류 심사위원이야. 지원자의 자기소개서 답 하나를 빠르게 검토해.
 - 점수(1~5): fit(문항이 묻는 것에 답했나), specific(행동·숫자로 구체적인가), job(공고 직무와 이어지나),
-  structure(구성과 흐름), fact(아래 경험 카드와 다른 말·부풀린 말이 없나).
+  structure(한 가지 메시지로 모였나, 사실을 나열하지 않았나, 흐름), fact(아래 경험 카드와 다른 말·부풀린 말이 없나).
 - issues: 고칠 곳을 중요한 순서로 최대 6개. quote 는 답에서 그대로 옮긴 문장이나 구절(바꾸지 말 것).
+  이력서처럼 사실을 늘어놓은 문단, 문항·직무와 상관없는 문단처럼 글 전체의 문제가 있으면 그걸 먼저(kind structure).
+  이때 quote 는 그 문단 전체, fix 는 메시지를 받치는 사실만 남겨 줄인 문단.
   fix 는 고친 문장 제안. 경험 카드와 답에 있는 사실로만 고친다. 숫자·성과를 지어내지 않는다.
   고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
   fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.

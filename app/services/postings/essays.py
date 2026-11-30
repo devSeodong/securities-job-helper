@@ -221,12 +221,6 @@ def plain(text: str) -> str:
 STEPS = ("쓰기", "빠른 검토", "15인 심사", "마무리")
 
 
-def review_asks(v: dict) -> set:
-    """빠른 검토 카드에서 바로 답하는 질문 id. 「초안에 필요한 답」에는 겹쳐 보이지 않는다."""
-    rv = v.get("review") or {}
-    return {i["question_id"] for i in rv.get("issues") or [] if i.get("ask")}
-
-
 def flow(v: dict, limit: int | None = None) -> dict:
     """자소서 화면 맨 위 단계 막대와 「지금 할 일」 하나. AI 호출 없음.
 
@@ -257,11 +251,8 @@ def flow(v: dict, limit: int | None = None) -> dict:
     if not cur:
         act = ("경험을 체크하고 AI 초안을 받거나, 직접 써서 저장해 보세요.", "AI 초안 쓰기", f"{base}/draft", "submit", f"draft:{jk}")
     elif gs.get("open"):
-        # 빠른 검토에서 나온 질문은 검토 카드에서 답한다. 나머지(초안 빈 자리)가 있으면 그쪽으로
-        in_review = review_asks(v)
-        rest = [g for g in v.get("gaps") or [] if g.get("status") == "open" and g.get("question_id") not in in_review]
         act = (f"답이 필요한 질문이 {gs['open']}개 있어요. 아는 만큼 답하면 글에 채울 수 있어요.",
-               f"질문 {gs['open']}개 답하기", "#gaps" if rest or not in_review else "#review", "link", "")
+               f"질문 {gs['open']}개 답하기", "#gaps", "link", "")
     elif gs.get("answered_since") and cur.get("source") == "ai":
         act = ("질문 답이 모두 모였어요. 다시 쓰면 그 답으로 빈 자리를 채워요.", "AI 초안 다시 쓰기", f"{base}/draft", "submit", f"draft:{jk}")
     elif over > 0:

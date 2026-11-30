@@ -15,7 +15,7 @@ from app.services.clock import local
 from app.db.settings import get_setting
 from app.services.llm.client import complete_json, pick_provider
 
-VERSION = "gaps-v2"   # v2: 화면 키워드(key)·한 문장 총평
+VERSION = "gaps-v3"   # v2: 화면 키워드(key)·한 문장 총평, v3: 증권사 고정 빼기
 DEFAULT_JOBS = ["리서치", "IB", "리스크"]
 
 JOB_HINT = {
@@ -45,7 +45,7 @@ def ledger_hash(conn: sqlite3.Connection) -> str:
 
 def build_prompt(job: str, cards: list[tuple[int, str]]) -> str:
     body = "\n\n".join(f"E{i}\n{t}" for i, t in cards)
-    return f"""너는 증권사 채용을 잘 아는 취업 코치야. 아래는 지원자의 경험 장부야.
+    return f"""너는 이 직무 채용을 잘 아는 취업 코치야. 아래는 지원자의 경험 장부야.
 지원 직무: {job} ({JOB_HINT.get(job, "")})
 
 할 일

@@ -18,7 +18,7 @@ from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v2"
-DRAFT_VERSION = "essay-draft-v3"   # v2: 문장에 마크다운 금지, v3: 소제목(title)·문단 나누기, 지원자 규칙 우선
+DRAFT_VERSION = "essay-draft-v4"   # v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -122,22 +122,38 @@ def plan_for(conn, qid: int) -> dict | None:
 
 # 2) 초안 ---------------------------------------------------------------
 
-DRAFT_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 초안을 쓰는 담당이야. 아래 규칙을 꼭 지켜.
+DRAFT_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 초안을 쓰는 담당이야. 좋은 자소서는 자료를 다 옮긴 글이 아니라,
+문항이 묻는 것에 한 가지 답을 하고 그 답을 장면으로 증명하는 글이야. 아래 순서와 규칙을 꼭 지켜.
+
+먼저 설계(point·plan 에 적는다)
+A. point: 이 문항에 대한 내 답을 한 문장으로 정한다. 문항이 묻는 것(예: 직무 역량, 협업, 실패 극복, 지원 동기)과
+   공고의 하는 일 하나에 바로 이어져야 한다. 글 전체가 이 한 문장을 증명하는 데 쓰인다.
+B. plan: point 를 가장 잘 증명하는 경험 1~2개를 중심 장면으로 고른다. 「쓸 경험」이 더 많으면 나머지는 point 를 받쳐 줄 때만
+   한 문장으로 잇고, 아니면 쓰지 않는다.
+   고른 경험마다 장면 하나를 정한다: 무슨 문제가 있었고, 내가 무엇을 판단했고(왜), 무엇을 했고, 무엇이 바뀌었나.
+C. 고르지 않은 사실은 버린다. 카드에 있다고 다 쓰지 않는다. 담당 업무 목록, 기술 이름 나열, 기간·소속·인원 같은
+   이력서 정보는 장면을 이해하는 데 필요한 만큼만 한 번 짧게 쓴다(이력서에 이미 있는 정보다).
+
+글 쓰기 규칙
 1. 아래 「쓸 경험」「동생 답」「공고」에 있는 사실만 쓴다. 숫자·성과·역할·기간을 지어내거나 부풀리지 않는다.
 2. 문장마다 근거를 src 에 적는다. 경험 카드 칸은 E번호.칸(E3.action, E3.metrics, E3.result 등), 동생 답은 A번호, 공고 내용은 P.
-3. 이 문항에 꼭 필요한 사실이 자료에 없으면(예: 성과의 숫자, 그렇게 판단한 이유, 지원 동기의 계기), 문장 안 그 자리에 {{G1}} 처럼
+3. 장면에 꼭 필요한 사실이 자료에 없으면(예: 성과의 숫자, 그렇게 판단한 이유, 지원 동기의 계기), 문장 안 그 자리에 {{G1}} 처럼
    빈 자리를 두고 gaps 에 동생에게 물을 질문을 적는다. 질문 하나에 하나만, 동생이 바로 답할 수 있게 구체적으로.
    이미 「동생 답」에서 답한 것은 다시 묻지 않는다. 「모름」으로 답한 것은 그 내용 없이 쓴다.
-4. 「열정」「최선을 다해」「소통 능력」「많이 배웠다」처럼 근거 없는 꾸밈말로 문장을 채우지 않는다. 행동과 결과로 보여 준다.
-5. 합니다체. 글자 수 제한이 있으면 공백 포함 제한의 85~100% 안에서(소제목도 글자 수에 든다).
-   새 문단을 시작하는 문장에 "br": true 를 단다(첫 문장 빼고).
-6. 「동생 답」의 표현과 낱말은 되도록 살린다(동생의 글처럼 들리게).
-7. 문장은 지원서에 그대로 붙여 넣는 글이라 마크다운(**, -, # 같은 기호)을 쓰지 않는다.
-8. 소제목·제목은 sentences 가 아니라 title 에 한 줄로 적는다. 아래 「지원자가 정한 자소서 규칙」이 소제목을 쓰라고 하면
+4. 첫 문단 첫 문장에 point 를 쓴다(두괄식). 마지막 문단은 그 경험이 공고의 하는 일 하나에 어떻게 쓰일지 구체적으로 한두 문장.
+   「또한」「그리고」로 사실을 이어 붙이는 나열 대신, 장면 안에서 판단의 이유와 결과를 보여 준다.
+5. 「열정」「최선을 다해」「소통 능력」「많이 배웠다」처럼 근거 없는 꾸밈말로 문장을 채우지 않는다. 행동과 결과로 보여 준다.
+6. 합니다체. 글자 수 제한이 있으면 공백 포함 제한의 80~100% 안에서(소제목도 글자 수에 든다).
+   분량은 사실을 더 늘어놓아서가 아니라 고른 장면의 판단·행동·결과를 깊게 써서 채운다. 장면이 짧으면 빈 자리로 묻는다.
+   새 문단을 시작하는 문장에 "br": true 를 단다(첫 문장 빼고). 한 문단은 장면 하나 또는 생각 하나.
+7. 「동생 답」의 표현과 낱말은 되도록 살린다(동생의 글처럼 들리게).
+8. 문장은 지원서에 그대로 붙여 넣는 글이라 마크다운(**, -, # 같은 기호)을 쓰지 않는다.
+9. 소제목·제목은 sentences 가 아니라 title 에 한 줄로 적는다. 아래 「지원자가 정한 자소서 규칙」이 소제목을 쓰라고 하면
    반드시 title 을 채우고(모양도 그 규칙대로), 그런 규칙이 없으면 title 은 "".
-9. 「지원자가 정한 자소서 규칙」의 문체·모양·문단 규칙은 위 5·7·8보다 앞선다. 다만 1(사실만)은 늘 지킨다.
+10. 「지원자가 정한 자소서 규칙」의 문체·모양·문단 규칙은 위 4·6·8·9보다 앞선다. 다만 1(사실만)은 늘 지킨다.
 JSON 하나만 답해:
-{"title": "", "sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
+{"point": "이 문항에 대한 내 답 한 문장", "plan": [{"exp": "E3", "scene": "쓸 장면 한 줄"}],
+ "title": "", "sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
  "gaps": [{"slot": "G1", "exp": "E3 또는 null", "field": "metrics|result|role|action|situation|period|why|evidence|other",
            "ask": "동생에게 물을 질문", "why": "이 답이 왜 필요한지 한 줄"}]}
 """
@@ -234,7 +250,7 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
         body = f"{title}\n{body}"
     if not body:
         raise LLMError("AI가 초안을 쓰지 못했어요. 잠시 뒤 다시 시도해 주세요.")
-    notes_json = {"title": title, "sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
+    notes_json = {"title": title, "point": str(data.get("point") or "").strip()[:200], "sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
                   "notes": [n["id"] for n in notes],
                   "model": f"{provider.name}:{provider.model}"}
     ver, new = essays.save(conn, pid, qid, body, exp_ids, source="ai", notes=notes_json)
