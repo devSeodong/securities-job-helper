@@ -11,23 +11,41 @@
 <form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/save" class="qlayout">
   <div>
   <section class="card">
+    {% set jk = v.posting.id ~ ":" ~ v.q.id %}
     <div class="card__head"><h2 class="card__title">답</h2>
+      {% if v.q.char_limit and v.counts.with_spaces > v.q.char_limit %}<span class="fit-slot">{% if busy("fit:" ~ jk) %}<span class="btn btn--white btn--sm is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>줄이는 중</span>{% else %}<button class="btn btn--warn btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit">{{ "{:,}".format(v.counts.with_spaces - v.q.char_limit) }}자 넘음 · 글자 수 맞추기</button>{% endif %}</span>{% endif %}
       <span class="counter" id="counter" data-limit="{{ v.q.char_limit or '' }}">
         <span><strong id="c-with">{{ "{:,}".format(v.counts.with_spaces) }}</strong>{% if v.q.char_limit %} / {{ "{:,}".format(v.q.char_limit) }}자{% else %}자{% endif %}</span>
         <small>공백 빼고 <span id="c-no">{{ "{:,}".format(v.counts.no_spaces) }}</span>자 · <span id="c-bytes">{{ "{:,}".format(v.counts.bytes) }}</span>바이트</small>
       </span></div>
     {% if v.violations %}<p class="toast toast--warn">{% for x in v.violations %}규칙 「{{ x.rule }}」: 「{{ x.mark }}」가 {{ x.count }}군데 있어요.{% if not loop.last %} {% endif %}{% endfor %}</p>{% endif %}
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
-    <div class="actions"><button class="btn btn--primary" type="submit">저장</button>
-      {% set jk = v.posting.id ~ ":" ~ v.q.id %}
-      {% if v.q.char_limit and v.counts.with_spaces > v.q.char_limit %}{% if busy("fit:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>글자 수 맞추는 중</span>{% else %}<button class="btn btn--weak is-orange" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit">글자 수 맞추기 ({{ "{:,}".format(v.counts.with_spaces - v.q.char_limit) }}자 넘음)</button>{% endif %}{% endif %}
-      {% if v.current %}{% if busy("review:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "review:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>검토하는 중</span>{% else %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>{% endif %}
-      <button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사</button>{% endif %}
-      {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
-      {{ tip("AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 쓰고, 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}
+    <div class="actions actions--groups">
+      <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
+      {% if v.current %}<span class="btn-group" aria-label="검토"><small class="btn-group__label">검토</small>
+        {% if busy("review:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "review:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>검토하는 중</span>{% else %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>{% endif %}
+        <button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사</button></span>{% endif %}
+      <span class="btn-group" aria-label="쓰기"><small class="btn-group__label">쓰기</small>
+        {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
+        {{ tip("AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 쓰고, 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}</span>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
     {% if v.rules %}<p class="muted">지킬 규칙: {{ v.rules|join(" / ") }} <a href="/postings/{{ v.posting.id }}#rules">바꾸기</a></p>{% endif %}
   </section>
+
+  {% set pv = v.panel %}
+  {% if pv %}
+  <section class="card panel-sum">
+    <div class="panel-sum__row">
+      <div class="panel-sum__text"><small class="muted">15인 심사 · {{ pv.version }}번째 버전</small>
+        {% if pv.status == "done" and pv.left %}<p>고칠 곳 <strong class="panel-sum__num is-orange">{{ pv.left }}</strong>곳이 남았어요</p>
+        {% elif pv.status == "done" %}<p>남은 지적을 모두 정리했어요</p>
+        {% elif pv.status == "failed" %}<p>지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.</p>
+        {% else %}<p>심사위원들이 토론하고 있어요.</p>{% endif %}</div>
+      {% if pv.status == "done" %}<a class="btn btn--primary" href="/reviews/{{ pv.id }}">결과 보기 ›</a>
+      {% elif pv.status in ("running", "queued", "paused") %}<a class="btn btn--primary" href="/reviews/{{ pv.id }}/live">진행 보기 ›</a>{% endif %}
+    </div>
+  </section>
+  {% endif %}
 
   {% set rv = v.review %}
   {% if rv %}
@@ -59,15 +77,6 @@
   </section>
   {% endif %}
 
-  {% set pv = v.panel %}
-  {% if pv %}
-  <section class="card">
-    <div class="card__head"><h2 class="card__title">15인 심사 · {{ pv.version }}번째 버전</h2>
-      {% if pv.status == "done" %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}">결과 보기</a>
-      {% elif pv.status in ("running", "queued", "paused") %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}/live">진행 보기</a>{% endif %}</div>
-    <p class="muted">{% if pv.status == "done" and pv.left %}고칠 곳 {{ pv.left }}곳이 남았어요.{% elif pv.status == "done" %}남은 지적을 모두 정리했어요.{% elif pv.status == "failed" %}지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.{% else %}심사하고 있어요.{% endif %}</p>
-  </section>
-  {% endif %}
 
   {% if v.gaps or (v.current and v.current.notes) %}
   <section class="card" id="gaps">
@@ -116,9 +125,11 @@
     <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 공고의 문항 전체를 보고 이 문항에 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
     {% if v.plan and v.plan.reason %}<div class="muted small plan-reason">{{ v.plan.reason|md }}</div>{% endif %}
-    <ul class="rows exp-pick">
-      {% for e in v.experiences %}
-      <li><label class="item">
+    {% set exps = v.experiences %}{# 이미 체크·추천 순 #}
+    {% if exps|length > 10 %}<input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">{% endif %}
+    <ul class="rows exp-pick" id="exp-pick">
+      {% for e in exps %}
+      <li{% if loop.index > 10 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
         <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
         <span class="item__body"><strong>{{ e.title }}</strong>
           {% if e.card_text %}<small class="exp-pick__card">{{ e.card_text }}</small>{% endif %}</span>
@@ -127,6 +138,8 @@
       </label></li>
       {% endfor %}
     </ul>
+    <p class="muted small" id="exp-none" hidden>찾는 경험이 없어요.</p>
+    {% if exps|length > 10 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="exp-more" data-n="{{ exps|length - 10 }}">{{ exps|length - 10 }}개 더 보기</button>{% endif %}
     {% else %}
     <p class="muted">아직 경험 카드가 없어요. 내 자료에서 경험 장부를 먼저 만들어 주세요.</p>
     <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
@@ -135,21 +148,50 @@
 
   {% if v.versions %}
   <section class="card">
-    <div class="card__head"><h2 class="card__title">버전</h2></div>
-    <ul class="rows">
+    <div class="card__head"><h2 class="card__title">버전 <span class="muted small">{{ v.versions|length }}개</span></h2></div>
+    <ul class="rows vers" id="vers">
       {% for r in v.versions %}
-      <li class="item"><span class="item__body"><strong class="wrap">{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.source == "ai" %} · AI 초안{% endif %}</strong>
-        <small>{{ r.created_at }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
+      <li class="item ver-row{% if loop.index > 3 %} is-more{% endif %}"{% if loop.index > 3 %} hidden{% endif %}><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.source == "ai" %} · AI 초안{% endif %}</strong>
+        <small>{{ r.created_at[5:16]|replace("-", ".") }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
         {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
         <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
         {% else %}<span class="tag tag--gray">지금</span>{% endif %}
       </li>
       {% endfor %}
     </ul>
+    {% if v.versions|length > 3 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="vers-more" data-n="{{ v.versions|length - 3 }}">이전 버전 {{ v.versions|length - 3 }}개 더 보기</button>{% endif %}
   </section>
   {% endif %}
   </div>
 </form>
+<script>
+(() => {
+  // 쓸 경험: 10개만 보이고 더 보기·찾기. 이전 버전: 3개만 보이고 더 보기
+  const fold = (btnId, listSel, label) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      const open = btn.dataset.open !== "1";
+      btn.dataset.open = open ? "1" : "";
+      document.querySelectorAll(listSel + " > .is-more").forEach(li => li.hidden = !open);
+      btn.textContent = open ? "접기" : label(btn.dataset.n);
+    });
+  };
+  fold("exp-more", "#exp-pick", n => `${n}개 더 보기`);
+  fold("vers-more", "#vers", n => `이전 버전 ${n}개 더 보기`);
+  const q = document.getElementById("exp-search");
+  if (q) q.addEventListener("input", () => {
+    const t = q.value.trim().toLowerCase(), more = document.getElementById("exp-more");
+    let shown = 0;
+    document.querySelectorAll("#exp-pick > li").forEach(li => {
+      const hit = t ? li.dataset.q.includes(t) : !li.classList.contains("is-more") || more.dataset.open === "1";
+      li.hidden = !hit; if (hit) shown++;
+    });
+    document.getElementById("exp-none").hidden = shown > 0;
+    if (more) more.hidden = !!t;
+  });
+})();
+</script>
 {% for g in v.gaps if g.status == "open" and g.question_id %}
 <form id="gapf-{{ g.question_id }}" method="post" action="/questions/{{ g.question_id }}/answer" hidden>
   <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps"></form>
