@@ -108,6 +108,9 @@
       pos = e;
     }
     answer.innerHTML = html + esc(text.slice(pos));
+    // 지금 토론 중인 구절이 답 상자 밖이면 상자 안에서만 굴려 보여 준다(화면 전체는 움직이지 않게)
+    const now = answer.querySelector(".hl--now");
+    if (now && follow) answer.scrollTop = Math.max(0, now.offsetTop - answer.offsetTop - 24);
   }
 
   function paintScore() {

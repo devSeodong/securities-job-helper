@@ -1137,7 +1137,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .fix-edit { display: block; width: 100%; resize: vertical; font: inherit; color: var(--t-gray900); border: 0; box-sizing: border-box; }
 .fix-keep { margin-top: 8px; }
 /* 15인 심사 라이브: 심사 중인 답변은 위에 넓게(낮은 높이, 안에서 스크롤), 그 아래 실시간 토론, 오른쪽은 쟁점 판세 */
-.arena { grid-template-columns: minmax(0, 1fr) 376px; grid-template-areas: "answer side" "talk side"; }
+.arena { grid-template-columns: minmax(0, 1fr) 376px; grid-template-areas: "answer side" "talk side"; grid-template-rows: auto 1fr; }
 .arena > .card:nth-child(1) { grid-area: answer; }
 .arena > .card:nth-child(2) { grid-area: talk; }
 .arena > div:nth-child(3) { grid-area: side; }
@@ -1145,7 +1145,11 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .arena > .card:nth-child(2) > .talk { height: max(360px, calc(100vh - 470px)); max-height: none; }
 @media (max-width: 1100px) { .arena { grid-template-areas: "answer" "talk" "side"; } .arena > .card:nth-child(2) > .talk { height: auto; max-height: 60vh; } }
 .gap-item { align-items: flex-start; }
+.gap-answer textarea { flex: 1; min-width: 0; }
 .gap-answer { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
-.gap-answer textarea { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--t-line2); border-radius: 8px; background: var(--t-bg, transparent); color: inherit; resize: vertical; }
 .gap-answer__btns { display: flex; gap: 6px; flex: none; }
 @media (max-width: 640px) { .gap-answer { flex-direction: column; align-items: stretch; } }
+/* 답 상자 안 쟁점 구절은 글 흐름을 끊지 않게 글줄 안에서 칠한다 */
+.arena .answer { position: relative; }
+.arena .hl { display: inline; padding: 2px 3px; margin: 0; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.arena .hl small { display: inline; font-size: 11px; margin-right: 4px; vertical-align: 1px; }

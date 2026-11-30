@@ -30,7 +30,7 @@ from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, rebuttal_candidates, seat_counts
 
-VERSION = "panel-v1"
+VERSION = "panel-v2"   # v2: 고친 문장이 글자 수 제한을 넘지 않게
 MAX_PREFIX_CHARS = 5_000   # 공통 앞부분. 역할 지시를 붙여도 한 번에 약 4,000토큰 이하
 MAX_REBUT_ISSUES = 10      # 반박에 올리는 지적 수(자리 많이 받은 순)
 DEFAULT_WORKERS = 3        # 구독 한도를 생각해 동시에 부르는 수
@@ -106,6 +106,11 @@ def _cards(conn, answer) -> list[str]:
     return out
 
 
+def _limit(conn, answer) -> int | None:
+    r = conn.execute("SELECT char_limit FROM essay_questions WHERE id = ?", (answer["essay_question_id"],)).fetchone()
+    return r[0] if r else None
+
+
 def shared_prefix(conn, answer) -> str:
     """15석이 똑같이 받는 앞부분. 연락처·주소는 경험 카드에 애초에 없다(가린 글로 만든 카드)."""
     q = conn.execute("SELECT * FROM essay_questions WHERE id = ?", (answer["essay_question_id"],)).fetchone()
@@ -157,13 +162,25 @@ JSON 하나만 답해:
 {{"answers": [{{"issue": 번호, "stance": "agree|rebut|partly", "quote": "근거 구절 또는 빈 문자열", "text": "한두 문장"}}]}}"""
 
 
-def fix_prompt(prefix: str, issues: list[dict]) -> str:
+def length_rule(text: str, limit: int | None) -> str:
+    """고친 문장을 모두 넣어도 글자 수 제한(공백 포함)을 넘지 않게 하는 한 줄. 제한이 없으면 빈 문자열."""
+    if not limit:
+        return ""
+    room = limit - len(text)
+    if room > 0:
+        return (f"- 글자 수 제한은 공백 포함 {limit}자이고 지금 답은 {len(text)}자야. 고친 문장을 모두 넣어도 {limit}자를 넘지 않게, "
+                f"고친 문장들이 원래 구절보다 늘어나는 글자는 모두 합쳐 {room}자 안으로.")
+    return (f"- 글자 수 제한은 공백 포함 {limit}자인데 지금 답은 {len(text)}자로 이미 {-room}자 넘쳐. "
+            f"고친 문장은 원래 구절보다 짧게 써서 모두 합쳐 {-room}자 이상 줄여.")
+
+
+def fix_prompt(prefix: str, issues: list[dict], length: str = "") -> str:
     lines = [f"#{i['n']} 「{i['quote'] or '(답 전체)'}」 {i['title']}: {i['detail']}" for i in issues]
     return prefix + f"""
 
 ---
 심사위원 여러 명이 읽고 남긴 지적이야. 지적마다 답의 그 구절을 고친 문장을 제안해.
-- 경험 카드와 답에 있는 사실로만 고쳐. 숫자·성과·역할을 지어내지 마.
+- 경험 카드와 답에 있는 사실로만 고쳐. 숫자·성과·역할을 지어내지 마.{chr(10) + length if length else ""}
 - fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.
 - 고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
 - interview: 이 답을 읽은 면접관이 물을 꼬리 질문 3개.
@@ -511,7 +528,7 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
     if left:
         r.emit(4, "system", f"남은 지적 {len(left)}개에 고친 문장을 만들고 있어요.")
         p = _fixer(conn, providers)
-        for _tag, data, err in r.ask_all([("fix", p, fix_prompt(prefix, left))]):
+        for _tag, data, err in r.ask_all([("fix", p, fix_prompt(prefix, left, length_rule(a["text"], _limit(conn, a))))]):
             if err:
                 r.emit(4, "system", f"고친 문장을 받지 못했어요. 지적은 그대로 남겨 둬요. {err}")
                 data = {}
@@ -666,6 +683,7 @@ def latest_for(conn: sqlite3.Connection, qid: int) -> dict | None:
     if row is None:
         return None
     d = dict(row)
-    res = json.loads(d["result_json"] or "{}")
-    d["left"] = res.get("kept", 0) + res.get("partly", 0)
+    # 결과 화면의 「남은 지적」과 같은 기준(고친 문장을 넣었거나 넘어간 지적은 뺀다). 심사 끝난 때의 숫자를 쓰지 않는다.
+    d["left"] = conn.execute("""SELECT COUNT(*) FROM review_issues WHERE review_id = ? AND status != 'resolved'
+                                AND applied_version IS NULL AND COALESCE(dismissed, 0) = 0""", (d["id"],)).fetchone()[0]
     return d

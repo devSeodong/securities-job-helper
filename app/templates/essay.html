@@ -64,7 +64,7 @@
     <div class="card__head"><h2 class="card__title">15인 심사 · {{ pv.version }}번째 버전</h2>
       {% if pv.status == "done" %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}">결과 보기</a>
       {% elif pv.status in ("running", "queued", "paused") %}<a class="btn btn--white btn--sm" href="/reviews/{{ pv.id }}/live">진행 보기</a>{% endif %}</div>
-    <p class="muted">{% if pv.status == "done" %}고칠 곳 {{ pv.left }}곳이 남았어요.{% elif pv.status == "failed" %}지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.{% else %}심사하고 있어요.{% endif %}</p>
+    <p class="muted">{% if pv.status == "done" and pv.left %}고칠 곳 {{ pv.left }}곳이 남았어요.{% elif pv.status == "done" %}남은 지적을 모두 정리했어요.{% elif pv.status == "failed" %}지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.{% else %}심사하고 있어요.{% endif %}</p>
   </section>
   {% endif %}
 
@@ -80,12 +80,12 @@
       <li class="item gap-item"><span class="item__body"><strong class="wrap">{{ g.ask }}</strong>
         <small>{% if g.exp_title %}{{ g.exp_title }} 카드에 저장 · {% endif %}{{ g.why or "" }}{% if g.answer %} · 답: {{ g.answer }}{% endif %}</small>
         {% if g.status == "open" and g.question_id %}
-        <form method="post" action="/questions/{{ g.question_id }}/answer" class="gap-answer">
-          <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps">
-          <textarea name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="답"></textarea>
-          <span class="gap-answer__btns"><button class="btn btn--primary btn--sm">저장</button>
-            <button class="btn btn--ghost btn--sm" formaction="/questions/{{ g.question_id }}/skip" name="how" value="unknown">몰라요</button></span>
-        </form>{% endif %}</span>
+        {# 화면 전체가 답 저장 form 안이라 form 을 겹치지 않고, 아래(바깥)의 빈 form 에 form= 으로 묶는다 #}
+        <span class="gap-answer">
+          <textarea class="input textarea" form="gapf-{{ g.question_id }}" name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="답"></textarea>
+          <span class="gap-answer__btns"><button form="gapf-{{ g.question_id }}" class="btn btn--primary btn--sm" type="submit">저장</button>
+            <button form="gapf-{{ g.question_id }}" class="btn btn--ghost btn--sm" type="submit" formaction="/questions/{{ g.question_id }}/skip" name="how" value="unknown">몰라요</button></span>
+        </span>{% endif %}</span>
         <span class="tag {{ 'tag--orange' if g.status == 'open' else 'tag--green' if g.status == 'answered' else 'tag--gray' }}">{{ {"open": "답 기다림", "answered": "답함", "unknown": "모름"}[g.status] }}</span></li>
       {% endfor %}
     </ol>
@@ -149,6 +149,10 @@
   {% endif %}
   </div>
 </form>
+{% for g in v.gaps if g.status == "open" and g.question_id %}
+<form id="gapf-{{ g.question_id }}" method="post" action="/questions/{{ g.question_id }}/answer" hidden>
+  <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps"></form>
+{% endfor %}
 
 <dialog class="modal" id="diff">
   <div class="card__head"><h2 class="card__title">버전 비교</h2><button class="btn btn--ghost btn--sm" type="button" data-close>닫기</button></div>
