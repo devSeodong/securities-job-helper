@@ -107,7 +107,9 @@ def test_draft_pages(client, monkeypatch):
     # 빈 자리 질문은 자소서 화면 안에서 답하고, 답한 뒤에도 자소서 화면에 머문다
     here = f"/postings/{pid}/essays/{q2}"
     qids = [g["question_id"] for g in essays.editor(db, int(pid), q2)["gaps"]]
-    assert f'action="/questions/{qids[0]}/answer"' in r.text and "몰라요" in r.text
+    first = r.text.index("</form>")                                           # form 을 겹치면 브라우저가 화면 배치를 깬다
+    assert r.text[r.text.index('class="qlayout"'):first].count("<form") == 0
+    assert f'id="gapf-{qids[0]}"' in r.text and f'action="/questions/{qids[0]}/answer"' in r.text and "몰라요" in r.text
     res = client.post(f"/questions/{qids[0]}/answer", data={"text": "40명", "next": here + "#gaps"}, follow_redirects=False)
     assert res.headers["location"] == here + "#gaps"
     res = client.post(f"/questions/{qids[1]}/skip", data={"how": "unknown", "next": here}, follow_redirects=False)

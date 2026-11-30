@@ -294,3 +294,18 @@ def test_fix_can_be_edited_or_kept(client, two):
         client.post(f"/reviews/{rid}/issues/{rest[0]['id']}/dismiss")                    # 그대로 두기
         assert rest[0]["id"] not in [x["id"] for x in panel.view(db, rid)["left"]]
         assert db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0] == cur
+
+
+def test_editor_left_count_follows_fixes(client, two):
+    # 자소서 화면의 「고칠 곳 N곳」은 결과 화면에서 고치거나 넘어간 만큼 줄어든다
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    panel.run(db, r["id"], two)
+    left = panel.view(db, r["id"])["left"]
+    assert panel.latest_for(db, qid)["left"] == len(left) > 0
+    for i in left:
+        client.post(f"/reviews/{r['id']}/issues/{i['id']}/dismiss")
+    assert panel.latest_for(db, qid)["left"] == 0
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "남은 지적을 모두 정리했어요" in page and "고칠 곳 0곳" not in page
