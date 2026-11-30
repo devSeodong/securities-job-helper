@@ -118,3 +118,19 @@ def test_diff_fragment(client, monkeypatch):
     assert 'data-diff="1:2"' in r.text
     r = client.get(f"/postings/{pid}/essays/{qid}/diff", params={"a": 1, "b": 2})
     assert "<del>처음</del>" in r.text and "<ins>고친</ins>" in r.text and "&lt;글&gt;" in r.text
+
+
+def test_editor_folds_long_lists(client):
+    # 쓸 경험은 10개만 보이고 찾기·더 보기, 버전은 3개만 보이고 더 보기
+    from app.services.postings import essays
+    from tests.test_panel_review import _setup
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    for i in range(14):
+        db.execute("INSERT INTO experiences(title, card_text) VALUES (?, ?)", (f"가짜 경험 {i}", "내용"))
+    db.commit()
+    for i in range(5):
+        essays.save(db, pid, qid, f"버전 {i} 글", [])
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'id="exp-search"' in page and "개 더 보기" in page and page.count('class="is-more" hidden') >= 4
+    assert "이전 버전" in page and page.count('ver-row is-more') >= 2

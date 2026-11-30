@@ -1154,3 +1154,23 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .arena .hl { display: inline; padding: 2px 3px; margin: 0; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .arena .hl small { display: inline; font-size: 11px; margin-right: 4px; vertical-align: 1px; }
 .fix-len { margin: 6px 0 10px; }
+/* 자소서 버튼 줄: 하는 일별로 묶고 묶음 사이에 세로선 */
+.actions--groups { gap: 10px 0; }
+.btn-group { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; }
+.btn-group:first-child { padding-left: 0; }
+.btn-group + .btn-group { border-left: 1px solid var(--t-line2); }
+.btn-group__label { font-size: 12px; color: var(--t-gray500); margin-right: 2px; }
+.btn--warn { background: transparent; color: var(--t-orange); box-shadow: inset 0 0 0 1px currentColor; }
+.btn--warn:hover { background: var(--t-orange-weak); }
+/* 자소서 화면의 15인 심사 결과: 남은 숫자를 크게, 결과 보기는 진한 버튼 */
+.panel-sum__row { display: flex; align-items: center; gap: 16px; }
+.panel-sum__text { flex: 1; min-width: 0; }
+.panel-sum__text p { margin: 4px 0 0; font-size: 15px; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.panel-sum__num { font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -0.5px; }
+.exp-search { width: 100%; margin: 0 0 8px; }
+.exp-pick__card { -webkit-line-clamp: 1; }
+.ver-row .item__body strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.ver-row .item__body small { white-space: nowrap; }
+.ver-row .btn--sm { padding: 6px 9px; }
+.ver-row .tag { white-space: nowrap; flex: none; }
+.fit-slot { margin-left: auto; margin-right: 12px; }
