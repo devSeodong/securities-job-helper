@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -98,7 +99,17 @@ def experiences_for_prompt(conn: sqlite3.Connection) -> list[dict]:
     )]
 
 
+# 장부 갱신은 한 번에 하나만. 폴더 감시와 「장부 새로 정리」가 겹치면 뒤에 온 쪽은 앞의 것이 끝날 때까지 기다렸다가
+# 남은 문단만 읽는다(같은 문단을 두 번 AI 에 보내지 않게).
+RUN_LOCK = threading.Lock()
+
+
 def update_ledger(conn: sqlite3.Connection, provider: Provider | None = None, max_batches: int = 200) -> LedgerSummary:
+    with RUN_LOCK:
+        return _update_ledger(conn, provider, max_batches)
+
+
+def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batches: int) -> LedgerSummary:
     summary = LedgerSummary()
     try:
         provider = provider or pick_provider(conn, "ledger")
