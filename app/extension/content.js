@@ -284,8 +284,7 @@ S.point = (sjh, msg, step, remember) => {
   const type = (el.type || "").toLowerCase();
   const done = () => {
     if (type === "checkbox") return el.checked;
-    if (type === "radio") return group.some((r) => r.checked);
-    if (el.tagName === "SELECT") return el.selectedIndex > 0;
+    if (type === "radio" || el.tagName === "SELECT") return answered(el);   // 「작성안함」·「선택」은 안 고른 것
     return (el.value || "").trim().length > 0;
   };
   const on = () => {
@@ -302,7 +301,58 @@ S.point = (sjh, msg, step, remember) => {
   const evs = type === "checkbox" || type === "radio" || el.tagName === "SELECT" || type === "file" ? ["change"] : ["change", "blur"];
   for (const g of group) for (const e of evs) g.addEventListener(e, on);
   stopWait = () => { for (const g of group) for (const e of evs) g.removeEventListener(e, on); };
+  if (done()) setTimeout(on, 600);   // 앞에서 이미 한 칸(예: 켜지기를 기다리며 고른 「졸업 구분」)은 바로 넘어간다
   return true;
+};
+
+// 앞 칸을 골라야 켜지는 칸: 이 칸보다 앞에 있는, 아직 안 고른 라디오·목록 칸(「졸업 구분」 같은)을 찾는다.
+const NONE_RE = /^(선택|작성\s*안\s*함|해당\s*없음|없음|-+)$/;
+const optText = (r) => ((r.labels && r.labels[0] && r.labels[0].innerText) || r.value || "").trim();
+const answered = (c) => {
+  if ((c.type || "").toLowerCase() === "radio") {
+    const g = c.name ? [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(c.name)}"]`)] : [c];
+    const on = g.find((r) => r.checked);
+    return !!on && !!(on.value || "").trim() && !NONE_RE.test(optText(on));   // 「작성안함」이 골라져 있으면 안 고른 것
+  }
+  if (c.tagName === "SELECT") return c.selectedIndex > 0 && !!(c.value || "").trim();
+  return true;
+};
+const controller = (el) => {
+  const all = [...document.querySelectorAll("input[type=radio], select, input, textarea")];
+  const at = all.indexOf(el);
+  for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) {
+    const c = all[i];
+    if (c.disabled || !visible(c)) continue;
+    if (((c.type || "").toLowerCase() === "radio" || c.tagName === "SELECT") && !answered(c)) return c;
+  }
+  return null;
+};
+const offBtn = (b) => !!b && (b.disabled || b.getAttribute("aria-disabled") === "true" || /(^|[\s_-])disabled?($|[\s_-])/i.test(b.className || ""));
+
+// 꺼진 칸이 켜지기를 기다린다: 켜는 앞 칸을 짚고, 동생이 고르면(또는 칸이 켜지면) 돌아온다.
+S.waitOn = async (sjh, msg) => {
+  unwait();
+  const el = els(sjh)[0];
+  if (!el) return false;
+  const ctrl = controller(el);
+  const spot = ctrl || el;
+  ensure();
+  spot.scrollIntoView({ block: "center", behavior: "smooth" });
+  target = spot;
+  ring.style.display = "block";
+  bubble.style.display = "block";
+  bubble.textContent = msg;
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(place);
+  setTimeout(() => moveCursor(spot), 350);
+  let stop = false;
+  stopWait = () => { stop = true; };
+  const ready = () => stop || (ctrl ? answered(ctrl) : !el.disabled && !offBtn(searchBtn(el)));
+  const ok = await until(ready, 15 * 60 * 1000);
+  ring.style.display = "none";
+  bubble.style.display = "none";
+  await sleep(500);   // 고른 뒤 칸이 켜지는 시간
+  return !!ok && !stop;
 };
 
 // 앱이 채울 칸: 커서를 옮기며 하나씩 넣는다.
@@ -311,15 +361,28 @@ S.fillSteps = async (items) => {
   ring.style.display = "none";
   bubble.style.display = "none";
   target = null;
-  const res = {};
+  const res = {}, skip = new Set();
   for (const it of items) {
     const el = els(it.sjh)[0];
-    if (!el) continue;
+    if (!el || skip.has(it.sjh)) continue;
     el.scrollIntoView({ block: "center" });
     await moveCursor(el);
     if (el.disabled) await until(() => !el.disabled, 1500);   // 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
-    if (el.hasAttribute("data-sjh-search")) res[it.sjh] = el.disabled ? "off" : await S.pick(it.sjh, it.value);
-    else Object.assign(res, S.fill([it]));
+    if (el.hasAttribute("data-sjh-search")) {
+      // 검색 버튼이 꺼져 있거나, 눌러도 창이 안 뜨는데 앞에 안 고른 구분 칸이 있으면 「꺼진 칸」: 앞 칸을 고른 뒤 다시
+      if (el.disabled || offBtn(searchBtn(el))) res[it.sjh] = "off";
+      else {
+        res[it.sjh] = await S.pick(it.sjh, it.value);
+        if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
+      }
+    } else Object.assign(res, S.fill([it]));
+    if (res[it.sjh] === "off" && el.hasAttribute("data-sjh-search")) {   // 학교를 못 골랐으면 같은 묶음의 뒤 칸(소재지 …)도 기다린다
+      const box = el.closest("table, fieldset, section, li, dl") || el.parentElement;
+      for (const rest of items.slice(items.indexOf(it) + 1)) {
+        const r = els(rest.sjh)[0];
+        if (r && box && box.contains(r)) { res[rest.sjh] = "off"; skip.add(rest.sjh); }
+      }
+    }
     if ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") await sleep(150);   // 고르면 다른 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
