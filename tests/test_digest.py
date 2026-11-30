@@ -66,3 +66,27 @@ def test_detail_page(client, monkeypatch):
     assert "AI로 한눈에 정리" not in r.text
     r = client.get("/experiences")
     assert "AI로 모두 정리" not in r.text
+
+
+def test_list_row_is_short():
+    # 장부 표 한 줄엔 숫자 조각 두 개와 한 줄 요약만(긴 글은 상세에)
+    from app.routes.experiences import metric_bits
+    assert metric_bits("피어 12개사 · 보고서 40쪽") == ["피어 12개사", "보고서 40쪽"]
+    long = "처리 시간 약 17초 → 7.5초(배치 호출 전환); 청크 253개(50자 미만 218개) → 44개; 포맷 7개 지원"
+    assert metric_bits(long) == ["처리 시간 약 17초 → 7.5초", "청크 253개 → 44개", "포맷 7개 지원"]
+    assert metric_bits("결과 좋음") == [] and metric_bits(None) == []
+
+
+def test_list_uses_digest_and_hides_long_text(client, monkeypatch):
+    db = client.app.state.db
+    eid = _exp(db)
+    long_role = "기획, 설계, 풀스택 및 AI 개발 주도 " * 10
+    db.execute("UPDATE experiences SET role = ?, metrics = ? WHERE id = ?",
+               (long_role, "검사 17초 → 7.5초; 청크 253개 → 44개; 포맷 7개; 기간 19일", eid))
+    db.commit()
+    r = client.get("/experiences")
+    assert long_role.strip() not in r.text and "…" in r.text and "외 2개" in r.text
+    monkeypatch.setattr(digest, "pick_provider", lambda conn, purpose: FakeDigestLLM())
+    client.post(f"/experiences/{eid}/digest")
+    r = client.get("/experiences")
+    assert "문서 검사 모듈 개발" in r.text            # AI 한 줄 요약이 있으면 그걸 쓴다
