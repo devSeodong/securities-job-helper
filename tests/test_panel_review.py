@@ -201,6 +201,18 @@ def test_panel_pages(client, two):
     cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
     assert "비교기업 12곳" in cur
     assert "고칠 부분이 <em class=\"is-red\">1개</em>" in client.get(f"/reviews/{rid}").text
+    # 남은 지적: 고친 문장을 손봐서 넣거나, 지금 문장 그대로 두기
+    left = panel.view(db, rid)["left"][0]
+    page = client.get(f"/reviews/{rid}?issue={left['id']}").text
+    assert "넘어가기" in page
+    if left["suggestion_before"] and left["suggestion_before"] in cur:
+        assert "지금 문장 그대로 둘래요" in page and 'name="text"' in page
+        client.post(f"/reviews/{rid}/issues/{left['id']}/apply", data={"text": "제가 **직접** 고친 문장입니다."})
+        cur2 = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
+        assert "제가 직접 고친 문장입니다." in cur2 and left["suggestion_after"] not in cur2
+    else:
+        client.post(f"/reviews/{rid}/issues/{left['id']}/dismiss")
+    assert "고칠 부분이 <em class=\"is-red\">0개</em>" in client.get(f"/reviews/{rid}").text or not panel.view(db, rid)["left"]
 
     # 로그인된 AI 가 없으면 편집기로 돌아가 안내한다
     client.app.state.llm_providers = {}
@@ -263,3 +275,22 @@ def test_preview_warns_blanks(db, two):
     pid, qid = _setup(db)
     essays.save(db, pid, qid, "증권사 지원 동기는 ［빈 자리 1］ 입니다. 숫자는 ［빈 자리 2］.", [1])
     assert panel.preview(db, pid, qid, two)["blanks"] == 2
+
+
+def test_fix_can_be_edited_or_kept(client, two):
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    panel.run(db, r["id"], two)
+    rid = r["id"]
+    i = next(x for x in panel.view(db, rid)["left"] if x["suggestion_after"])
+    page = client.get(f"/reviews/{rid}?issue={i['id']}").text
+    assert "지금 문장 그대로 둘래요" in page and 'name="text"' in page
+    client.post(f"/reviews/{rid}/issues/{i['id']}/apply", data={"text": "제가 **직접** 고친 문장입니다."})
+    cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
+    assert "제가 직접 고친 문장입니다." in cur and i["suggestion_after"] not in cur      # 손본 대로, 마크다운은 빼고
+    rest = panel.view(db, rid)["left"]
+    if rest:
+        client.post(f"/reviews/{rid}/issues/{rest[0]['id']}/dismiss")                    # 그대로 두기
+        assert rest[0]["id"] not in [x["id"] for x in panel.view(db, rid)["left"]]
+        assert db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0] == cur

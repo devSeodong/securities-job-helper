@@ -1134,3 +1134,9 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .lt-when small { display: block; font-size: 12px; color: var(--t-gray500); }
 .lt-when span + span { margin-top: 2px; }
 .ltable td { word-break: keep-all; overflow-wrap: break-word; }   /* 한글 낱말 가운데서 끊지 않게 */
+.fix-edit { display: block; width: 100%; resize: vertical; font: inherit; color: var(--t-gray900); border: 0; box-sizing: border-box; }
+.fix-keep { margin-top: 8px; }
+/* 15인 심사 라이브: 심사 중인 답변·실시간 토론 카드를 같은 높이로, 넘치면 카드 안에서만 스크롤 */
+.arena > .card { height: min(720px, calc(100vh - 160px)); display: flex; flex-direction: column; min-height: 420px; }
+.arena > .card > .answer, .arena > .card > .talk { flex: 1; min-height: 0; max-height: none; overflow-y: auto; padding-right: 6px; }
+@media (max-width: 1100px) { .arena > .card { height: auto; min-height: 0; } .arena > .card > .answer, .arena > .card > .talk { max-height: 60vh; } }
