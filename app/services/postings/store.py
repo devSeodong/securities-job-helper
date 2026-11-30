@@ -252,8 +252,20 @@ def set_status(conn: sqlite3.Connection, pid: int, status: str) -> None:
 
 
 def remove(conn: sqlite3.Connection, pid: int) -> None:
-    """동생이 넣은 공고만 목록에서 지운다(원본 자료 파일과는 상관없다)."""
+    """동생이 넣은 공고만 목록에서 지운다(원본 자료 파일과는 상관없다).
+    문항·답·검토·양식은 따라 지워진다. 검토 기록(review_events)·AI 호출 기록(llm_calls)은 검토를 붙잡고 있어서 먼저 떼고,
+    이 공고 자소서의 빈 자리 질문도 함께 지운다(답은 이미 경험 카드에 들어가 있다)."""
+    qs = "SELECT id FROM essay_questions WHERE posting_id = ?"
+    rv = f"SELECT r.id FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id WHERE a.essay_question_id IN ({qs})"
+    gaps = [r[0] for r in conn.execute(f"SELECT id FROM essay_gaps WHERE essay_question_id IN ({qs})", (pid,))]
+    conn.execute(f"DELETE FROM review_events WHERE review_id IN ({rv})", (pid,))
+    conn.execute(f"UPDATE llm_calls SET review_id = NULL WHERE review_id IN ({rv})", (pid,))
     conn.execute("DELETE FROM postings WHERE id = ?", (pid,))
+    if gaps:
+        marks = ",".join("?" * len(gaps))
+        conn.execute(f"UPDATE review_issues SET question_id = NULL WHERE question_id IN "
+                     f"(SELECT id FROM questions WHERE origin = 'essay' AND origin_id IN ({marks}))", gaps)
+        conn.execute(f"DELETE FROM questions WHERE origin = 'essay' AND origin_id IN ({marks})", gaps)
     conn.commit()
 
 

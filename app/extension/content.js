@@ -93,6 +93,11 @@ S.scan = (base) => {
     return /\bYMD\b|yy.?mm.?dd/i.test(a) ? "YMD" : /\bYM\b|yy.?mm\b/i.test(a) ? "YM" : "";
   };
   const out = [], radios = {};
+  // 접힌 드롭다운·닫힌 목록 안의 선택지(조상이 display:none): 칸이 아니라 그 목록 단추로 고르는 것이라 읽지 않는다
+  const closed = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).display === "none") return true; return false; };
+  // 같은 name 체크 칸이 3개 넘게 모이면(설문형 「두 가지 고르기」) 한 칸으로 묶는다. 동의 체크는 대개 하나씩이라 그대로
+  const boxes = {};
+  for (const c of document.querySelectorAll("input[type=checkbox]")) if (c.name) boxes[c.name] = (boxes[c.name] || 0) + 1;
   let n = 0;
   for (const el of document.querySelectorAll("input, textarea, select")) {
     const type = (el.tagName === "INPUT" ? (el.type || "text") : el.tagName).toLowerCase();
@@ -105,7 +110,9 @@ S.scan = (base) => {
     // 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸(「학교검색」 「키워드 입력 후 Enter로 검색」)
     const inline = !sbtn && inlineSearch(el);
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
-    if (type === "radio" && el.name && radios[el.name]) {
+    if ((type === "radio" || type === "checkbox") && closed(el)) continue;
+    const many = type === "checkbox" && el.name && boxes[el.name] >= 3;
+    if ((type === "radio" || many) && el.name && radios[el.name]) {
       radios[el.name].options.push(own(el) || el.value);
       el.setAttribute("data-sjh", radios[el.name].sjh);
       continue;
@@ -114,7 +121,7 @@ S.scan = (base) => {
     el.setAttribute("data-sjh", sjh);
     const f = {
       sjh, tag: el.tagName.toLowerCase(), type, name: el.name || el.id || "",
-      label: (type === "radio" ? around(el) : (own(el) || around(el))).slice(0, 300),
+      label: (type === "radio" || many ? around(el) : (own(el) || around(el))).slice(0, 300),
       ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
       section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
       required: !!el.required || el.getAttribute("aria-required") === "true",
@@ -126,7 +133,8 @@ S.scan = (base) => {
       const sel = el.options[el.selectedIndex];
       f.value = sel && sel.index > 0 ? txt(sel.text) : "";
     }
-    if (type === "radio") { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
+    if (type === "radio" || many) { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
+    if (many) f.multi = true;
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
     if (inline) {
       f.search = (/검색|찾기|조회/.test(f.label) ? f.label : "검색").slice(0, 30);
@@ -293,7 +301,7 @@ S.point = (sjh, msg, step, remember) => {
   for (const g of group) { g.addEventListener("focus", hide, { once: true }); g.addEventListener("mousedown", hide, { once: true }); }
   const type = (el.type || "").toLowerCase();
   const done = () => {
-    if (type === "checkbox") return el.checked;
+    if (type === "checkbox") return group.some((g) => g.checked);
     if (type === "radio" || el.tagName === "SELECT") return answered(el);   // 「작성안함」·「선택」은 안 고른 것
     return (el.value || "").trim().length > 0;
   };

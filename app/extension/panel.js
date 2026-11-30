@@ -136,7 +136,7 @@ const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.ro
 
 function tip(r) {
   if (r.type === "password") return "비밀번호는 직접 입력해 주세요. 앱은 읽지도 저장하지도 않아요";
-  if (r.type === "checkbox") return "내용을 읽고 직접 체크해 주세요";
+  if (r.type === "checkbox") return r.choices > 1 ? "보기 중에서 직접 골라 주세요" : "내용을 읽고 직접 체크해 주세요";
   return r.why || "여기는 직접 입력해 주세요";
 }
 

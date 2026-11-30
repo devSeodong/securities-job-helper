@@ -474,3 +474,27 @@ def test_stops_at_gated_field_and_leaves_the_rest_for_later(page, tmp_path):
     assert {res[by[n]["sjh"]] for n in ("college[0].locationCode", "college[0].graduationTypeCode", "career[0].company")} == {"later"}
     assert page.evaluate("() => window.scrollY") == 0
     assert page.evaluate("() => document.querySelector('[name=\"career[0].company\"]').value") == ""
+
+
+# 설문형 「두 가지 고르기」: 접히는 드롭다운 안의 체크 칸들. 닫혀 있을 때는 칸으로 읽지 않는다
+DROPDOWN_CHECKS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="subject"><p>입사지원을 선택한 이유 2가지를 고르세요</p>
+<div class="dropdown"><button type="button">답변을 선택하세요.</button>
+<div class="dropdown-menu" style="display:none">
+""" + "".join(f'<label class="checkbox"><input type="checkbox" name="extra[0].item" value="{i}">보기{i}</label>' for i in range(7)) + """
+</div></div></div>
+<div><p>이렇게 펼쳐진 보기는 한 칸으로</p>
+""" + "".join(f'<label><input type="checkbox" name="extra[1].item" value="{i}">항목{i}</label>' for i in range(4)) + """
+</div>
+<label><input type="checkbox" name="agree1">개인정보 수집에 동의합니다</label>
+</body></html>"""
+
+
+def test_closed_dropdown_choices_are_not_steps(page, tmp_path):
+    fields = _open(page, tmp_path, DROPDOWN_CHECKS)
+    names = [f["name"] for f in fields]
+    assert "extra[0].item" not in names                      # 접힌 목록 안 보기 7개는 안 읽음
+    assert names.count("extra[1].item") == 1                 # 펼쳐진 보기 4개는 한 칸
+    group = next(f for f in fields if f["name"] == "extra[1].item")
+    assert len(group["options"]) == 4
+    assert names.count("agree1") == 1                        # 동의 체크는 그대로 하나씩
