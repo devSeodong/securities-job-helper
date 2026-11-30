@@ -30,12 +30,12 @@
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
-<section class="xsum">
+<section class="xsum xsum--wide">
   <div class="xsum__stats">
     <div class="xstat"><span>채운 대분류</span><b>{{ full|length }}<small>/ {{ groups|length }}</small></b></div>
     <div class="xstat"><span>채운 묶음</span><b>{{ filled }}<small>/ {{ total }}</small></b></div>
     <div class="xstat{% if cov.missing %} is-warn{% endif %}"><span>들어간 경험 카드</span><b>{{ cov.inside }}<small>/ {{ cov.cards }}</small></b>{% if cov.cards and not cov.missing %}<em>빠진 경험 없음</em>{% endif %}</div>
-    {% if paras.total %}<div class="xstat"><span>자료 문단 {{ "{:,}".format(paras.total) }}개가 간 곳</span><b>{{ "{:,}".format(paras.evidence) }}<small>경험</small> · {{ "{:,}".format(paras.profile) }}<small>이력서 정보</small></b><em>그 밖(안내문 등) {{ "{:,}".format(paras.other) }}{% if paras.pending %} · 아직 안 읽음 {{ "{:,}".format(paras.pending) }}{% endif %}</em></div>{% endif %}
+    {% if paras.total %}<div class="xstat xstat--wide"><span>자료 문단 {{ "{:,}".format(paras.total) }}개가 간 곳</span><b>{{ "{:,}".format(paras.evidence) }}<small>경험</small> · {{ "{:,}".format(paras.profile) }}<small>이력서 정보</small></b><em>그 밖(안내문 등) {{ "{:,}".format(paras.other) }}{% if paras.pending %} · 아직 안 읽음 {{ "{:,}".format(paras.pending) }}{% endif %}</em></div>{% endif %}
     {% if answers %}<a class="xstat is-warn" href="#typed"><span>칸을 못 찾은 값</span><b>{{ answers|length }}<small>개</small></b></a>{% endif %}
   </div>
 </section>
