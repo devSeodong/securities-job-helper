@@ -1218,23 +1218,19 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .ans-meta b { color: var(--t-gray900); font-weight: 600; }
 .exp-pick__why { display: block; margin: 2px 0; font-size: 13px; color: var(--t-blue); }
 
-/* 15인 심사 카드: 편집기 오른쪽 맨 위(스크롤 없이 보이는 자리), 진한 바탕으로 눈에 띄게. 숫자 넷(남은·고친·풀림·그대로) + 정리한 비율 막대 */
-.pcard { background: var(--t-ink); color: var(--t-on-ink); border-color: var(--t-ink); }
+/* 15인 심사 카드: 편집기 오른쪽 맨 위(스크롤 없이 보이는 자리). 바탕은 다른 카드처럼 두고, 위 잉크 선·큰 숫자·검은 버튼으로 눈에 띄게 */
+.pcard { border-top: 3px solid var(--t-ink); }
 .pcard__head { display: flex; align-items: center; gap: 12px; }
-.pcard__mark { flex: none; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: var(--t-on-ink); color: var(--t-ink); letter-spacing: -0.5px; }
+.pcard__mark { flex: none; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: var(--t-ink); color: var(--t-on-ink); letter-spacing: -0.5px; }
 .pcard__title h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-.pcard__title small { display: block; margin-top: 2px; font-size: 13px; opacity: .72; }
+.pcard__title small { display: block; margin-top: 2px; font-size: 13px; color: var(--t-gray600); }
 .pcard__nums { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; margin: 18px 0 12px; }
-.pcard__nums div { border-top: 1px solid color-mix(in srgb, var(--t-on-ink) 22%, transparent); padding-top: 8px; }
+.pcard__nums div { border-top: 1px solid var(--t-line2); padding-top: 8px; }
 .pcard__nums b { display: block; font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -0.5px; }
-.pcard__nums span { font-size: 13px; opacity: .72; }
-
-.pcard__bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--t-on-ink) 18%, transparent); overflow: hidden; }
-.pcard__bar i { display: block; height: 100%; background: var(--t-on-ink); }
-.pcard__say { margin: 12px 0 14px; font-size: 14px; line-height: 1.55; opacity: .9; }
+.pcard__nums span { font-size: 13px; color: var(--t-gray600); }
+.pcard__nums .is-left b { color: var(--t-orange-ink); }
+.pcard__bar { height: 6px; border-radius: 3px; background: var(--t-gray200); overflow: hidden; }
+.pcard__bar i { display: block; height: 100%; background: var(--t-ink); }
+.pcard__say { margin: 12px 0 14px; font-size: 14px; line-height: 1.55; color: var(--t-gray700); }
 .pcard__btns { display: flex; flex-direction: column; gap: 8px; }
 .pcard .btn { width: 100%; font-size: 15px; padding: 12px 16px; }
-.pcard .btn--primary { background: var(--t-on-ink); color: var(--t-ink); }
-.pcard .btn--white { background: transparent; color: var(--t-on-ink); border: 1px solid color-mix(in srgb, var(--t-on-ink) 40%, transparent); }
-.pcard__nums .is-left b { color: #f0a35e; }
-:root[data-theme="dark"] .pcard__nums .is-left b { color: #b4560b; }
