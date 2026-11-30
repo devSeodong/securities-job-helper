@@ -1115,3 +1115,10 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .lt-num span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .lt-num small { display: block; font-size: 12px; color: var(--t-gray500); margin-top: 2px; }
 .lt-kw { width: 180px; }
+
+/* 기간이 여럿이면 줄마다 한 기간, 칸 너비는 고정(옆 칸이 줄어들지 않게) */
+.lt-when { white-space: normal; width: 170px; }
+.lt-when span { display: block; white-space: nowrap; }
+.lt-when small { display: block; font-size: 12px; color: var(--t-gray500); }
+.lt-when span + span { margin-top: 2px; }
+.ltable td { word-break: keep-all; overflow-wrap: break-word; }   /* 한글 낱말 가운데서 끊지 않게 */
