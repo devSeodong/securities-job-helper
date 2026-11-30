@@ -944,3 +944,10 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .totop[hidden] { display: none; }
 body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 88px; }
 @media (max-width: 600px) { .totop { right: 16px; bottom: 16px; } }
+
+/* 이력서 항목 위 숫자 칸: 화면 폭을 다 쓰고, 긴 칸(자료 문단이 간 곳)은 두 칸 몫. 줄이 꺾이지 않게 */
+.xsum--wide .xsum__stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.xsum--wide .xstat { padding: 14px 18px; min-width: 0; }
+.xsum--wide .xstat > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xsum--wide .xstat--wide { grid-column: span 2; }
+@media (max-width: 720px) { .xsum--wide .xstat--wide { grid-column: auto; } .xsum--wide .xstat > * { white-space: normal; } }
