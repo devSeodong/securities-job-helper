@@ -152,6 +152,20 @@ async function mark() {
   const by = {};
   for (const s of st.steps) for (const r of s.rows) (by[st.frames[r.sjh]] ||= []).push([r.sjh, s.who]);
   for (const [fid, list] of Object.entries(by)) await call(Number(fid), "mark", list).catch(() => {});
+  // 손으로 적는 칸은 모두 이력서 항목 표에 기억한다(자소서·비밀번호·파일·체크 빼고)
+  const learn = {};
+  for (const r of st.rows) if (r.kind !== "essay" && r.kind !== "skip") (learn[st.frames[r.sjh]] ||= []).push(r.sjh);
+  for (const [fid, list] of Object.entries(learn)) await call(Number(fid), "learn", list).catch(() => {});
+}
+
+const typed = new Map();   // sjh → 마지막으로 보낸 값(같은 값은 다시 안 보낸다)
+function remember(sjh, value) {
+  const r = st.rows.find((x) => x.sjh === sjh);
+  if (!r || !value || r.kind === "essay" || typed.get(sjh) === value) return;
+  typed.set(sjh, value);
+  api("/ext/typed", { pid: st.pid, label: r.label, name: r.name, section: r.section, key: r.key, value, kind: r.kind, type: r.type })
+    .then((j) => { if (j && j.key) say(`「${r.label}」 값을 이력서 항목에 넣어 뒀어요. 다음 지원서에선 앱이 채워요.`); })
+    .catch(() => {});
 }
 
 function draw() {
@@ -254,12 +268,13 @@ function next(i, value) {
   const s = st.steps[i];
   s.done = true;
   const r = s.rows[0];
-  if (value && r.status === "ask") api("/ext/typed", { pid: st.pid, label: r.label, value, kind: r.kind, type: r.type }).catch(() => {});
+  if (value && r.status === "ask") remember(r.sjh, value);
   run(i + 1);
 }
 
 chrome.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "sjh-done" && sender.tab && sender.tab.id === st.tabId) next(m.step, m.value);
+  if (m && m.type === "sjh-typed" && sender.tab && sender.tab.id === st.tabId) remember(m.sjh, m.value);
 });
 
 async function fill_all() {

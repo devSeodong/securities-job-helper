@@ -8,6 +8,8 @@
 </form>
 {% endmacro %}
 {% block content %}
+{% set full = groups|selectattr("lines")|list %}
+{% set bare = groups|rejectattr("lines")|list %}
 <div class="pagehead">
   <div class="pagehead__text">
     {% if lines %}
@@ -15,61 +17,90 @@
     {% else %}
     <h1 class="headline">{{ page.headline }}</h1>
     {% endif %}
-    <p class="sub">묶음 {{ total }}개 중 {{ filled }}개에 내용이 있어요{% if cov.cards %} · 경험 카드 {{ cov.cards }}개 중 {{ cov.inside }}개가 들어갔어요{% endif %}</p>
+    <p class="sub">여기 값으로 지원서·양식 칸을 채워요. 지원서에 직접 적은 값도 여기로 모여요.</p>
   </div>
   <div class="pagehead__actions">
     {% if busy("resume") %}<span class="btn btn--white is-busy" data-job="resume" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
-    {% elif cov.cards %}<form method="post" action="/resume/build"><button class="btn {{ 'btn--primary' if stale else 'btn--white' }}" type="submit">{{ '경험 카드로 다시 정리' if built else 'AI로 정리하기' }}</button></form>{% endif %}
+    {% else %}<form method="post" action="/resume/build"><button class="btn {{ 'btn--primary' if stale or not built else 'btn--white' }}" type="submit">{{ '자료로 다시 정리' if built else 'AI로 정리하기' }}</button></form>{% endif %}
   </div>
 </div>
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
-{% if stale and built %}<div class="catnote"><p>경험 카드가 바뀌었어요. 다시 정리하면 새 경험이 들어가요. 내가 고친 줄은 그대로 남아요.</p></div>{% endif %}
+
+<section class="xsum">
+  <div class="xsum__stats">
+    <div class="xstat"><span>채운 대분류</span><b>{{ full|length }}<small>/ {{ groups|length }}</small></b></div>
+    <div class="xstat"><span>채운 묶음</span><b>{{ filled }}<small>/ {{ total }}</small></b></div>
+    <div class="xstat{% if cov.missing %} is-warn{% endif %}"><span>들어간 경험 카드</span><b>{{ cov.inside }}<small>/ {{ cov.cards }}</small></b>{% if cov.cards and not cov.missing %}<em>빠진 경험 없음</em>{% endif %}</div>
+    {% if paras.total %}<div class="xstat"><span>자료 문단 {{ "{:,}".format(paras.total) }}개가 간 곳</span><b>{{ "{:,}".format(paras.evidence) }}<small>경험</small> · {{ "{:,}".format(paras.profile) }}<small>이력서 정보</small></b><em>그 밖(안내문 등) {{ "{:,}".format(paras.other) }}{% if paras.pending %} · 아직 안 읽음 {{ "{:,}".format(paras.pending) }}{% endif %}</em></div>{% endif %}
+    {% if answers %}<a class="xstat is-warn" href="#typed"><span>칸을 못 찾은 값</span><b>{{ answers|length }}<small>개</small></b></a>{% endif %}
+  </div>
+</section>
+{% if stale and built %}<div class="catnote"><p>자료나 경험 카드가 바뀌었어요. 다시 정리하면 새 내용이 들어가요. 내가 고친 줄은 그대로 남아요.</p></div>{% endif %}
 {% if built and cov.missing %}<div class="catnote"><p>아직 이력서 항목에 없는 경험 카드 {{ cov.missing|length }}개: {% for m in cov.missing[:5] %}「{{ m.title }}」{% endfor %}{% if cov.missing|length > 5 %} 외 {{ cov.missing|length - 5 }}개{% endif %}. 다시 정리하면 「추가 경험」에 들어가요.</p></div>{% endif %}
 
-<nav class="rjump">
-  {% for g in groups %}<a href="#g-{{ loop.index }}" class="rjump__item{% if not g.lines %} is-empty{% endif %}">{{ g.title }} <b>{{ g.lines }}</b></a>{% endfor %}
-</nav>
+<div class="rlayout">
+  <nav class="rside" aria-label="대분류">
+    {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
+  </nav>
 
-{% for g in groups %}
-<section class="rgroup" id="g-{{ loop.index }}">
-  <header class="rgroup__head">
-    <h2>{{ g.title }}</h2>
-    <span class="sub small">{% if g.how == "user" %}직접 적어 주세요 · {% endif %}묶음 {{ g.filled|length + g.empty|length }}개 중 {{ g.filled|length }}개</span>
-  </header>
-  {% if g.filled %}
-  <div class="rgrid">
-  {% for s in g.filled %}
-  <section class="rsec">
-    <header class="rsec__head"><h3>{{ s.key }}</h3><span class="rsec__n">{{ s.rows|length }}줄</span></header>
-    {% for r in s.rows %}
-    <details class="rrow">
-      <summary>
-        <span class="rrow__main">{% for m in r.main %}<b>{{ m }}</b>{% endfor %}</span>
-        {% if r.empty %}<span class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</span>{% endif %}
-        {% if r.source == "user" %}<span class="chip">고침</span>{% endif %}
-      </summary>
-      {{ row_form(s, r) }}
-      <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
-        <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>
-      </form>
-    </details>
-    {% endfor %}
-    <details class="rrow rrow--add"><summary>+ 줄 더하기</summary>{{ row_form(s, none) }}</details>
-  </section>
-  {% endfor %}
-  </div>
-  {% endif %}
-  {% if g.empty %}
-  <details class="rempty">
-    <summary>빈 묶음 {{ g.empty|length }}개 <span class="muted">{% for s in g.empty[:6] %}{{ s.key }}{% if not loop.last %} · {% endif %}{% endfor %}{% if g.empty|length > 6 %} …{% endif %}</span></summary>
-    <div class="rgrid">
-      {% for s in g.empty %}
-      <details class="rsec rrow--add"><summary>+ {{ s.key }}</summary>{{ row_form(s, none) }}</details>
+  <div class="rmain">
+  {% for g in groups %}{% if g.lines %}
+  <section class="rgroup" id="g-{{ loop.index }}">
+    <header class="rgroup__head">
+      <h2>{{ g.title }}</h2>
+      <span class="sub small">{{ g.lines }}줄{% if g.how == "user" %} · 직접 적는 곳{% endif %}</span>
+    </header>
+    {% for s in g.filled %}
+    <div class="rtable" style="--cols: {{ s.shown|length }}">
+      <div class="rtable__title"><h3>{{ s.key }}</h3><span>{{ s.rows|length }}줄</span></div>
+      <div class="rtable__head">{% for c in s.shown %}<span>{{ c }}</span>{% endfor %}<span></span></div>
+      {% for r in s.rows %}
+      <details class="rtable__row">
+        <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
+        {{ row_form(s, r) }}
+        <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
+          <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>
+        </form>
+      </details>
       {% endfor %}
+      <details class="rtable__add"><summary>+ 줄 더하기</summary>{{ row_form(s, none) }}</details>
     </div>
-  </details>
+    {% endfor %}
+    {% if g.empty %}
+    <details class="rempty">
+      <summary>비어 있는 묶음 {{ g.empty|length }}개 더 보기</summary>
+      <div class="rempty__list">
+        {% for s in g.empty %}<details class="rempty__item"><summary>+ {{ s.key }}</summary>{{ row_form(s, none) }}</details>{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}{% endfor %}
+
+  {% if answers %}
+  <section class="rgroup" id="typed">
+    <header class="rgroup__head"><h2>지원서에 적었는데 칸을 못 찾은 값</h2><span class="sub small">다음 지원서에서도 같은 이름표 칸엔 앱이 채워요</span></header>
+    <div class="rtable" style="--cols: 2">
+      <div class="rtable__head"><span>이름표</span><span>값</span><span></span></div>
+      {% for label, v in answers %}<div class="rtable__line"><span>{{ label }}</span><span>{{ v }}</span><span></span></div>{% endfor %}
+    </div>
+  </section>
   {% endif %}
-</section>
-{% endfor %}
+
+  {% if bare %}
+  <section class="rgroup rgroup--bare">
+    <header class="rgroup__head"><h2>아직 비어 있는 대분류 {{ bare|length }}개</h2><span class="sub small">눌러서 직접 더할 수 있어요</span></header>
+    {% for g in groups %}{% if not g.lines %}
+    <details class="rempty" id="g-{{ loop.index }}">
+      <summary>{{ g.title }} <span class="muted">· 묶음 {{ g.empty|length }}개{% if g.how == "user" %} · 직접 적는 곳{% endif %}</span></summary>
+      <div class="rempty__list">
+        {% for s in g.empty %}<details class="rempty__item"><summary>+ {{ s.key }}</summary>{{ row_form(s, none) }}</details>{% endfor %}
+      </div>
+    </details>
+    {% endif %}{% endfor %}
+  </section>
+  {% endif %}
+  </div>
+</div>
 {% endblock %}

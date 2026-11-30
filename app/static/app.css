@@ -894,3 +894,43 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rempty > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--t-gray700, #4e5968); padding: 6px 0; }
 .rempty .rgrid { margin-top: 10px; }
 .rempty .rsec > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--t-blue, #3182f6); list-style: none; }
+
+/* 이력서 항목 v2: 왼쪽 대분류 목록(따라 내려옴) + 오른쪽 내용 있는 묶음만 작은 표로 */
+.rlayout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 16px; }
+.rside { position: sticky; top: 76px; display: flex; flex-direction: column; background: #fff; border-radius: var(--t-radius, 16px); padding: 8px; max-height: calc(100vh - 100px); overflow: auto; }
+.rside__item { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 10px; font-size: 14px; color: var(--t-gray900, #191f28); text-decoration: none; }
+.rside__item:hover { background: var(--t-gray50, #f9fafb); }
+.rside__item b { color: var(--t-blue, #3182f6); font-size: 13px; }
+.rside__item.is-empty { color: var(--t-gray500, #8b95a1); }
+.rmain .rgroup { background: #fff; border-radius: var(--t-radius, 16px); padding: 20px 24px; margin: 0 0 16px; }
+.rmain .rgroup__head { margin-bottom: 6px; }
+.rmain .rgroup__head h2 { font-size: 19px; }
+.rtable { margin-top: 14px; }
+.rtable__title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.rtable__title h3 { font-size: 15px; margin: 0; }
+.rtable__title span { font-size: 13px; color: var(--t-gray500, #8b95a1); }
+.rtable__head, .rtable__row > summary, .rtable__line { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) 130px; gap: 12px; align-items: center; padding: 9px 12px; font-size: 14px; }
+.rtable__head { background: var(--t-gray50, #f9fafb); border-radius: 10px; color: var(--t-gray600, #6b7684); font-size: 12px; font-weight: 600; padding-top: 7px; padding-bottom: 7px; }
+.rtable__row { border-bottom: 1px solid var(--t-gray100, #f2f4f6); }
+.rtable__row > summary { cursor: pointer; list-style: none; }
+.rtable__row > summary::-webkit-details-marker { display: none; }
+.rtable__row > summary:hover { background: var(--t-gray50, #f9fafb); border-radius: 10px; }
+.rtable__row > summary span, .rtable__line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rtable__row > summary span:first-child { font-weight: 600; }
+.rtable__row .is-blank { color: var(--t-gray400, #b0b8c1); }
+.rtable__tags { display: flex; gap: 4px; justify-content: flex-end; }
+.rtable__tags .chip { font-style: normal; }
+.rtable__row[open] > summary { background: var(--t-blue-weak, #e8f3ff); border-radius: 10px; }
+.rtable__row .rform { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px; }
+.rtable__add > summary { cursor: pointer; list-style: none; color: var(--t-blue, #3182f6); font-size: 13px; font-weight: 600; padding: 8px 12px; }
+.rtable__add .rform { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0 12px 12px; }
+.rtable__line { border-bottom: 1px solid var(--t-gray100, #f2f4f6); }
+.rmain .rempty { margin-top: 12px; }
+.rmain .rempty > summary { list-style: none; }
+.rempty__list { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.rempty__item > summary { cursor: pointer; font-size: 13px; color: var(--t-gray700, #4e5968); padding: 6px 12px; list-style: none; border-radius: 8px; }
+.rempty__item > summary:hover { background: var(--t-gray50, #f9fafb); }
+.rempty__item .rform { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px 12px 12px; }
+.rgroup--bare .rempty { border-top: 1px solid var(--t-gray100, #f2f4f6); margin: 0; padding: 4px 0; scroll-margin-top: 80px; }
+.rgroup--bare .rempty > summary { padding: 10px 4px; font-size: 15px; font-weight: 600; }
+@media (max-width: 900px) { .rlayout { grid-template-columns: 1fr; } .rside { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; } }

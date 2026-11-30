@@ -92,7 +92,7 @@ def hello(request: Request, url: str = ""):
 
 def _public(r: dict) -> dict:
     f = r["f"]
-    return {"sjh": f["sjh"], "label": f["label"], "type": f["type"], "tag": f["tag"], "kind": f["kind"],
+    return {"sjh": f["sjh"], "label": f["label"], "type": f["type"], "tag": f["tag"], "kind": f["kind"], "name": f.get("name") or "",
             "section": f["section"], "row_no": f["row_no"], "required": f["required"],
             "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
             "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or ""}
@@ -137,13 +137,19 @@ async def typed(request: Request):
     conn = request.app.state.db
     body = await request.json()
     label, value = str(body.get("label") or ""), str(body.get("value") or "")
-    if body.get("kind") == "essay" or body.get("type") in ("password", "file", "checkbox"):
+    if body.get("kind") == "essay" or body.get("type") in ("password", "file", "checkbox") or web.SENSITIVE_RE.search(label):
         return {"ok": True, "kept": False}
+    # 이력서 항목 표의 그 칸에 넣는다(앱이 맞춘 칸 → 칸 name → 제목+이름표). 어디에도 안 맞으면 이름표로만 기억
+    from app.services.profile import resume
+    nth = body.get("nth") if isinstance(body.get("nth"), int) else 1
+    key = resume.r_key(str(body.get("key") or "")) or resume.key_for(
+        str(body.get("name") or ""), label, str(body.get("section") or ""), nth)
+    placed = resume.learn(conn, key, value)
     before = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label))
     web.remember(conn, label, value)
     conn.commit()
-    kept = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
-    return {"ok": True, "kept": kept}
+    kept = placed or (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
+    return {"ok": True, "kept": kept, "key": key if placed else None}
 
 
 @router.post("/filled")
