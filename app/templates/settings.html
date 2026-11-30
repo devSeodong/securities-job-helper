@@ -48,6 +48,14 @@
   </form>
 </section>
 
+<section class="card" id="theme">
+  <div class="card__head"><h2 class="card__title">화면</h2></div>
+  <form class="segtabs" method="post" action="/settings/theme">
+    {% set cur = ui_theme(request) %}
+    {% for key, label in [("system", "컴퓨터 설정 따라"), ("light", "밝게"), ("dark", "어둡게")] %}<button class="segtabs__item{% if key == cur %} is-on{% endif %}" name="theme" value="{{ key }}" type="submit">{{ label }}</button>{% endfor %}
+  </form>
+</section>
+
 <section class="card" id="budget">
   <div class="card__head"><h2 class="card__title">비용 아끼기</h2>{% if usage.limit %}<span class="tag {{ 'tag--red' if usage.over80 else 'tag--blue' }}">이번 달 {{ usage.percent }}%</span>{% endif %}</div>
   <p class="muted small">구독으로 쓰니 호출마다 돈이 나가진 않지만, 구독에도 사용 한도가 있어서 호출 수로 아껴요. 같은 내용을 다시 보내 지난 답을 쓴 건 세지 않아요.</p>
