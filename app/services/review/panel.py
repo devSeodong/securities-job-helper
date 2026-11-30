@@ -668,7 +668,8 @@ def view(conn: sqlite3.Connection, rid: int) -> dict:
         x["status_label"] = STATUS_LABEL.get(x["status"], "")
         issues.append(x)
     issues.sort(key=lambda x: (x["no"] or 0, x["id"]))
-    d["issues"] = issues
+    from app.services.postings.essays import with_asks
+    d["issues"] = with_asks(conn, issues)
     d["fixed"] = [x for x in issues if x["applied_version"]]
     d["left"] = [x for x in issues if x["status"] != "resolved" and not x["applied_version"] and not x["dismissed"]]
     d["left"].sort(key=lambda x: (x["status"] != "kept", -len(x["raised_by"]), sev.get(x["severity"], 1), x["no"] or 0))

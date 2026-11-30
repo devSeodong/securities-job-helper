@@ -142,6 +142,8 @@ def essay_page(request: Request, pid: int, qid: int):
         v = essays.editor(request.app.state.db, pid, qid)
         v["review"] = quick.latest(request.app.state.db, qid)
         v["panel"] = panel.latest_for(request.app.state.db, qid)
+        v["flow"] = essays.flow(v, v["q"].get("char_limit"))
+        v["in_review"] = essays.review_asks(v)
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))

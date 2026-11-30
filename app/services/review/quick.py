@@ -150,6 +150,7 @@ def latest(conn: sqlite3.Connection, qid: int) -> dict | None:
     order = {"high": 0, "mid": 1, "low": 2}
     d["issues"] = sorted((dict(i) for i in conn.execute("SELECT * FROM review_issues WHERE review_id = ?", (r["id"],))),
                          key=lambda i: (order.get(i["severity"], 1), i["id"]))
+    essays.with_asks(conn, d["issues"])
     cur = conn.execute("SELECT MAX(version) FROM essay_answers WHERE essay_question_id = ?", (qid,)).fetchone()[0]
     d["stale"] = cur != r["version"]
     return d
