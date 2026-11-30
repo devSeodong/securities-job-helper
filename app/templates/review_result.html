@@ -38,14 +38,14 @@
           {% elif i.need_info %}<span class="is-orange">{{ i.need_info }}</span>
           {% else %}<span class="is-red">{{ i.raised_by|length }}명이 짚었고 반박이 없었어요</span>{% endif %}
           <span class="finding__actions">
-            {% if i.question_id %}<a class="btn btn--weak btn--sm" href="/questions?q={{ i.question_id }}">질문 보러 가기</a>
-            {% else %}
+            {% if not i.question_id %}
               <form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/dismiss"><button class="btn btn--ghost btn--sm">넘어가기</button></form>
               {% if i.need_info %}<form method="post" action="/reviews/{{ v.id }}/issues/{{ i.id }}/question"><button class="btn btn--weak btn--sm">질문 보내기</button></form>{% endif %}
             {% endif %}
             {% if i.suggestion_after and not (sel and sel.id == i.id) %}<a class="btn btn--weak btn--sm" href="?issue={{ i.id }}#fix">고쳐보기</a>{% endif %}
           </span>
         </div>
+        {% if i.ask %}{% set ask_outer = False %}{% set ask_next = "/reviews/" ~ v.id ~ "#issue-" ~ i.id %}{% include "_ask_inline.html" %}{% endif %}
         {% if i.rebuts %}
         <details class="finding__talk"><summary>반박 {{ i.rebuts|length }}개 보기</summary>
           {% for rb in i.rebuts %}<p class="rebut rebut--{{ rb.stance }}"><b>{{ {"agree": "동의", "rebut": "반박", "partly": "일부 반박"}[rb.stance] }}</b> {{ rb.who }} · {{ rb.text|md }}{% if rb.quote %} <small>「{{ rb.quote }}」</small>{% endif %}</p>{% endfor %}
