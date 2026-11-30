@@ -87,7 +87,12 @@ def test_rules_sit_above_answer(client):
     page = client.get(f"/postings/{pid}/essays/{qid}").text
     bar = page[page.index('class="rulebar'):page.index('id="text"')]               # 답 칸 바로 위
     assert "문단마다 개행하기" in bar and 'class="is-bad"' in bar and "1군데 있어요" in bar
-    assert rules.get_rules(db, pid)[0].startswith("가운뎃점")
+    assert bar.startswith("class=\"rulebar is-warn\">") and " open" not in bar[:40]   # 평소엔 한 줄로 접힘
+    assert "「가운뎃점(·) 쓰지 않기」 어김" in bar and "<b>2</b>" in bar               # 접힌 줄엔 개수와 어긴 규칙만
+    client.post(f"/postings/{pid}/rules", data={"rules": "\n".join(f"가짜 규칙 {i}" for i in range(30))})
+    bar = client.get(f"/postings/{pid}/essays/{qid}").text
+    bar = bar[bar.index('class="rulebar'):bar.index('id="text"')]
+    assert "<b>30</b>" in bar and "외 29개" in bar                                    # 규칙이 많아도 한 줄
 
 
 def test_answer_card_shows_version_and_last_draft(client):
