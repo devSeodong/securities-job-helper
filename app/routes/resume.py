@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -14,7 +16,10 @@ router = APIRouter()
 @router.get("/resume", response_class=HTMLResponse)
 def resume_page(request: Request):
     conn = request.app.state.db
-    resume.refresh_auto(conn)
+    try:
+        resume.refresh_auto(conn)
+    except sqlite3.OperationalError:   # 뒤에서 다른 작업이 쓰는 중이면 지난 값으로 보여 준다
+        conn.rollback()
     flash, request.app.state.flash = request.app.state.flash, None
     groups = resume.view(conn)
     return templates.TemplateResponse(request, "resume.html", {
