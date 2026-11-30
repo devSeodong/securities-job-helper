@@ -25,9 +25,9 @@ def cache_key(provider: Provider, version: str, prompt: str) -> str:
 
 
 def pick_provider(conn: sqlite3.Connection, purpose: str) -> Provider:
-    """설정에서 고른 공급자, 없으면 설치된 것 중 Claude → Gemini 순서."""
+    """설정에서 고른 공급자, 없으면 연결된 것 중 Claude → Gemini → ChatGPT 순서."""
     chosen = get_setting(conn, f"llm.{purpose}") or get_setting(conn, "llm.default")
-    order = [chosen] if chosen else ["claude", "gemini"]
+    order = [chosen] if chosen else ["claude", "gemini", "gpt"]
     reasons = []
     for name in order:
         cls = PROVIDERS.get(name)
@@ -38,7 +38,7 @@ def pick_provider(conn: sqlite3.Connection, purpose: str) -> Provider:
         if ok:
             return p
         reasons.append(why)
-    raise LLMError(" ".join(r for r in reasons if r) or "연결된 AI가 없어요. 설정에서 Claude나 Gemini를 연결해 주세요.")
+    raise LLMError(" ".join(r for r in reasons if r) or "연결된 AI가 없어요. 설정에서 Claude·Gemini·ChatGPT 중 하나를 연결해 주세요.")
 
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)

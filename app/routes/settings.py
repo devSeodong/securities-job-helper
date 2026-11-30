@@ -112,8 +112,9 @@ def login(request: Request, name: str):
         connect.open_login(name)
     except RuntimeError as e:
         return _flash(request, str(e))
-    hint = ("브라우저에 뜬 공식 로그인 페이지에서 로그인해 주세요." if name == "claude"
-            else "창에서 「Sign in with Google」을 고르고, 브라우저에서 구독 중인 구글 계정으로 로그인해 주세요.")
+    hint = {"claude": "브라우저에 뜬 공식 로그인 페이지에서 로그인해 주세요.",
+            "gpt": "브라우저에 뜬 OpenAI 로그인 페이지에서 구독 중인 ChatGPT 계정으로 로그인해 주세요.",
+            }.get(name, "창에서 「Sign in with Google」을 고르고, 브라우저에서 구독 중인 구글 계정으로 로그인해 주세요.")
     return _flash(request, f"{connect.LABEL[name]} 로그인 창을 열었어요. {hint} 끝나면 이 화면을 새로고침해 주세요.")
 
 
@@ -195,7 +196,7 @@ def theme(request: Request, theme: str = Form("light"), next: str = Form("")):
 @router.post("/settings/review-ai")
 def review_ai(request: Request, provider: str = Form("")):
     conn = request.app.state.db
-    set_setting(conn, "llm.review", provider if provider in ("claude", "gemini") else None)
+    set_setting(conn, "llm.review", provider if provider in ("claude", "gemini", "gpt") else None)
     conn.commit()
     return RedirectResponse("/settings#budget", status_code=303)
 
@@ -237,7 +238,7 @@ def open_folder(request: Request, which: str):
 def ledger_settings(request: Request, auto: int = Form(1), provider: str = Form("")):
     conn = request.app.state.db
     set_setting(conn, "ledger.auto", bool(auto))
-    set_setting(conn, "llm.ledger", provider if provider in ("claude", "gemini") else None)
+    set_setting(conn, "llm.ledger", provider if provider in ("claude", "gemini", "gpt") else None)
     conn.commit()
     return _flash(request, "경험 장부 설정을 저장했어요.")
 

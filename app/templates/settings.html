@@ -23,10 +23,9 @@
       <span class="item__avatar">{{ a.label[:1] }}</span>
       <span class="item__body">
         <strong>{{ a.label }}</strong>
-        <span class="item__note {{ 'is-ok' if a.logged_in else ('is-gray' if a.name == 'gpt' else 'is-warn') }}">{{ a.note }}</span>
+        <span class="item__note {{ 'is-ok' if a.logged_in else 'is-warn' }}">{{ a.note }}</span>
         {% if a.name == "gemini" %}<span class="item__note is-gray">Google AI Plus 요금제는 Gemini CLI를 지원하지 않아서 연결되지 않아요. AI Pro 이상으로 올리면 쓸 수 있어요. 연결되지 않으면 Gemini는 빼고 Claude로 동작해요.</span>{% endif %}
       </span>
-      {% if a.name != "gpt" %}
         {% if not a.installed %}
         <form method="post" action="/settings/ai/{{ a.name }}/install"><button class="btn btn--weak" type="submit">설치하기</button></form>
         {% elif not a.logged_in %}
@@ -34,16 +33,14 @@
         {% else %}
         <form method="post" action="/settings/ai/{{ a.name }}/login"><button class="btn btn--ghost" type="submit">다시 로그인</button></form>
         {% endif %}
-      {% endif %}
     </li>
     {% endfor %}
   </ul>
   <h3 class="card__sub">평소 검토는 어떤 AI로 할까요?</h3>
   <form method="post" action="/settings/review-ai" class="chips">
-    {% for k, label in [("", "알아서"), ("claude", "Claude"), ("gemini", "Gemini")] %}
+    {% for k, label in [("", "알아서"), ("claude", "Claude"), ("gemini", "Gemini"), ("gpt", "ChatGPT")] %}
     <button class="pill{% if review_ai == k %} is-on{% endif %}" name="provider" value="{{ k }}">{{ label }}</button>
     {% endfor %}
-    <span class="pill is-off" title="GPT는 아직 연결 방법이 없어요">GPT</span>
   </form>
 </section>
 
@@ -156,6 +153,7 @@
         <option value="" {% if not ledger_provider %}selected{% endif %}>알아서 (Claude 먼저)</option>
         <option value="claude" {% if ledger_provider == "claude" %}selected{% endif %}>Claude</option>
         <option value="gemini" {% if ledger_provider == "gemini" %}selected{% endif %}>Gemini</option>
+        <option value="gpt" {% if ledger_provider == "gpt" %}selected{% endif %}>ChatGPT</option>
       </select>
     </label>
     <div><button class="btn btn--primary" type="submit">저장</button></div>
