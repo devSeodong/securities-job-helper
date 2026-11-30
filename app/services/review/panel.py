@@ -30,7 +30,7 @@ from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, rebuttal_candidates, seat_counts
 
-VERSION = "panel-v2"   # v2: 고친 문장이 글자 수 제한을 넘지 않게
+VERSION = "panel-v3"   # v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
 MAX_PREFIX_CHARS = 5_000   # 공통 앞부분. 역할 지시를 붙여도 한 번에 약 4,000토큰 이하
 MAX_REBUT_ISSUES = 10      # 반박에 올리는 지적 수(자리 많이 받은 순)
 DEFAULT_WORKERS = 3        # 구독 한도를 생각해 동시에 부르는 수
@@ -40,9 +40,10 @@ MODEL_LABEL = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini"}
 ROLE_LABEL = {"hr": "채용 담당", "peer": "직무 실무", "team_lead": "팀 리더", "risk": "성과 검증", "executive": "압박 면접"}
 ROLE_INITIAL = {"hr": "채", "peer": "실", "team_lead": "리", "risk": "성", "executive": "압"}
 ROLE_FOCUS = {
-    "hr": "채용 담당자야. 문항이 묻는 것에 답했는지, 구성이 읽기 쉬운지, 회사가 찾는 사람과 이어지는지 본다.",
-    "peer": "IB 직무 실무자야. 실제 업무와 맞는지, 무엇을 했는지 행동이 구체적인지 본다.",
-    "team_lead": "IB 팀 리더야. 이 사람에게 바로 일을 맡길 수 있는지, 판단의 이유가 보이는지 본다.",
+    "hr": "이 회사의 채용 담당자야. 문항이 묻는 것에 한 가지 답을 했는지, 경험과 사실을 나열하지 않고 하나의 메시지로 모았는지, "
+          "구성이 읽기 쉬운지, 회사가 찾는 사람과 이어지는지 본다.",
+    "peer": "이 공고 직무의 실무자야. 실제 업무와 맞는지, 무엇을 했는지 행동이 구체적인지, 직무와 상관없는 사실로 분량을 채우지 않았는지 본다.",
+    "team_lead": "이 공고 직무의 팀 리더야. 이 사람에게 바로 일을 맡길 수 있는지, 판단의 이유가 보이는지, 글이 한 장면을 깊게 보여 주는지 본다.",
     "risk": "성과 검증 담당이야. 부풀린 말, 경험 카드와 다른 말, 근거 없는 숫자와 성과를 본다.",
     "executive": "압박 면접관이야. 면접에서 파고들면 무너질 문장, 이유가 빠진 판단을 찾는다.",
 }
@@ -118,7 +119,7 @@ def shared_prefix(conn, answer) -> str:
     from app.services.postings import card as card_mod
     card = card_mod.load(conn, p["id"])
     from app.services.postings import rules
-    head = ["아래는 증권사 지원자의 자기소개서 답 하나와, 그 사람의 경험 카드야.",
+    head = ["아래는 지원자의 자기소개서 답 하나와, 그 사람의 경험 카드야. 아래 공고의 회사·직무 기준으로 읽어.",
             *rules.reviewer_block(rules.get_rules(conn, p["id"])), "",
             f"공고: {p['company'] or '미정'} / 직무: {p['job_family'] or '미정'}"]
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
@@ -142,6 +143,8 @@ def solo_prompt(prefix: str, seat: Seat) -> str:
 위 답을 혼자 읽고, 네 역할에서 가장 중요한 고칠 곳을 많아야 3개 골라.
 - quote 는 답에서 그대로 옮긴 구절(바꾸지 말 것).
 - 근거 없이 트집 잡지 마. 고칠 곳이 없으면 빈 배열.
+- 문장 하나보다 글 전체의 문제가 더 크면 그걸 먼저 짚어: 이력서처럼 사실을 늘어놓은 문단, 문항·직무와 상관없는 문단,
+  메시지가 여럿으로 흩어진 글. 이때 quote 는 그 문단 전체를 그대로 옮긴다.
 - 고치려면 경험 카드에 없는 사실이 필요하면 need_info 에 지원자에게 물을 질문 하나.
 JSON 하나만 답해:
 {{"issues": [{{"title": "짧은 제목", "quote": "...", "severity": "high|mid|low", "reason": "왜 문제인지 한두 문장", "need_info": null}}]}}"""
@@ -181,6 +184,7 @@ def fix_prompt(prefix: str, issues: list[dict], length: str = "") -> str:
 ---
 심사위원 여러 명이 읽고 남긴 지적이야. 지적마다 답의 그 구절을 고친 문장을 제안해.
 - 경험 카드와 답에 있는 사실로만 고쳐. 숫자·성과·역할을 지어내지 마.{chr(10) + length if length else ""}
+- 문단 전체를 짚은 지적이면 fix 는 그 문단을 대신할 글이야: 나열을 덜어 글의 메시지를 받치는 사실만 남기고 짧게 줄인다.
 - fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.
 - 고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
 - interview: 이 답을 읽은 면접관이 물을 꼬리 질문 3개.
