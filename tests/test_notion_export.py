@@ -155,7 +155,8 @@ def test_markdown_written_even_without_notion(ledger_db, paths):
     r = notion.export(ledger_db, paths.outputs_dir, token="")
     assert r.error == "노션이 아직 연결되지 않았어요." and r.notion_url is None
     md = r.markdown_path.read_text(encoding="utf-8")
-    assert "### 투자동아리 기업분석" in md and "### 카페 아르바이트 재고 관리" in md and "## 📄 아직 안 나눔 (2)" in md
+    assert "### 투자동아리 기업분석" in md and "### 카페 아르바이트 재고 관리" in md and "아직 안 나눔" not in md
+    assert "동아리·대외활동 (1)" in md and "아르바이트 (1)" in md      # 분류는 장부 줄의 묶음에서
     assert "메모1.txt" in md
     assert FAKE_PHONE not in md and FAKE_EMAIL not in md
 

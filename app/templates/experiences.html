@@ -51,8 +51,7 @@
   {% if uncategorized %}
   <div class="catnote">
     <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
-    {% if busy("category") %}<span class="btn btn--weak btn--sm is-busy" data-job="category" aria-busy="true"><span class="spinner spinner--dark"></span>나누는 중</span>
-    {% else %}<form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">AI로 분류하기</button></form>{% endif %}
+    <form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">장부 묶음대로 나누기</button></form>
   </div>
   {% endif %}
 </section>

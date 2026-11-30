@@ -1,4 +1,4 @@
-"""이력서 항목: 경험 카드 → 묶음별 칸(AI 1번), 동생이 고친 줄 유지, 지원서 칸과 짝 맞추기, 검색 창으로 고르는 칸."""
+"""이력서 항목 = 중심 장부의 줄: 장부 AI 가 문단을 표준표 줄로, 동생이 고친 줄 유지, 지원서 칸과 짝 맞추기, 검색 창으로 고르는 칸."""
 
 import json
 
@@ -9,9 +9,16 @@ from tests.fixtures import FAKE_PHONE
 from tests.test_apply import CONTENT, _open, page  # noqa: F401  (브라우저 fixture)
 
 
-class ResumeLLM:
+class LedgerLLM:
+    """중심 장부 AI 흉내: 문단 낱말 → 표준표 줄(v3 모양)."""
     name = "claude"
     model = "fake"
+    RULES = [
+        ("가나고등학교", {"section": "고등학교", "fields": {"학교명": "가나고등학교", "계열": "인문계", "소재지": "서울"}}),
+        ("다라대학교", {"section": "대학교", "fields": {"학교명": "다라대학교", "계열": "상경계열", "주야구분": "주간",
+                                                  "휴대전화": "x"}}),
+        ("육군", {"section": "병역사항", "fields": {"병역구분": "군필", "군별": "육군", "계급": "병장"}}),
+    ]
 
     def __init__(self):
         self.prompts = []
@@ -20,29 +27,37 @@ class ResumeLLM:
         return True, None
 
     def run(self, prompt):
+        import re
         self.prompts.append(prompt)
-        if "어느 대분류에 들어갈" in prompt:
-            return Reply(text=json.dumps({"E1": ["경력사항"], "E2": ["수상경력", "사회경험·교내외 활동"],
-                                          "E3": ["어학·외국어·해외경험"], "E4": []}))
-        if "「경력사항」" in prompt:
-            return Reply(text=json.dumps({"직장경력": [{"card": 1, "회사명": "가나데이터", "부서": "분석팀", "직급": "인턴",
-                                                    "고용형태": "인턴", "입사일": "2024-01", "퇴사일": "2024-06",
-                                                    "담당업무": "고객 데이터 정리"}]}))
-        if "「수상경력」" in prompt:
-            return Reply(text=json.dumps({"공모전 수상": [{"card": "E2", "공모전명": "투자 아이디어 공모전", "주최기관": "다라증권",
-                                                     "수상일": "2023-11", "등급": "우수상"}],
-                                          "수상": [{"card": 2, "상훈명": "투자 아이디어 공모전 우수상", "수여기관": "다라증권"}]}))
-        if "「어학·외국어·해외경험」" in prompt:
-            return Reply(text=json.dumps({"외국어활용능력": [{"card": 3, "언어": "영어", "회화수준": "중", "독해수준": "상"}]}))
-        return Reply(text=json.dumps({}))
+        out = {"paragraphs": [], "new": [], "updates": []}
+        for ref, text in re.findall(r"^\[(p\d+)\] \([^)]*\)[^\n]*\n(.*?)(?=\n\n\[p\d+\]|\Z)", prompt, re.M | re.S):
+            rule = next((r for w, r in self.RULES if w in text), None)
+            if rule:
+                n = f"N{len(out['new']) + 1}"
+                out["new"].append({"ref": n, **rule})
+                out["paragraphs"].append({"p": ref, "to": n})
+            elif "엑셀" in text:
+                out["paragraphs"].append({"p": ref, "to": "E1"})
+                out["updates"].append({"to": "E1", "section": "직장경력", "fields": {"회사명": "가나데이터", "부서": "분석팀"}})
+            else:
+                out["paragraphs"].append({"p": ref, "to": None, "why": "안내문"})
+        return Reply(text=json.dumps(out, ensure_ascii=False))
 
 
 def _cards(db):
+    """경험 카드 4개와 장부 줄. 4번은 장부가 묶음을 안 줘서 추가 경험으로."""
+    from app.services.ledger import items as li
     db.executemany("INSERT INTO experiences(id, title, period, role, action, category, status) VALUES (?, ?, ?, ?, ?, ?, 'ok')", [
         (1, "가나데이터 분석팀 인턴", "2024.01 ~ 2024.06", "인턴", "고객 데이터를 엑셀로 정리했어요", "경력·인턴"),
         (2, "투자 공모전 우수상", "2023.11", "팀장", "리포트를 썼어요", "공모전·수상"),
         (3, "영어 회화 스터디", "2023", "", "주 2회 영어로 토론", "자격·어학·교육"),
         (4, "마라톤 완주", "2022.10", "", "10km 완주", "기타")])
+    li.add(db, "직장경력", {"회사명": "가나데이터", "부서": "분석팀", "직급": "인턴", "고용형태": "인턴", "입사일": "2024-01",
+                        "퇴사일": "2024-06", "담당업무": "고객 데이터 정리"}, 1)
+    li.add(db, "공모전 수상", {"공모전명": "투자 아이디어 공모전", "주최기관": "다라증권", "수상일": "2023-11", "등급": "우수상"}, 2)
+    li.add(db, "수상", {"상훈명": "투자 아이디어 공모전 우수상", "수여기관": "다라증권"}, 2)
+    li.add(db, "외국어활용능력", {"언어": "영어", "회화수준": "중", "독해수준": "상"}, 3)
+    li.place_orphans(db)
     db.commit()
 
 
@@ -76,16 +91,13 @@ def test_key_for_reads_recruit_names_and_labels():
     assert k("", "성명", "인적사항") is None
 
 
-def test_build_from_cards_puts_every_card_somewhere(db):
+def test_every_card_is_in_the_table_and_user_edits_survive_rebuild(db):
     _cards(db)
     db.execute("INSERT INTO profile_fields(key, value) VALUES ('phone', ?)", (FAKE_PHONE,))
     db.commit()
     assert resume.stale(db)
-    llm = ResumeLLM()
-    msg = resume.build(db, llm)
-    assert "추가 경험" in msg and not resume.stale(db)
-    assert all(FAKE_PHONE not in p for p in llm.prompts)
-    assert not any("「취업우대사항」" in p or "「추천인·평판·경력검증」" in p for p in llm.prompts)   # 직접 적는 대분류
+    resume.build(db, LedgerLLM())
+    assert not resume.stale(db)
     it = resume.items(db)
     assert it["직장경력"][0]["회사명"] == "가나데이터" and it["직장경력"][0]["_exp"] == 1
     assert it["공모전 수상"][0]["_exp"] == 2 and it["외국어활용능력"][0]["독해수준"] == "상"
@@ -93,13 +105,10 @@ def test_build_from_cards_puts_every_card_somewhere(db):
     assert [e["경험명"] for e in extra] == ["마라톤 완주"] and extra[0]["시작일"] == "2022-10"
     cov = resume.coverage(db)
     assert cov["cards"] == 4 and cov["inside"] == 4 and not cov["missing"]
-    # 동생이 고친 줄은 다시 정리해도 남고, 지운 줄은 살아나지 않는다
+    # 동생이 고친 줄은 처음부터 다시 읽어도 남고, 지운 줄은 살아나지 않는다
     resume.save_item(db, it["직장경력"][0]["_id"], "직장경력", it["직장경력"][0] | {"부서": "데이터팀"})
     resume.delete_item(db, it["공모전 수상"][0]["_id"])
-    db.execute("UPDATE experiences SET action = '고객 데이터를 정리하고 보고서를 썼어요' WHERE id = 1")
-    db.commit()
-    assert resume.stale(db)
-    resume.build(db, llm)
+    resume.rebuild(db, LedgerLLM())
     it = resume.items(db)
     live = [x for x in it["직장경력"] if x["_source"] != "hidden"]
     assert len(live) == 1 and live[0]["부서"] == "데이터팀" and live[0]["_source"] == "user"
@@ -125,7 +134,6 @@ def test_web_plan_uses_resume_items(db):
     _cards(db)
     db.execute("INSERT INTO postings(id, company, title) VALUES (5, '자차증권', '리테일')")
     db.commit()
-    resume.build(db, ResumeLLM())
     raw = [{"sjh": "a", "label": "회사명", "type": "text", "name": "career[0].company", "section": "경력사항"},
            {"sjh": "b", "label": "입사일", "fmt": "YM", "type": "text", "name": "career[0].entranceDate", "section": "경력사항"},
            {"sjh": "c", "label": "퇴사일", "fmt": "YMD", "type": "text", "name": "career[0].leavingDate", "section": "경력사항"},
@@ -198,9 +206,10 @@ def test_build_does_not_hold_write_lock_while_ai_runs(db, paths):
     """AI 를 기다리는 동안 다른 연결(이력서 화면)이 쓸 수 있어야 한다(「database is locked」)."""
     import sqlite3
     _cards(db)
+    _source_paras(db, ["가나고등학교 인문계 졸업"])
     seen = []
 
-    class LockCheck(ResumeLLM):
+    class LockCheck(LedgerLLM):
         def run(self, prompt):
             other = sqlite3.connect(paths.db_path, timeout=0)
             try:
@@ -224,42 +233,25 @@ def _source_paras(db, texts):
     db.commit()
 
 
-class ProfileLLM(ResumeLLM):
-    def run(self, prompt):
-        if "인적사항·학력·병역·자격·어학" in prompt:
-            self.prompts.append(prompt)
-            return Reply(text=json.dumps({"rows": {
-                "고등학교": [{"학교명": "가나고등학교", "계열": "인문계", "소재지": "서울"}],
-                "대학교": [{"학교명": "다라대학교", "계열": "상경계열", "주야구분": "주간", "휴대전화": "x"}],
-                "병역사항": [{"병역구분": "군필", "군별": "육군", "계급": "병장"}]}, "used": ["p1", "p2", "p3"]},
-                ensure_ascii=False))
-        return super().run(prompt)
-
-
 def test_build_fills_school_details_from_source_paragraphs(db):
-    """계열·소재지 같은 칸은 경험 카드가 아니라 이력서 원문에 있다 → 원문 문단(가린 글)으로 AI 가 채우고 같은 학교 줄에 합친다."""
+    """계열·소재지 같은 칸은 이력서 원문에 있다 → 장부 AI 가 문단을 읽고 표준표 줄로 바로 쓰고, 같은 학교 줄에 합친다."""
     _cards(db)
     db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)", [("high_school", "가나고등학교"), ("school", "다라대학교")])
     _source_paras(db, ["가나고등학교 인문계 졸업 (서울)", "다라대학교 경영학과 상경계열 주간", "육군 병장 만기 전역",
                        "고객 데이터를 엑셀로 정리했어요", "지원서 작성 안내"])
-    # 경험 장부 판정: 경험의 근거인 문단은 경험 카드로, 「경험 아님」 문단은 전부 이력서 정리로(낱말로 고르지 않는다)
-    db.executemany("INSERT INTO para_verdicts(text_hash, verdict, experience_id, reason) VALUES (?, ?, ?, ?)", [
-        ("h0", "none", None, "학력 표"), ("h1", "none", None, "학력 표"), ("h2", "none", None, "병역"),
-        ("h3", "evidence", 1, None), ("h4", "none", None, "안내문")])
-    db.commit()
-    llm = ProfileLLM()
+    llm = LedgerLLM()
     resume.build(db, llm)
-    p = next(p for p in llm.prompts if "인적사항·학력·병역·자격·어학" in p)
-    assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" not in p
-    assert "휴대전화" not in p   # 연락처 칸은 묻지도 않는다
+    assert len(llm.prompts) == 1                                     # 문단을 한 번에. 이력서용 AI 를 따로 안 부른다
+    p = llm.prompts[0]
+    assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" in p
+    assert "- 연락처:" not in p and "- 주소:" not in p               # 연락처 칸은 묻지도 않는다
     assert resume.paragraphs(db) == {"total": 5, "evidence": 1, "profile": 3, "other": 1, "pending": 0}
     it = resume.items(db)
     assert len(it["고등학교"]) == 1 and it["고등학교"][0]["계열"] == "인문계" and it["고등학교"][0]["_source"] == "auto"
     assert it["대학교"][0]["계열"] == "상경계열" and it["대학교"][0]["주야구분"] == "주간"
     assert it["병역사항"][0]["계급"] == "병장"
-    # 원문이 바뀌면 다시 정리하라고 띄운다
+    # 새 문단이 생기면 장부를 새로 정리하라고 띄운다
     db.execute("INSERT INTO chunks(file_id, para_idx, text_clean, text_hash) VALUES (9, 9, '라마고등학교 자연계', 'h9')")
-    db.execute("INSERT INTO para_verdicts(text_hash, verdict, reason) VALUES ('h9', 'none', '학력 표')")
     db.commit()
     assert resume.stale(db)
 
@@ -303,7 +295,6 @@ def test_old_answers_are_moved_into_table(db):
 def test_edit_in_table_goes_to_experience_card(db):
     """이력서 항목에서 경험 카드 줄을 고치면 그 카드 「보충」에도 들어가 경험 장부와 맞는다."""
     _cards(db)
-    resume.build(db, ResumeLLM())
     row = resume.items(db)["직장경력"][0]
     resume.save_item(db, row["_id"], "직장경력", row | {"부서": "데이터팀", "직급": "인턴"})
     e = db.execute("SELECT extra, card_text FROM experiences WHERE id = 1").fetchone()

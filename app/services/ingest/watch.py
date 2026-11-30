@@ -160,24 +160,13 @@ class FolderWatcher:
             return True
         return False
 
-    def _categorize(self, conn) -> None:
-        """새 경험 카드에 분류(경력·학교 …)를 붙인다. 실패해도 장부는 그대로 둔다."""
-        from app.services.ledger import category
+    def _after_ledger(self, conn) -> None:
+        """장부가 바뀌면 답할 질문(빈 칸·이미 아는 어학 성적)을 맞춘다. AI 호출 없음. 실패해도 장부는 그대로."""
         try:
-            category.classify(conn, self.ledger_provider)
+            from app.services.questions.experience import sync
+            sync(conn)
         except Exception:
-            log.exception("경험 분류 실패")
-
-    def _credentials(self, conn) -> None:
-        """자격·어학이 나오는 문단이 바뀌었으면 AI 로 다시 정리한다. 실패해도 장부는 그대로."""
-        from app.services.profile import credentials
-        try:
-            if credentials.is_stale(conn):
-                credentials.refresh(conn, self.ledger_provider)
-                from app.services.questions.experience import sync
-                sync(conn)
-        except Exception:
-            log.exception("자격·어학 정리 실패")
+            log.exception("질문 맞추기 실패")
 
     def _ledger(self, conn) -> None:
         self._ledger_due = None
@@ -189,10 +178,8 @@ class FolderWatcher:
             self.ledger_error = str(e)
         else:
             self.ledger_error = s.error
-            if s.new_experiences and not s.error:
-                self._categorize(conn)
             if not s.error:
-                self._credentials(conn)
+                self._after_ledger(conn)
             if s.classified or s.new_experiences or s.conflicts:
                 self.mark_changed()
         self.ledger_last = datetime.now().isoformat(timespec="seconds")

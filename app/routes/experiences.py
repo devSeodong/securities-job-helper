@@ -48,15 +48,14 @@ def job_gaps(request: Request, job: str):
 
 @router.post("/experiences/categorize")
 def categorize(request: Request):
-    """분류가 없는 경험 카드를 AI 1번으로 나눈다(예전에 만든 카드용). 뒤에서 돌린다."""
-    from app.services import jobs as bg
-    from app.services.ledger import category
-
-    def work(conn):
-        n = category.classify(conn)
-        return f"경험 {n}개를 분류했어요." if n else "새로 나눌 경험이 없어요."
-
-    bg.start_for(request, "category", "AI가 경험 카드를 분류하고 있어요", work, hint="보통 20~40초 걸려요", short="경험 분류하는 중")
+    """분류가 없는 경험 카드에 장부 줄의 묶음(직장경력·동아리 …)으로 분류를 붙인다. AI 호출 없음."""
+    from app.services.ledger import items as ledger_items
+    conn = request.app.state.db
+    n = ledger_items.sync_categories(conn)
+    conn.commit()
+    left = conn.execute("SELECT COUNT(*) FROM experiences WHERE category IS NULL AND status != 'removed'").fetchone()[0]
+    request.app.state.flash = (f"경험 {n}개를 장부 묶음대로 나눴어요." if n else "") + (
+        f" 아직 묶음이 없는 경험 {left}개는 이력서 항목에서 「장부 새로 정리」를 하면 나뉘어요." if left else "")
     return RedirectResponse("/experiences", status_code=303)
 
 

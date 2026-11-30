@@ -173,12 +173,8 @@
 
     {% if not checks.count %}<p class="muted">지금은 확인할 게 없어요.</p>{% endif %}
 
-    {% if profile.fields or profile.creds or cred_stale %}
-    <div class="subhead subhead--row"><h3 class="subhead">확인된 정보</h3>
-      {% if busy("credentials") %}<span class="btn btn--weak btn--sm is-busy" data-job="credentials" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
-      {% elif cred_stale %}<form method="post" action="/profile/credentials"><button class="btn btn--weak btn--sm" type="submit" title="자격·어학이 나오는 문단만 AI에 보내요">AI로 자격·어학 정리</button></form>{% endif %}
-    </div>
-    {% if profile.cred_pending and cred_stale %}<p class="muted small">자격증·어학은 AI로 정리하면 여기 보여요. 오른쪽 「AI로 자격·어학 정리」를 눌러 주세요.</p>{% endif %}
+    {% if profile.fields or profile.creds %}
+    <div class="subhead subhead--row"><h3 class="subhead">확인된 정보</h3></div>
     <dl id="profile" class="kv{% if profile.fields|length > 8 %} is-collapsed{% endif %}" data-collapse>
       {% for f in profile.fields %}
       <div class="kv__row kv__row--edit">
