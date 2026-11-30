@@ -105,3 +105,16 @@ def test_draft_pages(client, monkeypatch):
     assert "AI 초안</strong>" in r.text
     r = client.get("/questions")
     assert "가나증권 2번 문항 초안" in r.text
+
+
+def test_draft_uses_checked_experiences(db, posting):
+    # 「쓸 경험」에서 체크한 경험이 있으면 AI가 나눈 경험 대신 그걸로 쓴다
+    pid, q2 = posting
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[2, 999])          # 없는 카드는 뺀다
+    assert "카페 아르바이트" in llm.prompts[-1] and "투자동아리" not in llm.prompts[-1]
+    assert len(llm.prompts) == 1                                     # 경험 나누기(AI)는 부르지 않는다
+    assert essays.versions(db, q2)[0]["experience_ids"] == [2]
+    # 아무것도 체크하지 않으면 예전처럼 AI가 나눈 경험
+    draft.write_draft(db, pid, q2, llm, exp_ids=[])
+    assert "투자동아리" in llm.prompts[-1]
