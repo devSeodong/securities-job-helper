@@ -162,4 +162,36 @@ def reset(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM para_verdicts")
     conn.execute("DELETE FROM item_sources")
     conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND exp_id IS NULL")
+    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND exp_id IS NOT NULL AND id NOT IN "
+                 "(SELECT MIN(id) FROM resume_items WHERE exp_id IS NOT NULL GROUP BY exp_id)")   # 카드마다 줄 하나
     conn.commit()
+
+
+def dedupe(conn: sqlite3.Connection) -> int:
+    """같은 묶음에 같은 줄(같은 「…명」, 대소문자·띄어쓰기 무시)인 칸 줄(AI 가 쓴 것, 이야기 없음)을 하나로 합친다.
+    빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다."""
+    rows = conn.execute("SELECT id, section, data_json FROM resume_items WHERE source = 'ai' AND exp_id IS NULL "
+                        "ORDER BY id").fetchall()
+    first: dict[str, tuple[int, str, dict]] = {}
+    gone = 0
+    for r in rows:
+        if r["section"] not in SECTIONS:
+            continue
+        data = json.loads(r["data_json"] or "{}")
+        k = key(r["section"], data)
+        if k.endswith(":"):   # 값이 없는 줄은 묶지 않는다
+            continue
+        if k not in first:
+            first[k] = (r["id"], r["section"], data)
+            continue
+        keep, sec, kd = first[k]
+        merged = clean(sec, {c: kd.get(c) or data.get(c) for c in SECTIONS[sec].cols})
+        conn.execute("UPDATE resume_items SET data_json = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), keep))
+        first[k] = (keep, sec, merged)
+        conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) SELECT ?, text_hash FROM item_sources "
+                     "WHERE item_id = ?", (keep, r["id"]))
+        conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
+        conn.execute("UPDATE para_verdicts SET item_id = ? WHERE item_id = ?", (keep, r["id"]))
+        conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
+        gone += 1
+    return gone
