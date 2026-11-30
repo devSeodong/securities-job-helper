@@ -231,6 +231,8 @@ def _draft_message(r: dict) -> str:
             msg += f" 자료에 없는 내용 {r['gaps']}개는 빈 자리로 두고 질문을 만들었어요."
         if r["flagged"]:
             msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
+    for d in r.get("dropped") or []:
+        msg += f" 「{d['title']}」은 {d['no']}번 문항에 썼던 경험이라 빼고 썼어요."
     return msg
 
 
