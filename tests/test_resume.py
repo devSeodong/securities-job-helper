@@ -215,3 +215,96 @@ def test_build_does_not_hold_write_lock_while_ai_runs(db, paths):
 
     resume.build(db, provider=LockCheck())
     assert seen and set(seen) == {"ok"}
+
+
+def _source_paras(db, texts):
+    db.execute("INSERT INTO source_files(id, path, sha256, size, mtime, kind, status) VALUES (9, 'C:/자료/이력서.docx', 'x', 1, 0, 'docx', 'read')")
+    db.executemany("INSERT INTO chunks(file_id, para_idx, text_clean, text_hash) VALUES (9, ?, ?, ?)",
+                   [(i, t, f"h{i}") for i, t in enumerate(texts)])
+    db.commit()
+
+
+class ProfileLLM(ResumeLLM):
+    def run(self, prompt):
+        if "인적사항·학력·병역·자격·어학" in prompt:
+            self.prompts.append(prompt)
+            return Reply(text=json.dumps({"rows": {
+                "고등학교": [{"학교명": "가나고등학교", "계열": "인문계", "소재지": "서울"}],
+                "대학교": [{"학교명": "다라대학교", "계열": "상경계열", "주야구분": "주간", "휴대전화": "x"}],
+                "병역사항": [{"병역구분": "군필", "군별": "육군", "계급": "병장"}]}, "used": ["p1", "p2", "p3"]},
+                ensure_ascii=False))
+        return super().run(prompt)
+
+
+def test_build_fills_school_details_from_source_paragraphs(db):
+    """계열·소재지 같은 칸은 경험 카드가 아니라 이력서 원문에 있다 → 원문 문단(가린 글)으로 AI 가 채우고 같은 학교 줄에 합친다."""
+    _cards(db)
+    db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)", [("high_school", "가나고등학교"), ("school", "다라대학교")])
+    _source_paras(db, ["가나고등학교 인문계 졸업 (서울)", "다라대학교 경영학과 상경계열 주간", "육군 병장 만기 전역",
+                       "고객 데이터를 엑셀로 정리했어요", "지원서 작성 안내"])
+    # 경험 장부 판정: 경험의 근거인 문단은 경험 카드로, 「경험 아님」 문단은 전부 이력서 정리로(낱말로 고르지 않는다)
+    db.executemany("INSERT INTO para_verdicts(text_hash, verdict, experience_id, reason) VALUES (?, ?, ?, ?)", [
+        ("h0", "none", None, "학력 표"), ("h1", "none", None, "학력 표"), ("h2", "none", None, "병역"),
+        ("h3", "evidence", 1, None), ("h4", "none", None, "안내문")])
+    db.commit()
+    llm = ProfileLLM()
+    resume.build(db, llm)
+    p = next(p for p in llm.prompts if "인적사항·학력·병역·자격·어학" in p)
+    assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" not in p
+    assert "휴대전화" not in p   # 연락처 칸은 묻지도 않는다
+    assert resume.paragraphs(db) == {"total": 5, "evidence": 1, "profile": 3, "other": 1, "pending": 0}
+    it = resume.items(db)
+    assert len(it["고등학교"]) == 1 and it["고등학교"][0]["계열"] == "인문계" and it["고등학교"][0]["_source"] == "auto"
+    assert it["대학교"][0]["계열"] == "상경계열" and it["대학교"][0]["주야구분"] == "주간"
+    assert it["병역사항"][0]["계급"] == "병장"
+    # 원문이 바뀌면 다시 정리하라고 띄운다
+    db.execute("INSERT INTO chunks(file_id, para_idx, text_clean, text_hash) VALUES (9, 9, '라마고등학교 자연계', 'h9')")
+    db.execute("INSERT INTO para_verdicts(text_hash, verdict, reason) VALUES ('h9', 'none', '학력 표')")
+    db.commit()
+    assert resume.stale(db)
+
+
+def test_typed_values_go_into_resume_table(client):
+    """지원서에서 직접 적은 값은 이력서 항목 그 칸에 들어가고, 다음 지원서에선 앱이 채운다."""
+    from app.routes.ext import ORIGIN
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (5, '자차증권', '리테일')")
+    db.commit()
+    h = {"X-SJH": "1", "Origin": ORIGIN}
+    post = lambda **b: client.post("/ext/typed", json={"pid": 5, **b}, headers=h).json()   # noqa: E731
+    assert post(label="회사명", name="career[0].companyName", section="경력사항", value="마바데이터")["key"] == "r.직장경력.1.회사명"
+    assert post(label="입사년월", name="career[0].joinDate", section="경력사항", value="2023.02")["key"] == "r.직장경력.1.입사일"
+    assert post(label="생년월일", key="birth", value="2000.01.02")["key"] == "r.기본정보.1.생년월일"
+    assert post(label="고등학교 계열", section="학력사항 > 고등학교", value="인문계")["key"] == "r.고등학교.1.계열"
+    assert post(label="좋아하는 색", section="기타", value="파랑")["key"] is None          # 맞는 칸이 없으면 이름표로만
+    assert post(label="계좌번호", value="123")["kept"] is False                          # 민감한 칸은 안 남긴다
+    it = resume.items(db)
+    assert it["직장경력"][0]["회사명"] == "마바데이터" and it["직장경력"][0]["입사일"] == "2023.02"
+    assert it["직장경력"][0]["_source"] == "user" and it["기본정보"][0]["생년월일"] == "2000.01.02"
+    # 다음 지원서: 기본 정보에 없던 생년월일도 이력서 항목에서 채운다
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 5, web.fields_from([
+        {"sjh": "a", "label": "생년월일", "type": "text"}, {"sjh": "b", "label": "회사명", "type": "text", "name": "career[0].company"}]),
+        use_ai=False)}
+    assert rows["a"]["value"] == "2000.01.02" and rows["b"]["value"] == "마바데이터"
+    r = client.get("/resume")
+    assert "마바데이터" in r.text and "좋아하는색" in r.text and "칸을 못 찾은 값" in r.text
+
+
+def test_old_answers_are_moved_into_table(db):
+    from app.db.settings import set_setting
+    set_setting(db, web.ANSWERS, {"생년월일": "2000.01.02", "영문성명": "HONG GILDONG", "좋아하는색": "파랑"})
+    db.commit()
+    left = resume.adopt_answers(db)
+    it = resume.items(db)
+    assert it["기본정보"][0]["생년월일"] == "2000.01.02" and it["기본정보"][0]["영문성명"] == "HONG GILDONG"
+    assert left == [("좋아하는색", "파랑")]
+
+
+def test_edit_in_table_goes_to_experience_card(db):
+    """이력서 항목에서 경험 카드 줄을 고치면 그 카드 「보충」에도 들어가 경험 장부와 맞는다."""
+    _cards(db)
+    resume.build(db, ResumeLLM())
+    row = resume.items(db)["직장경력"][0]
+    resume.save_item(db, row["_id"], "직장경력", row | {"부서": "데이터팀", "직급": "인턴"})
+    e = db.execute("SELECT extra, card_text FROM experiences WHERE id = 1").fetchone()
+    assert "부서: 데이터팀" in e["extra"] and "직급" not in e["extra"] and "데이터팀" in e["card_text"]

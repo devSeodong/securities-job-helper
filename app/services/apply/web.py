@@ -226,6 +226,8 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             v = resume.value(res_items, key)
         else:
             v = value_of(conn, key, prof) if key else None
+            if not v and (rk := resume.r_key(key)):   # 기본 정보에 없으면 이력서 항목(전에 지원서에 적은 값 포함)에서
+                v = resume.value(res_items, rk)
         mine = answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))

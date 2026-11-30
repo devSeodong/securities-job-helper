@@ -216,6 +216,27 @@ const moveCursor = (el) => new Promise((ok) => {
 
 const send = (msg) => { try { if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) {} };
 
+// 동생이 손으로 적은 칸(앱이 넣은 값은 isTrusted 가 아니라 빠진다)을 패널에 알린다 → 이력서 항목 표에 기억.
+// 비밀번호·파일·체크는 값을 읽지 않는다.
+const learning = new WeakSet();
+S.learn = (list) => {
+  for (const sjh of list) for (const el of els(sjh)) {
+    if (learning.has(el)) continue;
+    const type = (el.type || "").toLowerCase();
+    if (type === "password" || type === "file" || type === "checkbox" || type === "hidden") continue;
+    learning.add(el);
+    el.addEventListener("change", (e) => {
+      if (!e.isTrusted) return;
+      let value = "";
+      if (type === "radio") { if (!el.checked) return; value = (el.labels && el.labels[0] && el.labels[0].innerText) || el.value; }
+      else if (el.tagName === "SELECT") value = el.selectedIndex > 0 ? el.options[el.selectedIndex].text : "";
+      else value = el.value;
+      if ((value || "").trim()) send({ type: "sjh-typed", sjh, value: value.trim() });
+    });
+  }
+  return true;
+};
+
 // 칸마다 색 테두리: 파랑 = 앱이 채움, 주황 = 직접
 S.mark = (list) => {
   for (const [sjh, who] of list) for (const el of els(sjh)) {

@@ -16,8 +16,10 @@ router = APIRouter()
 @router.get("/resume", response_class=HTMLResponse)
 def resume_page(request: Request):
     conn = request.app.state.db
+    left = []
     try:
         resume.refresh_auto(conn)
+        left = resume.adopt_answers(conn)
     except sqlite3.OperationalError:   # 뒤에서 다른 작업이 쓰는 중이면 지난 값으로 보여 준다
         conn.rollback()
     flash, request.app.state.flash = request.app.state.flash, None
@@ -27,6 +29,7 @@ def resume_page(request: Request):
         "lines": sum(g["lines"] for g in groups), "filled": sum(len(g["filled"]) for g in groups),
         "total": sum(len(g["filled"]) + len(g["empty"]) for g in groups),
         "cov": resume.coverage(conn), "stale": resume.stale(conn),
+        "answers": left, "paras": resume.paragraphs(conn),
         "built": bool(conn.execute("SELECT 1 FROM settings WHERE key = 'resume.hash'").fetchone()),
     })
 
@@ -35,7 +38,7 @@ def resume_page(request: Request):
 def build(request: Request):
     """경험 카드를 표준표로 나눈다(대분류 가르기 1번 + 대분류마다 1번). 뒤에서 돌린다."""
     from app.services import jobs as bg
-    bg.start_for(request, "resume", "AI가 경험 카드를 이력서 항목으로 나누고 있어요", resume.build,
+    bg.start_for(request, "resume", "AI가 자료와 경험 카드를 이력서 항목으로 나누고 있어요", resume.build,
                  hint="대분류마다 AI를 불러서 2~5분 걸려요", short="이력서 항목 정리하는 중")
     return RedirectResponse("/resume", status_code=303)
 
