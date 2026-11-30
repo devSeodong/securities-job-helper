@@ -1117,7 +1117,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .lt-kw { width: 180px; }
 
 /* 설명 툴팁: 제목 옆 작은 ? 에 올리면 보인다 */
-.tip { position: relative; display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 6px; vertical-align: 2px;
+.tip { position: relative; display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 6px; vertical-align: middle; flex: none;
   border: 1px solid var(--t-line2); border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; color: var(--t-gray500);
   cursor: help; letter-spacing: 0; }
 .tip:hover, .tip:focus { color: var(--t-gray900); border-color: var(--t-gray500); outline: none; }
@@ -1127,3 +1127,4 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   box-shadow: 0 6px 20px var(--t-shadow); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
 .tip:hover::after, .tip:focus::after { opacity: 1; visibility: visible; }
 .plan-reason { margin: 0 0 10px; }
+.actions { align-items: center; }   /* 버튼 줄 옆 ? 와 글이 버튼 가운데에 맞게 */
