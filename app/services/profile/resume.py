@@ -234,7 +234,8 @@ def _cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def stale(conn: sqlite3.Connection) -> bool:
     """장부를 새 방식으로 다시 읽어야 하거나 아직 안 읽은 문단이 있으면 True."""
     from app.services.ledger import update as ledger
-    return not built(conn) or bool(ledger.pending_paragraphs(conn))
+    from app.services.ledger import audit
+    return not built(conn) or bool(ledger.pending_paragraphs(conn)) or bool(audit.pending_calls(conn))
 
 
 def built(conn: sqlite3.Connection) -> bool:
@@ -269,12 +270,19 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
     s = ledger.update_ledger(conn, provider)
     if s.error:
         return s.error
+    a = {"back": 0, "rows": 0, "merged": 0}
+    if not ledger.pending_paragraphs(conn):   # 문단을 다 읽었을 때만 점검(빠진 줄·겹친 카드·「이력 아님」 다시 보기)
+        from app.services.ledger import audit
+        a = audit.finish(conn, provider)
     ledger_items.place_orphans(conn)
     ledger_items.sync_categories(conn)
     if not ledger.pending_paragraphs(conn):
         set_setting(conn, "ledger.version", LEDGER_VERSION)
     conn.commit()
-    return f"자료 문단 {s.classified:,}개를 장부에 정리했어요. 새 경험 {s.new_experiences}개, 이력서 줄 {s.items}개를 채웠어요."
+    msg = f"자료 문단 {s.classified:,}개를 장부에 정리했어요. 새 경험 {s.new_experiences}개, 이력서 줄 {s.items}개를 채웠어요."
+    if a["rows"] or a["merged"] or a["back"]:
+        msg += f" 점검에서 빠진 줄 {a['rows']}개를 더하고, 같은 경험 카드 {a['merged']}쌍을 합치고, 다시 본 문단 {a['back']}개를 넣었어요."
+    return msg
 
 
 def rebuild(conn: sqlite3.Connection, provider=None) -> str:

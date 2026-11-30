@@ -216,7 +216,9 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
             time.sleep(0.05)
         assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
         time.sleep(0.5)
-        assert len(llm.prompts) == 1                                  # 장부 1번. 분류·자격을 따로 부르지 않는다
+        ledger_calls = [x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]
+        assert len(ledger_calls) == 1                                 # 장부 1번. 분류·자격을 따로 부르지 않는다
+        assert len(llm.prompts) <= 3                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄) 한 번씩
         cats = {r[0] for r in db.execute("SELECT category FROM experiences")}
         assert cats == {"동아리·대외활동", "아르바이트"}                 # 분류는 장부 줄의 묶음에서
         secs = {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")}
@@ -321,3 +323,114 @@ def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
     t.join()
     other.close()
     assert sum("카페 아르바이트에서" in p for p in llm.prompts) == 1
+
+
+# ---------------------------------------------------------------- 장부 점검: 누락 0
+
+def _folder(tmp_path, files: dict):
+    folder = tmp_path / "자료"
+    folder.mkdir()
+    for name, text in files.items():
+        write(folder, name, text)
+    return folder
+
+
+def _rows(db, section):
+    return [json.loads(r[0]) for r in db.execute("SELECT data_json FROM resume_items WHERE section = ? AND source != 'hidden'",
+                                                 (section,))]
+
+
+def test_award_goes_to_its_own_row_when_ledger_writes_rows(db, tmp_path):
+    read_folder(db, _folder(tmp_path, {"활동.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요."}))
+    update_ledger(db, FakeLLM())
+    assert {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")} == {"해커톤 참가"}
+    award = _rows(db, "수상")
+    assert len(award) == 1 and award[0]["수상등급"] == "최우수상"
+    # 근거 문단도 이어 둔다(어느 자료에서 왔는지)
+    assert db.execute("SELECT COUNT(*) FROM item_sources s JOIN resume_items i ON i.id = s.item_id "
+                      "WHERE i.section = '수상'").fetchone()[0] == 1
+
+
+def test_audit_fills_rows_the_ledger_missed_for_any_kind(db, tmp_path):
+    """장부 AI 가 다른 묶음 줄을 빠뜨려도 점검이 채운다: 수상·교육 모두. 같은 입력이면 다시 안 부른다."""
+    from app.services.ledger import audit
+    read_folder(db, _folder(tmp_path, {
+        "a.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요.",
+        "b.txt": "금융 데이터 부트캠프에서 파이썬으로 주가를 분석했어요.",
+        "c.txt": "투자동아리에서 2차전지 기업분석을 맡았어요."}))
+    llm = FakeLLM(rows=False)
+    update_ledger(db, llm)
+    assert _rows(db, "수상") == [] and _rows(db, "교육이수") == []
+    assert audit.needed(db) and audit.calls(db) == 1
+    out = audit.run(db, llm)
+    assert out["rows"] == 2
+    assert [r["수상등급"] for r in _rows(db, "수상")] == ["최우수상"]
+    assert [r["과정명"] for r in _rows(db, "교육이수")] == ["금융 데이터 부트캠프"]
+    assert not audit.needed(db)
+    n = len(llm.prompts)
+    audit.run(db, llm)
+    assert len(llm.prompts) == n
+
+
+def test_audit_merges_same_experience_split_over_files(db, tmp_path):
+    from app.services.ledger import audit
+    read_folder(db, _folder(tmp_path, {"a.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요."}))
+    update_ledger(db, FakeLLM())
+    keep = db.execute("SELECT id FROM experiences").fetchone()[0]
+    drop = db.execute("INSERT INTO experiences(title, period, action, missing_json) VALUES "
+                      "('핀테크 해커톤 참가', '2025.07', 'API 서버 개발', '[\"결과를 숫자로 알려 주세요\"]')").lastrowid
+    db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES ('해커톤 참가', 9, '{}', 'ai', ?)", (drop,))
+    db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES ('수상', 9, ?, 'user', ?)",
+               (json.dumps({"상훈명": "내가 적은 상"}, ensure_ascii=False), drop))
+    db.commit()
+    out = audit.run(db, FakeLLM(same=[("핀테크 해커톤", "핀테크 해커톤 참가")]), force=True)
+    assert out["merged"] == 1
+    assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 1
+    e = db.execute("SELECT period, action FROM experiences WHERE id = ?", (keep,)).fetchone()
+    assert e["period"] == "2025.07" and "API 서버 개발" in e["action"]
+    assert db.execute("SELECT COUNT(*) FROM resume_items WHERE exp_id = ? AND source = 'ai'", (keep,)).fetchone()[0] == 1
+    assert db.execute("SELECT exp_id FROM resume_items WHERE source = 'user'").fetchone()[0] == keep   # 고친 줄은 남는다
+    assert db.execute("SELECT COUNT(*) FROM resume_items WHERE exp_id = ?", (drop,)).fetchone()[0] == 0
+
+
+def test_audit_does_not_merge_different_experiences(db, tmp_path):
+    from app.services.ledger import audit
+    read_folder(db, _folder(tmp_path, {"a.txt": "투자동아리에서 2차전지 기업분석을 맡았어요.\n\n카페 아르바이트에서 발주표를 엑셀로 바꿨어요."}))
+    update_ledger(db, FakeLLM())
+    audit.run(db, FakeLLM(same=[("투자동아리 기업분석", "카페 아르바이트 재고 관리")]), force=True)   # AI 가 잘못 말해도
+    assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
+
+
+def test_recheck_brings_back_history_judged_not_history(db, tmp_path):
+    """장부 AI 가 경험 문단을 「이력 아님」으로 잘못 두어도 다시 보기가 찾아 장부에 넣는다. 진짜 안내문은 그대로."""
+    from app.services.ledger import audit
+    read_folder(db, _folder(tmp_path, {"a.txt": "금융 데이터 부트캠프에서 파이썬으로 주가를 분석했어요.\n\n"
+                                                 "본 회사는 1990년에 세워졌습니다."}))
+    llm = FakeLLM(hide=["부트캠프"])
+    update_ledger(db, llm)
+    assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 0
+    out = audit.finish(db, llm)
+    assert out["back"] == 1
+    assert [r[0] for r in db.execute("SELECT title FROM experiences")] == ["금융 데이터 부트캠프"]
+    assert _rows(db, "교육이수")                                   # 점검까지 이어서
+    assert audit.recheck_calls(db) == 0                            # 한 번 본 문단은 다시 안 묻는다
+
+
+def test_build_runs_audit_and_reports(db, tmp_path):
+    from app.services.profile import resume
+    read_folder(db, _folder(tmp_path, {"a.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요."}))
+    msg = resume.build(db, FakeLLM(rows=False))
+    assert "점검에서 빠진 줄 1개" in msg and _rows(db, "수상")
+    assert not resume.stale(db)
+
+
+def test_audit_finds_same_cards_across_call_chunks(db, tmp_path, monkeypatch):
+    from app.services.ledger import audit
+    monkeypatch.setattr(audit, "CARDS_PER_CALL", 1)
+    db.execute("INSERT INTO experiences(title, action) VALUES ('핀테크 해커톤', 'A')")
+    db.execute("INSERT INTO experiences(title, action) VALUES ('핀테크 해커톤 본선', 'B')")
+    db.commit()
+    llm = FakeLLM()
+    llm._audit = lambda p: {"rows": [], "same": [["E1", "E2"]]} if p.count("\nE1 [") else {"rows": [], "same": []}
+    assert audit.run(db, llm, force=True)["merged"] == 1
+    assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 1

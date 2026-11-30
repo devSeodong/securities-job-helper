@@ -168,6 +168,16 @@ class FolderWatcher:
         except Exception:
             log.exception("질문 맞추기 실패")
 
+    def _audit(self, conn) -> None:
+        """다 읽었으면 장부 점검(빠진 줄·겹친 카드). 입력이 같으면 AI 를 안 부른다. 실패해도 장부는 그대로."""
+        try:
+            from app.services.ledger import audit
+            from app.services.ledger.update import pending_paragraphs
+            if not pending_paragraphs(conn):
+                audit.finish(conn, self.ledger_provider)
+        except Exception:
+            log.exception("장부 점검 실패")
+
     def _ledger(self, conn) -> None:
         self._ledger_due = None
         self.ledger_status = "running"
@@ -179,6 +189,7 @@ class FolderWatcher:
         else:
             self.ledger_error = s.error
             if not s.error:
+                self._audit(conn)
                 self._after_ledger(conn)
             if s.classified or s.new_experiences or s.conflicts:
                 self.mark_changed()
