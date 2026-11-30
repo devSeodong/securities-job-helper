@@ -233,6 +233,9 @@ def test_send_question_and_dismiss(client, two):
     client.post(f"/reviews/{r['id']}/issues/{partly['id']}/question")
     qid2 = db.execute("SELECT question_id FROM review_issues WHERE id = ?", (partly["id"],)).fetchone()[0]
     assert db.execute("SELECT text FROM questions WHERE id = ?", (qid2,)).fetchone()[0] == "몇 곳을 비교했나요?"
+    page = client.get(f"/reviews/{r['id']}").text                  # 결과 화면에서 바로 답하고 그 지적으로 돌아온다
+    assert f'action="/questions/{qid2}/answer"' in page and f"/reviews/{r['id']}#issue-{partly['id']}" in page
+    assert "/questions?q=" not in page
     client.post(f"/reviews/{r['id']}/issues/{partly['id']}/dismiss")
     v = panel.view(db, r["id"])
     assert partly["id"] not in [i["id"] for i in v["left"]] and v["skipped"][0]["id"] == partly["id"]
@@ -308,19 +311,23 @@ def test_editor_left_count_follows_fixes(client, two):
         client.post(f"/reviews/{r['id']}/issues/{i['id']}/dismiss")
     assert panel.latest_for(db, qid)["left"] == 0
     page = client.get(f"/postings/{pid}/essays/{qid}").text
-    assert "개를 모두 정리했어요" in page and 'class="card pcard"' in page        # 남은 곳이 없으면 주황 표시 없음
+    assert "개를 모두 정리했어요" in page and 'class="rcard__pane" id="panel"' in page   # 남은 곳이 없으면 주황 표시 없음
     d = panel.latest_for(db, qid)
     assert d["kept"] == len(left) and d["total"] == d["rebutted"] + d["applied"] + d["kept"] + d["left"]
 
 
-def test_editor_panel_card_on_top_right(client, two):
-    # 15인 심사 카드는 편집기 오른쪽 맨 위. 심사 전에도 「15인 심사 받기」로 자리가 있다
+def test_editor_one_review_card_with_tabs(client, two):
+    # 두 검토는 오른쪽 검토 카드 하나의 탭. 심사 전에도 「15인 심사 받기」 자리가 있고, 마지막으로 받은 검토 탭이 열린다
     db = client.app.state.db
     pid, qid = _setup(db)
     page = client.get(f"/postings/{pid}/essays/{qid}").text
-    right = page[page.index('id="panel"'):]
-    assert "15인 심사 받기" in right and right.index('id="panel"') < right.index("쓸 경험")
+    card = page[page.index('id="review-card"'):]
+    assert 'data-rtab="quick"' in card and 'data-rtab="panel"' in card
+    assert "빠른 검토 받기" in card and "15인 심사 받기" in card and card.index('id="panel"') < card.index("쓸 경험")
+    assert 'aria-label="검토"' not in page                            # 답 칸 아래 검토 버튼 묶음은 없앰
     r = panel.start(db, pid, qid, two)
     panel.run(db, r["id"], two)
     page = client.get(f"/postings/{pid}/essays/{qid}").text
-    assert "남은 곳 고치러 가기" in page and 'pcard is-left' in page and "답안 작성" in page
+    assert "남은 곳 고치러 가기" in page and 'rcard__pane is-left' in page and "답안 작성" in page
+    assert 'data-rpane="panel">' in page                              # 15인 탭이 열려 있음(hidden 없음)
+    assert "곳 남음" in page and 'id="flow"' in page

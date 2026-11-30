@@ -1,0 +1,73 @@
+{# 자소서 화면 오른쪽 검토 카드: 빠른 검토 · 15인 심사를 한 카드의 탭으로. 큰 답 저장 form 안이라 버튼은 formaction #}
+{% set rv = v.review %}{% set pv = v.panel %}{% set jk = v.posting.id ~ ":" ~ v.q.id %}
+{% if v.current %}
+<section class="card rcard" id="review-card">
+  <div class="card__head"><h2 class="card__title">검토 {{ tip("빠른 검토는 AI 한 명이 바로 점수와 고칠 문장을 줘요. 15인 심사는 AI 심사위원 15명이 따로 읽고 서로 반박해서, 반박을 이겨 낸 지적만 남겨요. 보통 빠른 검토로 다듬고 마지막에 15인 심사를 받아요.") }}</h2></div>
+  <nav class="segtabs rcard__tabs" role="tablist">
+    <button class="segtabs__item{% if v.flow.tab == 'quick' %} is-on{% endif %}" type="button" role="tab" data-rtab="quick" aria-selected="{{ 'true' if v.flow.tab == 'quick' else 'false' }}">빠른 검토 <small>{{ rv.version ~ "번째" if rv else "아직" }}</small></button>
+    <button class="segtabs__item{% if v.flow.tab == 'panel' %} is-on{% endif %}" type="button" role="tab" data-rtab="panel" aria-selected="{{ 'true' if v.flow.tab == 'panel' else 'false' }}">15인 심사 <small{% if pv and pv.status == 'done' and pv.left %} class="is-left"{% endif %}>{% if not pv %}아직{% elif pv.status == "done" %}{{ pv.left ~ "곳 남음" if pv.left else "정리함" }}{% elif pv.status == "failed" %}멈춤{% else %}하는 중{% endif %}</small></button>
+  </nav>
+
+  <div class="rcard__pane" id="review" data-rpane="quick"{% if v.flow.tab != 'quick' %} hidden{% endif %}>
+    {% if busy("review:" ~ jk) %}
+    <p class="pcard__say">AI가 지금 글을 읽고 있어요.</p>
+    <span class="btn btn--white is-busy" data-job="{{ "review:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>검토하는 중</span>
+    {% elif rv %}
+    <p class="rcard__meta">{{ rv.version }}번째 버전을 검토했어요{% if rv.stale %} · <span class="rcard__stale">그 뒤로 글이 바뀌었어요</span>{% endif %}</p>
+    {% if rv.result.summary %}<p class="rcard__sum">{{ rv.result.summary|md }}</p>{% endif %}
+    <div class="scores">{% for label, n in rv.scores %}
+      <div class="score"><span class="stat__label">{{ label }}</span>
+        <span class="score__bar"><i style="width: {{ n * 20 }}%" class="{{ 'is-low' if n <= 2 }}"></i></span><strong>{{ n }}</strong></div>
+    {% endfor %}</div>
+    {% if rv.issues %}
+    <h3 class="card__sub">고칠 곳 {{ rv.issues|rejectattr("status", "equalto", "resolved")|list|length }}개</h3>
+    <ul class="rows rcard__issues">{% for i in rv.issues %}
+      <li class="item issue"><span class="item__body">
+        <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span> <span class="wrap">{{ i.detail|md }}</span></span>
+        {% if i.suggestion_before %}<small class="wrap">「{{ i.suggestion_before }}」</small>{% endif %}
+        {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
+        {% if i.ask %}{% include "_ask_inline.html" %}{% endif %}
+        {% if i.suggestion_after and i.status != "resolved" %}<span><button class="btn btn--weak btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/apply">이렇게 고치기</button></span>
+        {% elif i.status == "resolved" %}<span><span class="tag tag--green">고침</span></span>{% endif %}
+      </span></li>
+    {% endfor %}</ul>
+    {% endif %}
+    {% if rv.result.interview %}
+    <details class="rcard__more"><summary>면접에서 나올 꼬리 질문 {{ rv.result.interview|length }}개</summary>
+      <ul class="bullets">{% for x in rv.result.interview %}<li>{{ x }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if rv.stale %}<button class="btn btn--white btn--block" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">지금 글로 다시 검토</button>{% endif %}
+    {% else %}
+    <p class="pcard__say">AI 한 명이 바로 읽고 점수 5가지, 고칠 문장, 면접 꼬리 질문을 줘요.</p>
+    <button class="btn btn--white btn--block" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토 받기</button>
+    {% endif %}
+  </div>
+
+  <div class="rcard__pane{% if pv and pv.status == 'done' and pv.left %} is-left{% endif %}" id="panel" data-rpane="panel"{% if v.flow.tab != 'panel' %} hidden{% endif %}>
+    {% if pv %}<p class="rcard__meta">{{ pv.version }}번째 버전을 심사했어요{% if pv.version != v.current.version %} · <span class="rcard__stale">그 뒤로 글이 바뀌었어요</span>{% endif %}</p>{% endif %}
+    {% if pv and pv.status == "done" %}
+    <div class="pcard__nums">
+      <div class="{{ 'is-left' if pv.left }}"><b>{{ pv.left }}</b><span>남은 곳</span></div>
+      <div><b>{{ pv.applied }}</b><span>고친 곳</span></div>
+      <div><b>{{ pv.rebutted }}</b><span>반박으로 풀림</span></div>
+      <div><b>{{ pv.kept }}</b><span>그대로 둠</span></div>
+    </div>
+    {% if pv.total %}<div class="pcard__bar" title="지적 {{ pv.total }}개 중 {{ pv.total - pv.left }}개 정리"><i style="width: {{ ((pv.total - pv.left) * 100 / pv.total)|round|int }}%"></i></div>{% endif %}
+    <p class="pcard__say">{% if pv.left %}지적 {{ pv.total }}개 중 {{ pv.left }}곳이 남았어요. 결과 화면에서 고친 문장을 넣거나 넘길 수 있어요.{% else %}지적 {{ pv.total }}개를 모두 정리했어요.{% endif %}</p>
+    <div class="pcard__btns">
+      <a class="btn btn--white" href="/reviews/{{ pv.id }}">{{ "남은 곳 고치러 가기 ›" if pv.left else "결과 보기 ›" }}</a>
+      {% if pv.version != v.current.version %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">지금 글로 다시 심사</button>{% endif %}
+    </div>
+    {% elif pv and pv.status in ("running", "queued", "paused") %}
+    <p class="pcard__say">심사위원들이 토론하고 있어요.</p>
+    <div class="pcard__btns"><a class="btn btn--white" href="/reviews/{{ pv.id }}/live">진행 보기 ›</a></div>
+    {% elif pv and pv.status == "failed" %}
+    <p class="pcard__say">지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.</p>
+    <div class="pcard__btns"><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">이어서 심사</button></div>
+    {% else %}
+    <p class="pcard__say">AI 심사위원 15명이 따로 읽고 서로 반박해요. 반박을 이겨 낸 지적만 남기고 고친 문장까지 만들어 줘요.</p>
+    <div class="pcard__btns"><button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사 받기</button></div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

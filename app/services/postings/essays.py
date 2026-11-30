@@ -216,3 +216,80 @@ _MD_MARKS = re.compile(r"\*\*|__|`|^\s*#{1,6}\s+|^\s*[-*•]\s+", re.M)
 def plain(text: str) -> str:
     """지원서에 붙여 넣는 글에서 마크다운 기호를 뺀다(AI 가 지시를 어겨도 기호가 제출되지 않게)."""
     return _MD_MARKS.sub("", text).strip()
+
+
+STEPS = ("쓰기", "빠른 검토", "15인 심사", "마무리")
+
+
+def review_asks(v: dict) -> set:
+    """빠른 검토 카드에서 바로 답하는 질문 id. 「초안에 필요한 답」에는 겹쳐 보이지 않는다."""
+    rv = v.get("review") or {}
+    return {i["question_id"] for i in rv.get("issues") or [] if i.get("ask")}
+
+
+def flow(v: dict, limit: int | None = None) -> dict:
+    """자소서 화면 맨 위 단계 막대와 「지금 할 일」 하나. AI 호출 없음.
+
+    쓰기 → 빠른 검토 → 15인 심사 → 마무리. 막대는 어디까지 왔는지를, 할 일은 지금 먼저 할 것 하나를 보여 준다
+    (답할 질문이 남았거나 글자 수가 넘으면 그게 먼저). 검토는 한 번 받으면 다음 단계로 넘어가고,
+    AI 초안을 다시 쓰면(새 초안이 검토한 버전보다 뒤) 그 검토는 다시 받을 차례가 된다."""
+    cur, rv, pv = v.get("current"), v.get("review"), v.get("panel")
+    gs = v.get("gap_status") or {}
+    redraft = (v.get("last_draft") or {}).get("version") or 0
+    pid, qid = v["posting"]["id"], v["q"]["id"]
+    base, jk = f"/postings/{pid}/essays/{qid}", f"{pid}:{qid}"
+    over = (v["counts"]["with_spaces"] - limit) if (cur and limit) else 0
+    panel_ok = bool(pv and pv.get("status") == "done" and pv["version"] >= redraft)
+    quick_ok = bool(rv and rv["version"] >= redraft) or panel_ok
+    running = bool(pv and pv.get("status") in ("running", "queued", "paused"))
+
+    # 어디까지 왔나
+    if not cur:
+        step = 0
+    elif not quick_ok:
+        step = 1
+    elif not panel_ok or pv.get("left"):
+        step = 2
+    else:
+        step = 3
+
+    # 지금 먼저 할 것 하나: (말, 버튼, 주소, 방식, 일 key)
+    if not cur:
+        act = ("경험을 체크하고 AI 초안을 받거나, 직접 써서 저장해 보세요.", "AI 초안 쓰기", f"{base}/draft", "submit", f"draft:{jk}")
+    elif gs.get("open"):
+        # 빠른 검토에서 나온 질문은 검토 카드에서 답한다. 나머지(초안 빈 자리)가 있으면 그쪽으로
+        in_review = review_asks(v)
+        rest = [g for g in v.get("gaps") or [] if g.get("status") == "open" and g.get("question_id") not in in_review]
+        act = (f"답이 필요한 질문이 {gs['open']}개 있어요. 아는 만큼 답하면 글에 채울 수 있어요.",
+               f"질문 {gs['open']}개 답하기", "#gaps" if rest or not in_review else "#review", "link", "")
+    elif gs.get("answered_since") and cur.get("source") == "ai":
+        act = ("질문 답이 모두 모였어요. 다시 쓰면 그 답으로 빈 자리를 채워요.", "AI 초안 다시 쓰기", f"{base}/draft", "submit", f"draft:{jk}")
+    elif over > 0:
+        act = (f"글자 수가 {over:,}자 넘었어요. 사실은 그대로 두고 줄여요.", "글자 수 맞추기", f"{base}/fit", "submit", f"fit:{jk}")
+    elif step == 1:
+        act = ("AI 한 명이 점수와 고칠 문장, 면접 꼬리 질문을 줘요.", "빠른 검토 받기", f"{base}/review", "submit", f"review:{jk}")
+    elif running:
+        act = ("심사위원들이 토론하고 있어요.", "진행 보기", f"/reviews/{pv['id']}/live", "link", "")
+    elif pv and pv.get("status") == "failed":
+        act = ("지난 심사가 멈췄어요. 받은 답은 그대로 쓰고 이어서 해요.", "이어서 심사", f"{base}/panel", "submit", "")
+    elif not panel_ok:
+        act = ("AI 심사위원 15명이 읽고 서로 반박해서 고칠 곳만 남겨요.", "15인 심사 받기", f"{base}/panel", "submit", "")
+    elif pv.get("left"):
+        act = (f"15인 심사에서 {pv['left']}곳이 남았어요. 고친 문장을 넣거나 넘기면 돼요.",
+               f"남은 곳 {pv['left']}곳 고치기", f"/reviews/{pv['id']}", "link", "")
+    else:
+        act = ("이 문항은 다 정리했어요. 다른 문항과 함께 한 번에 훑어보세요.", "전체 미리보기", f"/postings/{pid}/preview", "link", "")
+    say, label, action, how, job = act
+    return {"step": step, "steps": [{"name": n, "state": "done" if i < step else "now" if i == step else "todo"}
+                                    for i, n in enumerate(STEPS)],
+            "say": say, "label": label, "action": action, "how": how, "job": job,
+            # 탭은 마지막으로 받은 검토 쪽(둘 다 reviews 표라 id 로 앞뒤를 안다)
+            "tab": "panel" if pv and (not rv or pv["id"] > rv["id"]) else "quick"}
+
+def with_asks(conn: sqlite3.Connection, issues: list[dict]) -> list[dict]:
+    """검토 지적에 딸린 질문(빈 자리)의 글·상태를 붙인다. 화면을 떠나지 않고 그 자리에서 답하게."""
+    for i in issues:
+        q = conn.execute("SELECT text, status, answer FROM questions WHERE id = ?", (i["question_id"],)).fetchone() \
+            if i.get("question_id") else None
+        i["ask"] = dict(q) if q else None
+    return issues

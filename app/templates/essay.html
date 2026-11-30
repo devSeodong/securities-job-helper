@@ -8,7 +8,20 @@
 </div></div>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
-<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/save" class="qlayout">
+{% set fl = v.flow %}
+<section class="card flow" id="flow">
+  <ol class="flow__steps">{% for st in fl.steps %}
+    <li class="is-{{ st.state }}"><i>{{ "✓" if st.state == "done" else loop.index }}</i><span>{{ st.name }}</span></li>{% endfor %}
+  </ol>
+  <div class="flow__now">
+    <span class="flow__say"><small>지금 할 일</small>{{ fl.say }}</span>
+    {% if fl.job and busy(fl.job) %}<span class="btn btn--white is-busy" data-job="{{ fl.job }}" aria-busy="true"><span class="spinner spinner--dark"></span>AI가 하는 중</span>
+    {% elif fl.how == "link" %}<a class="btn btn--primary" href="{{ fl.action }}">{{ fl.label }} ›</a>
+    {% else %}<button class="btn btn--primary" type="submit" form="essay-form" formaction="{{ fl.action }}">{{ fl.label }}</button>{% endif %}
+  </div>
+</section>
+
+<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/save" class="qlayout" id="essay-form">
   <div>
   <section class="card">
     {% set jk = v.posting.id ~ ":" ~ v.q.id %}
@@ -35,9 +48,6 @@
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
-      {% if v.current %}<span class="btn-group" aria-label="검토"><small class="btn-group__label">검토</small>
-        {% if busy("review:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "review:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>검토하는 중</span>{% else %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/review">빠른 검토</button>{% endif %}
-        <button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사</button></span>{% endif %}
       <span class="btn-group" aria-label="쓰기"><small class="btn-group__label">쓰기</small>
         {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
         {{ tip("AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 쓰고, 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}</span>
@@ -45,46 +55,16 @@
   </section>
 
 
-  {% set rv = v.review %}
-  {% if rv %}
-  <section class="card" id="review">
-    <div class="card__head"><h2 class="card__title">빠른 검토 · {{ rv.version }}번째 버전</h2>
-      {% if rv.stale %}<span class="tag tag--orange">그 뒤로 글이 바뀌었어요</span>{% endif %}</div>
-    {% if rv.result.summary %}<p>{{ rv.result.summary|md }}</p>{% endif %}
-    <div class="scores">{% for label, n in rv.scores %}
-      <div class="score"><span class="stat__label">{{ label }}</span>
-        <span class="score__bar"><i style="width: {{ n * 20 }}%" class="{{ 'is-low' if n <= 2 }}"></i></span><strong>{{ n }}</strong></div>
-    {% endfor %}</div>
-    {% if rv.issues %}
-    <h3 class="card__sub">고칠 곳</h3>
-    <ul class="rows">{% for i in rv.issues %}
-      <li class="item issue"><span class="item__body">
-        <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span> <span class="wrap">{{ i.detail|md }}</span></span>
-        {% if i.suggestion_before %}<small class="wrap">「{{ i.suggestion_before }}」</small>{% endif %}
-        {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
-        {% if i.question_id %}<small><a href="/questions?q={{ i.question_id }}">고치려면 답이 필요해요 · 답하러 가기</a></small>{% endif %}
-      </span>
-      {% if i.suggestion_after and i.status != "resolved" %}<button class="btn btn--weak btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/apply">이렇게 고치기</button>
-      {% elif i.status == "resolved" %}<span class="tag tag--green">고침</span>{% endif %}</li>
-    {% endfor %}</ul>
-    {% endif %}
-    {% if rv.result.interview %}
-    <h3 class="card__sub">면접에서 나올 꼬리 질문</h3>
-    <ul class="bullets">{% for x in rv.result.interview %}<li>{{ x }}</li>{% endfor %}</ul>
-    {% endif %}
-  </section>
-  {% endif %}
-
-
-  {% if v.gaps or (v.current and v.current.notes) %}
+  {% set gaps = v.gaps|rejectattr("question_id", "in", v.in_review)|list %}
+  {% if gaps or (v.current and v.current.notes and v.current.notes.sentences|selectattr("flags")|list) %}
   <section class="card" id="gaps">
     <div class="card__head"><h2 class="card__title">초안에 필요한 답 {{ tip("여기서 바로 답하면 돼요. 경험과 이어진 답은 그 경험 카드에도 들어가요.") }}</h2>
-      {% if v.gap_status.open %}<span class="muted small">{{ v.gap_status.open }}개 남았어요</span>{% endif %}</div>
+      {% set gopen = gaps|selectattr("status", "equalto", "open")|list|length %}{% if gopen %}<span class="muted small">{{ gopen }}개 남았어요</span>{% endif %}</div>
     {% if v.gap_status.answered_since and not v.gap_status.open %}<p class="toast">답이 모두 모였어요. 「AI 초안 다시 쓰기」를 누르면 빈 자리를 채워서 다시 써요.</p>
     {% elif v.gap_status.answered_since %}<p class="muted">새로 답한 {{ v.gap_status.answered_since }}개는 다시 쓸 때 들어가요.</p>{% endif %}
-    {% if v.gaps %}
+    {% if gaps %}
     <ol class="rows gaps">
-      {% for g in v.gaps %}
+      {% for g in gaps %}
       <li class="item gap-item"><span class="item__body"><strong class="wrap">{{ g.ask }}</strong>
         <small>{% if g.exp_title %}{{ g.exp_title }} 카드에 저장 · {% endif %}{{ g.why or "" }}{% if g.answer %} · 답: {{ g.answer }}{% endif %}</small>
         {% if g.status == "open" and g.question_id %}
@@ -119,39 +99,7 @@
   </div>
 
   <div>
-  {% set pv = v.panel %}
-  {% if v.current %}
-  <section class="card pcard{% if pv and pv.status == 'done' and pv.left %} is-left{% endif %}" id="panel">
-    <div class="pcard__head">
-      <span class="pcard__mark" aria-hidden="true">15</span>
-      <div class="pcard__title"><h2>15인 심사</h2>
-        <small>{% if pv %}{{ pv.version }}번째 버전을 심사했어요{% if pv.version != v.current.version %} · 그 뒤로 글이 바뀌었어요{% endif %}{% else %}AI 심사위원 15명이 읽고 서로 반박해요{% endif %}</small></div>
-    </div>
-    {% if pv and pv.status == "done" %}
-    <div class="pcard__nums">
-      <div class="{{ 'is-left' if pv.left }}"><b>{{ pv.left }}</b><span>남은 곳</span></div>
-      <div><b>{{ pv.applied }}</b><span>고친 곳</span></div>
-      <div><b>{{ pv.rebutted }}</b><span>반박으로 풀림</span></div>
-      <div><b>{{ pv.kept }}</b><span>그대로 둠</span></div>
-    </div>
-    {% if pv.total %}<div class="pcard__bar" title="지적 {{ pv.total }}개 중 {{ pv.total - pv.left }}개 정리"><i style="width: {{ ((pv.total - pv.left) * 100 / pv.total)|round|int }}%"></i></div>{% endif %}
-    <p class="pcard__say">{% if pv.left %}지적 {{ pv.total }}개 중 {{ pv.left }}곳이 남았어요. 결과 화면에서 고친 문장을 넣거나 넘길 수 있어요.{% else %}지적 {{ pv.total }}개를 모두 정리했어요.{% endif %}</p>
-    <div class="pcard__btns">
-      <a class="btn btn--primary" href="/reviews/{{ pv.id }}">{{ "남은 곳 고치러 가기 ›" if pv.left else "결과 보기 ›" }}</a>
-      {% if pv.version != v.current.version %}<button class="btn btn--white" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">지금 글로 다시 심사</button>{% endif %}
-    </div>
-    {% elif pv and pv.status in ("running", "queued", "paused") %}
-    <p class="pcard__say">심사위원들이 토론하고 있어요.</p>
-    <div class="pcard__btns"><a class="btn btn--primary" href="/reviews/{{ pv.id }}/live">진행 보기 ›</a></div>
-    {% elif pv and pv.status == "failed" %}
-    <p class="pcard__say">지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.</p>
-    <div class="pcard__btns"><button class="btn btn--primary" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">이어서 심사</button></div>
-    {% else %}
-    <p class="pcard__say">글을 다 썼으면 받아 보세요. 고칠 곳만 남기고, 고친 문장까지 만들어 줘요.</p>
-    <div class="pcard__btns"><button class="btn btn--primary" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/panel">15인 심사 받기</button></div>
-    {% endif %}
-  </section>
-  {% endif %}
+{% set ask_outer = True %}{% include "_essay_review.html" %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 문항마다 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
@@ -197,6 +145,15 @@
 </form>
 <script>
 (() => {
+  // 검토 카드: 빠른 검토 · 15인 심사 탭
+  const openTab = name => {
+    document.querySelectorAll("[data-rtab]").forEach(x => { const on = x.dataset.rtab === name; x.classList.toggle("is-on", on); x.setAttribute("aria-selected", on); });
+    document.querySelectorAll("[data-rpane]").forEach(p => p.hidden = p.dataset.rpane !== name);
+  };
+  document.querySelectorAll("[data-rtab]").forEach(b => b.addEventListener("click", () => openTab(b.dataset.rtab)));
+  // 「지금 할 일」·답 저장 뒤 #review·#panel 로 오면 그 탭을 연다
+  const byHash = () => { const h = location.hash.slice(1); if (h === "review") openTab("quick"); else if (h === "panel") openTab("panel"); };
+  window.addEventListener("hashchange", byHash); byHash();
   // 쓸 경험: 10개만 보이고 더 보기·찾기. 이전 버전: 3개만 보이고 더 보기
   const fold = (btnId, listSel, label) => {
     const btn = document.getElementById(btnId);
@@ -223,7 +180,11 @@
   });
 })();
 </script>
-{% for g in v.gaps if g.status == "open" and g.question_id %}
+{% for i in (v.review.issues if v.review else []) if i.ask and i.ask.status in ("open", "later") %}
+<form id="askf-{{ i.question_id }}" method="post" action="/questions/{{ i.question_id }}/answer" hidden>
+  <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#review"></form>
+{% endfor %}
+{% for g in v.gaps if g.status == "open" and g.question_id and g.question_id not in v.in_review %}
 <form id="gapf-{{ g.question_id }}" method="post" action="/questions/{{ g.question_id }}/answer" hidden>
   <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps"></form>
 {% endfor %}
