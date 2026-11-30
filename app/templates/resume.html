@@ -44,11 +44,11 @@
 
 <div class="rlayout">
   <nav class="rside" aria-label="대분류">
+    {% if lines > 1 %}{{ finder("#rmain", ".rtable__row, .rtable__line", "칸·값 찾기", ".rtable|.rgroup") }}{% endif %}
     {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}" title="{{ g.title }}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
   </nav>
 
   <div class="rmain" id="rmain">
-  {% if lines > 8 %}<div class="find"><input class="input input--sm" type="search" data-find="#rmain" data-find-item=".rtable__row, .rtable__line" data-find-group=".rtable|.rgroup" data-find-count="#rmain-n" placeholder="칸 이름·값으로 찾기 (예: 토익, 인턴, 2023)" aria-label="이력서 항목 찾기"><span class="find__n" id="rmain-n"></span></div>{% endif %}
   {% for g in groups %}{% if g.lines %}
   <section class="rgroup" id="g-{{ loop.index }}">
     <header class="rgroup__head">

@@ -618,6 +618,7 @@ input.input--sm[type=number] { width: 90px; }
 .spinner--dark { width: 14px; height: 14px; border-width: 2px; border-color: rgba(49,130,246,.25); border-top-color: var(--t-blue); margin-right: 6px; }
 
 /* 직무별 더 필요한 경험: 목록은 키워드 칩, 자세한 건 상세 화면 */
+.gap__summary { font-size: 14px; color: var(--t-gray700); margin: 6px 0 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .gap__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
 .gap__label { font-size: 12px; font-weight: 700; color: var(--t-gray500); width: 44px; flex: none; }
 .gap__chips .chip { text-decoration: none; }
@@ -1125,7 +1126,6 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; word-break: keep-all;
   box-shadow: 0 6px 20px var(--t-shadow); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
 .tip:hover::after, .tip:focus::after { opacity: 1; visibility: visible; }
-.plan-reason { margin: 0 0 10px; }
 .actions { align-items: center; }   /* 버튼 줄 옆 ? 와 글이 버튼 가운데에 맞게 */
 /* 기간이 여럿이면 줄마다 한 기간, 칸 너비는 고정(옆 칸이 줄어들지 않게) */
 .lt-when { white-space: normal; width: 170px; }
@@ -1164,8 +1164,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 /* 자소서 화면의 15인 심사 결과: 남은 숫자를 크게, 결과 보기는 진한 버튼 */
 .panel-sum__row { display: flex; align-items: center; gap: 16px; }
 .panel-sum__text { flex: 1; min-width: 0; }
-.panel-sum__text p { margin: 6px 0 0; font-size: 17px; font-weight: 600; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
-.panel-sum__num { font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -0.5px; }
+.panel-sum__text p { margin: 10px 0 0; font-size: 19px; font-weight: 600; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.panel-sum__num { font-size: 44px; font-weight: 800; line-height: 1; letter-spacing: -0.5px; }
 .exp-search { width: 100%; margin: 0 0 8px; }
 .exp-pick__card { -webkit-line-clamp: 1; }
 .ver-row .item__body strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -1176,9 +1176,18 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 
 /* 목록 찾기(app.js data-find): 맞지 않는 줄·빈 묶음은 숨기고, 찾는 동안엔 접힌 목록도 다 펼친다 */
 .is-nofind { display: none !important; }
-.find { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
-.find .input { flex: 1; max-width: 420px; }
-.find__n { color: var(--t-gray600); font-size: 13px; white-space: nowrap; }
+.find { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; width: 240px; max-width: 100%; padding: 6px 2px; border-bottom: 1px solid var(--t-line2); color: var(--t-gray500); font-size: 14px; }
+.find:focus-within { border-bottom-color: var(--t-gray900); color: var(--t-gray900); }
+.find svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.find input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--t-gray900); padding: 0; outline: none; }
+.find input::placeholder { color: var(--t-gray500); }
+.find__n { color: var(--t-gray500); font-size: 12px; white-space: nowrap; }
+.find__n:empty { display: none; }
+.xfilter .find { align-self: center; border-bottom: 0; }
+.ltools { display: flex; align-items: center; gap: 12px; margin: 24px 0 0; padding-bottom: 4px; border-bottom: 1px solid var(--t-line); color: var(--t-gray600); font-size: 14px; }
+.ltools .find { border-bottom: 0; }
+.rside .find { width: 100%; margin: 0 0 8px; }
+.card__tools { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
 .find-none { margin: 12px 0; }
 .is-finding .find-off { display: none !important; }
 .rows.is-collapsed.is-finding > li:nth-child(n+7):not(.is-nofind) { display: flex; }
@@ -1193,7 +1202,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rulebar__list em { font-style: normal; font-weight: 700; }
 .rulebar > .muted { flex: 1; }
 .rulebar__edit { white-space: nowrap; font-size: 13px; color: var(--t-gray700); }
-.panel-sum__text .card__title { margin: 0; }
+.panel-sum__text .card__title { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+.panel-sum .btn { font-size: 16px; padding: 13px 22px; }
 .ans-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ans-meta { color: var(--t-gray600); font-size: 13px; }
 .ans-meta b { color: var(--t-gray900); font-weight: 600; }

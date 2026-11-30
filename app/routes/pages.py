@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -61,6 +63,20 @@ def tip(text: str):
 
 
 templates.env.globals["tip"] = tip
+
+
+def finder(target, item, hint, group=""):
+    """목록 찾기 칸(app.js data-find). 목록 위 줄 오른쪽 끝에 밑줄 하나로 조용히 둔다."""
+    from markupsafe import Markup, escape
+    n = "find-n-" + re.sub(r"[^a-z0-9]", "", str(target).lower())
+    g = f' data-find-group="{escape(group)}"' if group else ""
+    return Markup(
+        f'<label class="find"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>'
+        f'<input type="search" data-find="{escape(target)}" data-find-item="{escape(item)}"{g} data-find-count="#{n}" '
+        f'placeholder="{escape(hint)}" aria-label="{escape(hint)}"><span class="find__n" id="{n}"></span></label>')
+
+
+templates.env.globals["finder"] = finder
 templates.env.filters["md_plain"] = md
 
 
