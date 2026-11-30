@@ -403,3 +403,74 @@ def test_school_search_waits_for_the_choice_that_turns_it_on(page, tmp_path):
     page.check('input[name="hs.type"][value="01"]')
     page.wait_for_function("() => window.__done === true", timeout=5000)
     assert page.evaluate("() => !document.getElementById('find').disabled")
+
+
+# recruiter.co.kr 대학교 칸 모양: 「학위」를 골라야 학교검색(치고 Enter, 칸 아래 결과 목록)·소재지·졸업 구분이 켜진다
+DEGREE_GATED = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<section><h3>고등학교</h3>
+<label><input type="radio" name="highschool.graduationTypeCode" value="" checked>작성안함</label>
+<label><input type="radio" name="highschool.graduationTypeCode" value="01">졸업</label>
+</section>
+<section><h3>대학교</h3>
+<label><input type="radio" name="college[0].degreeTypeCode" value="40">전문학사</label>
+<label><input type="radio" name="college[0].degreeTypeCode" value="50">학사</label>
+<div class="search"><label><input type="search" class="text" placeholder='키워드 입력 후 "Enter"로 검색' disabled><span class="label">학교검색</span></label>
+  <div class="searchResult"></div></div>
+<select name="college[0].locationCode" disabled><option value="">선택</option><option>서울</option><option>부산</option></select>
+<label><input type="radio" name="college[0].graduationTypeCode" value="01" disabled>졸업</label>
+<label><input type="radio" name="college[0].graduationTypeCode" value="02" disabled>졸업예정</label>
+</section>
+<div style="height:2000px"></div>
+<section><h3>경력</h3><label>회사명 <input name="career[0].company"></label></section>
+<script>
+const box = document.querySelector('input[type=search]'), out = document.querySelector('.searchResult');
+for (const r of document.querySelectorAll('[name="college[0].degreeTypeCode"]'))
+  r.addEventListener('change', () => { for (const i of document.querySelectorAll('input[type=search], [name^="college[0]"]:not([name$=degreeTypeCode])')) i.disabled = false; });
+box.addEventListener('keyup', (e) => {
+  if (e.keyCode !== 13) return;
+  out.innerHTML = ['가나대학교', '가나대학교 세종캠퍼스', '다라대학교'].filter((n) => n.includes(box.value))
+    .map((n) => `<li><button type="button" class="ellipsis" title="${n}"><strong>${n}</strong> <em>(본교·서울)</em></button></li>`).join('');
+  out.innerHTML = '<ul class="searchResultList">' + out.innerHTML + '</ul>';
+  for (const a of out.querySelectorAll('button')) a.addEventListener('click', () => { box.value = a.title; out.innerHTML = ''; });
+});
+</script></body></html>"""
+
+
+def _degree_items(by, school_sjh, degree=True):
+    items = [{"sjh": by["college[0].degreeTypeCode"]["sjh"], "value": "학사"}] if degree else []
+    return items + [{"sjh": school_sjh, "value": "가나대학교"},
+                    {"sjh": by["college[0].locationCode"]["sjh"], "value": "서울"},
+                    {"sjh": by["college[0].graduationTypeCode"]["sjh"], "value": "졸업"},
+                    {"sjh": by["career[0].company"]["sjh"], "value": "가나증권"}]
+
+
+def test_inline_school_search_is_read_as_search_field(page, tmp_path):
+    fields = _open(page, tmp_path, DEGREE_GATED)
+    school = next(f for f in fields if f["type"] == "search")
+    assert school["search"] == "학교검색" and school["label"] == "학교" and school["off"]
+    from app.services.profile import resume
+    assert resume.key_by_label(school["label"], "대학교") == "r.대학교.1.학교명"
+
+
+def test_degree_first_then_inline_school_pick(page, tmp_path):
+    """앱이 학위를 알면 학위부터 고르고, 켜진 학교검색에 이름을 넣고 Enter → 이름이 똑같은 결과 하나를 고른다."""
+    fields = _open(page, tmp_path, DEGREE_GATED)
+    by = {f["name"]: f for f in fields}
+    school = next(f for f in fields if f["type"] == "search")["sjh"]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _degree_items(by, school))
+    assert set(res.values()) == {"ok"}, res
+    assert page.evaluate("() => document.querySelector('input[type=search]').value") == "가나대학교"
+    assert page.evaluate("() => document.querySelector('[name=\"college[0].graduationTypeCode\"][value=\"01\"]').checked")
+
+
+def test_stops_at_gated_field_and_leaves_the_rest_for_later(page, tmp_path):
+    """학위를 모르면(동생이 골라야 함) 꺼진 학교 칸에서 멈춘다: 뒤 칸(경력까지)을 먼저 훑지 않고 「later」로 돌려준다.
+    화면도 아래로 내려가지 않는다."""
+    fields = _open(page, tmp_path, DEGREE_GATED)
+    by = {f["name"]: f for f in fields}
+    school = next(f for f in fields if f["type"] == "search")["sjh"]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _degree_items(by, school, degree=False))
+    assert res[school] == "off"
+    assert {res[by[n]["sjh"]] for n in ("college[0].locationCode", "college[0].graduationTypeCode", "career[0].company")} == {"later"}
+    assert page.evaluate("() => window.scrollY") == 0
+    assert page.evaluate("() => document.querySelector('[name=\"career[0].company\"]').value") == ""

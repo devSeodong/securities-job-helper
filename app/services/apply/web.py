@@ -165,9 +165,9 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
 
 # 채용 솔루션 지원서는 칸 name 이 「highschool.entranceDate」「college[0].score」처럼 뜻을 담고 있다. 이름표보다 확실하다
 NAME_HINTS = (
-    (re.compile(r"high.?school.*(entrance|admission|enter)", re.I), "hs_admission"),
+    (re.compile(r"high.?school.*(entrance|admission|enter)(?!\w*(type|code|kind|gubun))", re.I), "hs_admission"),
     (re.compile(r"high.?school.*graduat\w*date", re.I), "hs_graduation"),
-    (re.compile(r"^(college|univ\w*)(\[0\])?\.(entrance|admission|enter)\w*", re.I), "admission"),
+    (re.compile(r"^(college|univ\w*)(\[0\])?\.(entrance|admission|enter)(?!\w*(type|code|kind|gubun))\w*", re.I), "admission"),
     (re.compile(r"^(college|univ\w*)(\[0\])?\.graduat\w*date", re.I), "graduation"),
     (re.compile(r"^(college|univ\w*)(\[0\])?\.(score|gpa|grade)$", re.I), "gpa.score"),
     (re.compile(r"^(college|univ\w*)(\[0\])?\.perfect\w*", re.I), "gpa.max"),
