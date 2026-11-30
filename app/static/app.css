@@ -935,3 +935,12 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rgroup--bare .rempty { border-top: 1px solid var(--t-gray100, #f2f4f6); margin: 0; padding: 4px 0; scroll-margin-top: 80px; }
 .rgroup--bare .rempty > summary { padding: 10px 4px; font-size: 15px; font-weight: 600; }
 @media (max-width: 900px) { .rlayout { grid-template-columns: 1fr; } .rside { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; } }
+
+/* 맨 위로: 화면을 내렸을 때만. 진행 칩·끝난 알림이 있으면 그 위로 비켜 선다 */
+.totop { position: fixed; right: 24px; bottom: 24px; z-index: 54; width: 44px; height: 44px; border: 0; border-radius: 999px;
+  background: var(--t-white); color: var(--t-gray700); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12); transition: bottom .15s, background .15s; }
+.totop:hover { background: var(--t-gray100); color: var(--t-gray900); }
+.totop[hidden] { display: none; }
+body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 88px; }
+@media (max-width: 600px) { .totop { right: 16px; bottom: 16px; } }

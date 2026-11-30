@@ -77,6 +77,15 @@
   }
   if (chip) poll();
 
+  // 맨 위로 버튼: 한 화면 넘게 내렸을 때만 보인다
+  const top = document.getElementById("totop");
+  if (top) {
+    const show = () => { top.hidden = window.scrollY < 400; };
+    window.addEventListener("scroll", show, { passive: true });
+    show();
+    top.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+  }
+
   // 2) 눌렀을 때 오래 걸리는 버튼. 주소 모양으로 무엇을 하는지, 얼마나 걸리는지 알려 준다
   const HINTS = [
     [/\/panel$/, "15인 심사를 준비하고 있어요", "곧 실시간 화면으로 넘어가요"],
