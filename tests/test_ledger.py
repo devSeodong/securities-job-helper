@@ -285,6 +285,28 @@ def test_every_story_card_has_a_resume_row(db, tmp_path):
     assert resume.items(db)["추가 경험"][0]["경험명"] == "혼자 만든 계산기"
 
 
+def test_same_skill_rows_are_merged_into_one(db):
+    """같은 묶음에 같은 「…명」 줄(자바가 여러 번)은 하나로 합치고, 예전 정리가 카드마다 나눠 넣은 줄도 지운다."""
+    import json as _json
+
+    from app.services.ledger import items as li
+    from app.services.profile import resume
+    for d in ({"언어명": "자바", "숙련도": "중"}, {"언어명": "자바 ", "사용기간": "2년"}, {"언어명": "JAVA"}, {"언어명": "파이썬"}):
+        db.execute("INSERT INTO resume_items(section, data_json, source) VALUES ('프로그래밍 언어', ?, 'ai')",
+                   (_json.dumps(d, ensure_ascii=False),))
+    eid = db.execute("INSERT INTO experiences(title, status) VALUES ('주식 앱 프로젝트', 'ok')").lastrowid
+    db.execute("INSERT INTO resume_items(section, data_json, source, exp_id) VALUES ('개인 프로젝트', '{}', 'ai', ?)", (eid,))
+    db.execute("INSERT INTO resume_items(section, data_json, source, exp_id) VALUES ('프로그래밍 언어', '{\"언어명\": \"자바\"}', 'ai', ?)",
+               (eid,))
+    assert li.dedupe(db) == 1
+    langs = [r["언어명"] for r in resume.items(db)["프로그래밍 언어"] if r["_exp"] is None]
+    assert langs == ["자바", "JAVA", "파이썬"]
+    java = next(r for r in resume.items(db)["프로그래밍 언어"] if r["언어명"] == "자바" and r["_exp"] is None)
+    assert java["숙련도"] == "중" and java["사용기간"] == "2년"
+    li.reset(db)                                       # 카드마다 줄 하나만 남긴다
+    assert [r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id = ?", (eid,))] == ["개인 프로젝트"]
+
+
 def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
     """폴더 감시와 버튼이 동시에 장부를 돌려도 같은 문단을 두 번 보내지 않는다."""
     import threading

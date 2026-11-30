@@ -333,6 +333,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
 
     for exp_id in summary.touched:
         _rebuild_card(conn, exp_id)
+    ledger_items.dedupe(conn)          # 같은 칸 줄(자바가 여러 번 …)은 하나로
     ledger_items.place_orphans(conn)   # 줄 없는 경험 카드는 추가 경험으로(누락 0)
     ledger_items.sync_categories(conn)
 

@@ -20,6 +20,9 @@ def resume_page(request: Request):
     try:
         resume.refresh_auto(conn)
         left = resume.adopt_answers(conn)
+        from app.services.ledger import items as ledger_items
+        if ledger_items.dedupe(conn):
+            conn.commit()
     except sqlite3.OperationalError:   # 뒤에서 다른 작업이 쓰는 중이면 지난 값으로 보여 준다
         conn.rollback()
     flash, request.app.state.flash = request.app.state.flash, None
