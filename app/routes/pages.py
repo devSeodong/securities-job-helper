@@ -25,6 +25,45 @@ def ai_usage(request) -> str:
 
 templates.env.globals["ai_usage"] = ai_usage
 
+
+def nav_counts(request) -> dict:
+    """왼쪽 메뉴 옆 숫자. 하나가 실패해도 화면은 그린다."""
+    q = {
+        "/": "SELECT COUNT(*) FROM postings WHERE status NOT IN ('submitted', 'result')",
+        "/applications": "SELECT COUNT(*) FROM postings WHERE status NOT IN ('new')",
+        "/materials": "SELECT COUNT(*) FROM source_files WHERE dup_of_id IS NULL",
+        "/experiences": "SELECT COUNT(*) FROM experiences",
+        "/resume": "SELECT COUNT(*) FROM resume_items WHERE source != 'hidden'",
+        "/questions": "SELECT COUNT(*) FROM questions WHERE origin IN ('experience', 'essay') AND status = 'open'",
+    }
+    out = {}
+    try:
+        conn = request.app.state.db
+    except Exception:
+        return out
+    for path, sql in q.items():
+        try:
+            n = conn.execute(sql).fetchone()[0]
+            if n:
+                out[path] = n
+        except Exception:
+            pass
+    return out
+
+
+def nav_last(request) -> str:
+    """왼쪽 메뉴 아래 「마지막 정리 오늘 오후 1:12」."""
+    try:
+        from app.services.ledger.update import last_run
+        run = last_run(request.app.state.db)
+        return run["when"] if run else ""
+    except Exception:
+        return ""
+
+
+templates.env.globals["nav_counts"] = nav_counts
+templates.env.globals["nav_last"] = nav_last
+
 THEMES = ("light", "dark")
 
 
@@ -39,6 +78,17 @@ def ui_theme(request) -> str:
 
 
 templates.env.globals["ui_theme"] = ui_theme
+
+
+def numbold(text: str | None):
+    """성과 글의 숫자만 굵게(파랑). 글은 이스케이프한다."""
+    import re
+    from markupsafe import Markup, escape
+    t = str(escape(text or ""))
+    return Markup(re.sub(r"([+\-]?\d[\d,.]*\s?%?)", r"<b>\1</b>", t))
+
+
+templates.env.filters["numbold"] = numbold
 
 
 def short_period(text: str | None) -> str:
