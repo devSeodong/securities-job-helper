@@ -1153,3 +1153,4 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .arena .answer { position: relative; }
 .arena .hl { display: inline; padding: 2px 3px; margin: 0; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .arena .hl small { display: inline; font-size: 11px; margin-right: 4px; vertical-align: 1px; }
+.fix-len { margin: 6px 0 10px; }

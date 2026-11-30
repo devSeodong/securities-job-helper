@@ -80,7 +80,8 @@
       <p class="box wrap">{{ sel.quote }}</p>
       <p class="label is-blue">이렇게</p>
       <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/apply">
-        <textarea class="box box--blue fix-edit" name="text" rows="4" aria-label="고친 문장">{{ sel.suggestion_after }}</textarea>
+        <textarea class="box box--blue fix-edit" name="text" rows="4" aria-label="고친 문장" id="fix-text">{{ sel.suggestion_after }}</textarea>
+        <p class="muted small fix-len" id="fix-len" data-base="{{ v.cur_len - (sel.suggestion_before or '')|length }}" data-limit="{{ v.char_limit or '' }}"></p>
         <button class="btn btn--primary btn--block">이 문장으로 바꾸기 {{ tip("고친 문장은 넣기 전에 직접 손볼 수 있어요. 손본 대로 새 버전에 들어가요.") }}</button>
       </form>
       <form method="post" action="/reviews/{{ v.id }}/issues/{{ sel.id }}/dismiss" class="fix-keep">
@@ -98,4 +99,19 @@
     {% endif %}
   </div>
 </div>
+<script>
+(() => {
+  // 고친 문장을 넣으면 답 전체가 몇 자가 되는지(공백 포함). 제한을 넘으면 주황으로
+  const t = document.getElementById("fix-text"), out = document.getElementById("fix-len");
+  if (!t || !out) return;
+  const base = +out.dataset.base, limit = +out.dataset.limit || 0;
+  const draw = () => {
+    const n = base + t.value.replace(/\r\n/g, "\n").length;
+    out.textContent = limit ? `넣으면 ${n.toLocaleString()} / ${limit.toLocaleString()}자` + (n > limit ? ` · ${(n - limit).toLocaleString()}자 넘어요` : "")
+                            : `넣으면 ${n.toLocaleString()}자`;
+    out.classList.toggle("is-orange", limit > 0 && n > limit);
+  };
+  t.addEventListener("input", draw); draw();
+})();
+</script>
 {% endblock %}

@@ -672,6 +672,8 @@ def view(conn: sqlite3.Connection, rid: int) -> dict:
     d["skipped"] = [x for x in issues if x["dismissed"] and x["status"] != "resolved" and not x["applied_version"]]
     cur = conn.execute("SELECT MAX(version) FROM essay_answers WHERE essay_question_id = ?", (d["qid"],)).fetchone()[0]
     d["stale"] = cur != d["version"]
+    last = conn.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? AND version = ?", (d["qid"], cur)).fetchone()
+    d["cur_len"] = len(last[0]) if last else len(d["answer"])      # 고친 문장을 넣으면 몇 자가 되는지 보여 주려고
     return d
 
 
