@@ -896,11 +896,12 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rempty .rsec > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--t-blue, #3182f6); list-style: none; }
 
 /* 이력서 항목 v2: 왼쪽 대분류 목록(따라 내려옴) + 오른쪽 내용 있는 묶음만 작은 표로 */
-.rlayout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 16px; }
+.rlayout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 16px; }
 .rside { position: sticky; top: 76px; display: flex; flex-direction: column; background: #fff; border-radius: var(--t-radius, 16px); padding: 8px; max-height: calc(100vh - 100px); overflow: auto; }
-.rside__item { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 10px; font-size: 14px; color: var(--t-gray900, #191f28); text-decoration: none; }
+.rside__item { display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; padding: 7px 10px; border-radius: 10px; font-size: 14px; color: var(--t-gray900, #191f28); text-decoration: none; }
 .rside__item:hover { background: var(--t-gray50, #f9fafb); }
-.rside__item b { color: var(--t-blue, #3182f6); font-size: 13px; }
+.rside__item span { overflow: hidden; text-overflow: ellipsis; }
+.rside__item b { flex: none; color: var(--t-blue, #3182f6); font-size: 13px; }
 .rside__item.is-empty { color: var(--t-gray500, #8b95a1); }
 .rmain .rgroup { background: #fff; border-radius: var(--t-radius, 16px); padding: 20px 24px; margin: 0 0 16px; }
 .rmain .rgroup__head { margin-bottom: 6px; }

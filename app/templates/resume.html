@@ -44,7 +44,7 @@
 
 <div class="rlayout">
   <nav class="rside" aria-label="대분류">
-    {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
+    {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}" title="{{ g.title }}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
   </nav>
 
   <div class="rmain">
