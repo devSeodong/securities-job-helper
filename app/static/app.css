@@ -1271,3 +1271,5 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rcard__scores li { display: flex; justify-content: space-between; font-size: 14px; color: var(--t-gray700); padding: 4px 0; border-bottom: 1px solid var(--t-line2); }
 .rcard__scores b { color: var(--t-gray900); }
 .rcard__scores b.is-low { color: var(--t-orange-ink); }
+/* 줄 수 자르기(-webkit-line-clamp)를 받은 칸이라도 .wrap 은 다 보여 준다(자른 칸에 overflow 만 풀면 줄이 겹침) */
+.item__body small.wrap, .item__body .wrap { display: block; -webkit-line-clamp: unset; line-clamp: unset; }

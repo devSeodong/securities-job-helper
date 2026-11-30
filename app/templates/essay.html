@@ -101,24 +101,24 @@
   <div>
 {% include "_essay_review.html" %}
   <section class="card">
-    <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 문항마다 나눠 준 경험이 먼저 체크돼 있어요. 체크를 바꾸고 「AI 초안 다시 쓰기」를 누르면 체크한 경험으로 써요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 다시 나눠요.") }}{% endif %}</h2></div>
+    <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 문항마다 겹치지 않게 나눠 준 경험이 먼저 체크돼 있어요. 다른 문항에 쓴 경험은 「N번에 씀」으로 맨 아래에 두고, 체크해도 초안에서는 빼요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 겹치지 않게 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
     {% set exps = v.experiences %}{# 이미 체크·추천 순 #}
-    {% if exps|length > 10 %}<input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">{% endif %}
+    {% if exps|length > 7 %}<input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">{% endif %}
     <ul class="rows exp-pick" id="exp-pick">
       {% for e in exps %}
-      <li{% if loop.index > 10 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
+      <li{% if loop.index > 7 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
         <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
         <span class="item__body"><strong>{{ e.title }}</strong>
           {% if e.why %}<span class="exp-pick__why">AI가 고른 까닭 · {{ e.why }}</span>{% endif %}
           {% if e.card_text %}<small class="exp-pick__card">{{ e.card_text }}</small>{% endif %}</span>
-        {% if e.suggested %}<span class="tag tag--blue">추천</span>{% endif %}
+        {% if e.used_in %}<span class="tag tag--gray">{{ e.used_in }}번에 씀</span>{% elif e.suggested %}<span class="tag tag--blue">추천</span>{% endif %}
         <a class="item__chev" href="/experiences/{{ e.id }}" target="_blank" rel="noopener">›</a>
       </label></li>
       {% endfor %}
     </ul>
     <p class="muted small" id="exp-none" hidden>찾는 경험이 없어요.</p>
-    {% if exps|length > 10 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="exp-more" data-n="{{ exps|length - 10 }}">{{ exps|length - 10 }}개 더 보기</button>{% endif %}
+    {% if exps|length > 7 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="exp-more" data-n="{{ exps|length - 7 }}">{{ exps|length - 7 }}개 더 보기</button>{% endif %}
     {% else %}
     <p class="muted">아직 경험 카드가 없어요. 내 자료에서 경험 장부를 먼저 만들어 주세요.</p>
     <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
@@ -154,7 +154,7 @@
   // 「지금 할 일」·답 저장 뒤 #review·#panel 로 오면 그 탭을 연다
   const byHash = () => { const h = location.hash.slice(1); if (h === "review") openTab("quick"); else if (h === "panel") openTab("panel"); };
   window.addEventListener("hashchange", byHash); byHash();
-  // 쓸 경험: 10개만 보이고 더 보기·찾기. 이전 버전: 3개만 보이고 더 보기
+  // 쓸 경험: 7개만 보이고 더 보기·찾기. 이전 버전: 3개만 보이고 더 보기
   const fold = (btnId, listSel, label) => {
     const btn = document.getElementById(btnId);
     if (!btn) return;

@@ -75,7 +75,7 @@ def test_draft_gaps_flags_and_questions(db, posting):
     pid, q2 = posting
     llm = DraftLLM()
     r = draft.write_draft(db, pid, q2, llm)
-    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1}
+    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": []}
     v = essays.versions(db, q2)[0]
     assert v["source"] == "ai" and "［빈 자리 1］" in v["text"] and "\n\n이 경험으로" in v["text"]
     assert v["notes"]["sentences"][2]["flags"] == ["근거 없음", "추상적"]
@@ -167,3 +167,51 @@ def test_draft_title_from_rule(db, posting):
     assert "- 각 문항에 소제목 작성하기" in llm.prompts[-1] and '"title"' in llm.prompts[-1]
     body = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()[0]
     assert body == "[숫자로 남긴 보고서]\n밸류에이션 보고서를 맡았습니다.\n\n보고서는 대표 자료가 되었습니다."
+
+
+class OverlapLLM(DraftLLM):
+    """경험 나누기에서 같은 경험을 1·2번 문항에 다 주는 가짜(AI 가 겹쳐 답한 경우)."""
+
+    def run(self, prompt):
+        if "어떤 경험 카드를 쓸지" in prompt:
+            self.prompts.append(prompt)
+            nos = [int(n) for n in re.findall(r"^(\d+)\. ", prompt.split("답할 문항:")[1].split("이미 정한 문항(바꾸지 않음):")[0], re.M)]
+            out = {"assign": [{"no": n, "exps": [{"id": "E1", "why": "x"}, {"id": "E2", "why": "y"}], "why": ""} for n in nos]}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=1, output_tokens=1)
+        return super().run(prompt)
+
+
+def test_plan_never_repeats_an_experience_across_questions(db, posting):
+    # AI 가 겹쳐 답해도 한 경험은 한 문항에만(앞 번호 먼저)
+    pid, q2 = posting
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    out = draft.plan(db, pid, OverlapLLM())
+    assert out[q1]["experience_ids"] == [1, 2] and out[q2]["experience_ids"] == []
+
+
+def test_written_answer_locks_its_experiences(db, posting):
+    # 2번에 이미 E1 으로 답을 썼으면 1번은 E1 을 못 가져가고, AI 에도 「이미 정한 문항」으로 알린다
+    pid, q2 = posting
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    db.execute("DELETE FROM essay_questions WHERE posting_id = ? AND no > 2", (pid,)); db.commit()
+    essays.save(db, pid, q2, "투자동아리에서 보고서를 맡았습니다.", [1])
+    llm = OverlapLLM()
+    out = draft.plan(db, pid, llm)
+    assert out[q2]["experience_ids"] == [1] and out[q1]["experience_ids"] == [2]
+    assert "투자동아리 기업분석" in llm.prompts[0].split("이미 정한 문항(바꾸지 않음):")[1]
+
+
+def test_draft_skips_experience_used_in_earlier_question(db, posting):
+    # 1번 답에 쓴 경험을 2번에서 체크해도 초안에서는 빼고, 남는 게 없으면 겹치지 않게 다시 나눈 경험으로 쓴다
+    pid, q2 = posting
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+    essays.save(db, pid, q1, "투자동아리 이야기로 썼습니다.", [1])
+    assert draft.taken(db, pid, q2) == {1: 1}
+    r = draft.write_draft(db, pid, q2, DraftLLM(), exp_ids=[1])
+    assert r["dropped"] == [{"title": "투자동아리 기업분석", "no": 1}]
+    used = json.loads(db.execute("SELECT experience_ids_json FROM essay_answers WHERE essay_question_id = ? "
+                                 "ORDER BY version DESC LIMIT 1", (q2,)).fetchone()[0])
+    assert 1 not in used
+    v = essays.editor(db, pid, q2)
+    e1 = next(e for e in v["experiences"] if e["id"] == 1)
+    assert e1["used_in"] == 1 and not e1["linked"] and v["experiences"][-1]["id"] == 1   # 「1번에 씀」으로 맨 아래
