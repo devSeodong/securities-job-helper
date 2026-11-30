@@ -60,7 +60,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
             app.state.watcher.stop()
             app.state.db.close()
 
-    app = FastAPI(title="증권사 취업 도우미", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="커리어원장", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=resource_dir() / "static"), name="static")
     app.include_router(materials.router)
     app.include_router(experiences.router)

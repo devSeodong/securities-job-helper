@@ -1,10 +1,11 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="96" alt="">
+<img src="docs/images/icon.png" width="120" alt="커리어원장 아이콘">
 
-# 증권사 취업 도우미
+# 커리어원장
 
-**흩어진 취준 자료를 AI가 읽어, 내 이력과 경험을 빠짐없이 하나의 장부로.**<br>
+**증권사 취업 준비생을 위한 커리어 원장(元帳).**<br>
+흩어진 취준 자료를 AI가 읽어, 내 이력과 경험을 빠짐없이 하나의 장부로.<br>
 그 장부로 공고 분석 · 자소서 · 모의 심사 · 지원서 채우기까지, 내 PC 안에서.
 
 ![Windows](https://img.shields.io/badge/Windows-local%20app-0078D6?logo=windows&logoColor=white)
@@ -26,7 +27,7 @@
 
 취업 준비 자료는 폴더 여기저기 흩어져 있어요. 예전 자소서, 이력서 PDF, 한글 파일, 활동 증명서, 메모 한 줄. 지원할 때마다 그걸 다시 뒤지고, 꼭 하나씩 빼먹어요.
 
-이 앱은 네 가지만 지켜요.
+**원장(元帳)** 은 증권사와 회계에서 모든 거래를 빠짐없이 모아 둔 기본 장부예요. 커리어원장은 내 이력과 경험을 그렇게 모아요. 그리고 네 가지만 지켜요.
 
 > **① 한눈에** 경험을 보기 좋게 정리해요 &nbsp;·&nbsp; **② 누락 0** 빠지는 경험이 하나도 없게 &nbsp;·&nbsp; **③ 채우기** 필요한 경험은 질문으로 채우고 &nbsp;·&nbsp; **④ 편하게** 그래서 취업 준비가 편해지게
 
@@ -90,7 +91,7 @@ flowchart LR
 
 ### 실행 파일
 
-1. `증권사취업도우미.exe` 를 열면 브라우저에 앱이 떠요.
+1. `커리어원장.exe` 를 열면 브라우저에 앱이 떠요.
 2. **설정**에서 취준 폴더를 고르고, AI CLI(`claude` 또는 `gemini`)에 로그인해요.
 3. 웹 지원서를 쓰려면 크롬 `chrome://extensions` → 개발자 모드 → **압축해제된 확장 프로그램 로드** → `app/extension` 을 한 번 넣어요.
 
@@ -111,7 +112,7 @@ python -m pytest -q       # kordoc 이 있으면 읽기 누락 비교도 돌아�
 <br>
 
 ```bash
-pyinstaller packaging/sjh.spec   # → dist/증권사취업도우미/증권사취업도우미.exe
+pyinstaller packaging/sjh.spec   # → dist/커리어원장/커리어원장.exe
 ```
 
 - **노션 내보내기**: 공개 통합 OAuth를 쓰려면 `SJH_NOTION_CLIENT_ID` · `SJH_NOTION_CLIENT_SECRET` 환경 변수나 `app/notion_oauth.json`(깃 제외)을 두세요. 토큰은 OS 자격 증명 저장소(keyring)에만 둬요.

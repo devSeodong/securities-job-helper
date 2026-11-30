@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}이력서 항목 · 증권사 취업 도우미{% endblock %}
+{% block title %}이력서 항목 · 커리어원장{% endblock %}
 {% macro row_form(sec, r) %}
 <form class="rform" method="post" action="/resume/save">
   <input type="hidden" name="_section" value="{{ sec.key }}">{% if r %}<input type="hidden" name="_id" value="{{ r.id }}">{% endif %}

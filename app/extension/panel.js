@@ -9,7 +9,7 @@ async function api(path, body) {
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let r;
   try { r = await fetch(APP + path, opt); }
-  catch (e) { $("off").hidden = false; throw new Error("앱이 꺼져 있어요. 증권사 취업 도우미를 먼저 켜 주세요."); }
+  catch (e) { $("off").hidden = false; throw new Error("앱이 꺼져 있어요. 커리어원장를 먼저 켜 주세요."); }
   $("off").hidden = true;
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.ok === false) throw new Error(j.msg || "앱이 요청을 받지 못했어요.");

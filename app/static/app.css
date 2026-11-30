@@ -37,7 +37,7 @@ button { font: inherit; letter-spacing: inherit; }
 .nav { background: var(--t-white); }
 .nav__inner { max-width: var(--t-page-max); margin: 0 auto; padding: 0 32px; display: flex; align-items: center; gap: 36px; height: 63px; }
 .nav__brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 18px; color: inherit; text-decoration: none; }
-.nav__logo { width: 26px; height: 26px; border-radius: 8px; background: var(--t-blue); color: #fff; font-size: 13px; display: grid; place-items: center; }
+.nav__logo { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; display: block; }
 .nav__tabs { display: flex; gap: 4px; flex: 1; }
 .nav__tab { color: var(--t-gray500); text-decoration: none; font-weight: 500; font-size: 16px; padding: 7px 10px; border-radius: 10px; }
 .nav__tab:hover { background: var(--t-gray100); }
@@ -193,8 +193,8 @@ details.ask > summary { cursor: pointer; }
 .notice--warn { background: var(--t-orange-weak); }
 .notice--error { background: var(--t-red-weak); color: var(--t-red); }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-.stat__label { display: block; color: var(--t-gray600); font-size: 14px; margin-bottom: 4px; }
-.stat__value { font-size: 22px; font-weight: 700; }
+.stat__label { display: block; color: var(--t-gray600); font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.stat__value { font-size: 28px; font-weight: 700; line-height: 1.25; }
 .paras { list-style: none; margin: 0; padding: 0; }
 .para { display: flex; gap: 16px; padding: 14px 12px; margin: 0 -12px; border-radius: 12px; }
 .para + .para { border-top: 1px solid var(--t-gray100); }
@@ -360,7 +360,7 @@ a.btn { text-decoration: none; }
 /* T-05b 15인 모의 심사 · 결과 (피그마 18:521) */
 .stat-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
 .card.stat-card { padding: 20px 24px; margin: 0; }
-.stat-card .stat__value { display: block; font-size: 26px; }
+.stat-card .stat__value { display: block; font-size: 28px; }
 .result { display: grid; grid-template-columns: 1fr 440px; gap: 20px; align-items: start; }
 .result > div { display: flex; flex-direction: column; gap: 20px; }
 .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -636,11 +636,11 @@ input.input--sm[type=number] { width: 90px; }
 
 /* 내 경험: 한눈에 보는 요약 + 분류별 카드 격자 */
 .xsum { background: var(--t-white); border-radius: var(--t-radius); padding: 20px 24px; margin-bottom: 24px; display: flex; flex-direction: column; gap: 16px; }
-.xsum__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 220px)); gap: 10px; }
-.xstat { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
-.xstat span { color: var(--t-gray600); font-size: 13px; font-weight: 600; }
-.xstat b { font-size: 22px; font-weight: 700; }
-.xstat b small { font-size: 14px; font-weight: 600; margin-left: 2px; color: var(--t-gray600); }
+.xsum__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.xstat { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; min-width: 0; }
+.xstat span { color: var(--t-gray600); font-size: 14px; font-weight: 600; }
+.xstat b { font-size: 28px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
+.xstat b small { font-size: 15px; font-weight: 600; margin-left: 3px; color: var(--t-gray600); letter-spacing: 0; }
 .xstat em { font-style: normal; font-size: 13px; color: var(--t-blue); font-weight: 600; }
 .xstat.is-warn b { color: #c76a00; }
 .xfilter { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -687,8 +687,8 @@ input.input--sm[type=number] { width: 90px; }
 
 /* 경험 상세: 요약 숫자 → 상황·역할·한 일·결과 4칸 → 숫자 차트 → 자료별 막대 */
 .xsum--detail { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-.xsum--detail .xsum__stats { flex: 1 1 520px; grid-template-columns: repeat(auto-fit, minmax(140px, 240px)); }
-.xstat__text { font-size: 18px !important; }
+.xsum--detail .xsum__stats { flex: 1 1 520px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.xstat__text { font-size: 20px !important; }
 .dgbar { display: flex; align-items: center; gap: 12px; flex: 0 1 520px; justify-content: flex-end; font-size: 14px; }
 .star { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 @media (max-width: 1100px) { .star { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -703,7 +703,7 @@ input.input--sm[type=number] { width: 90px; }
 .nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .nbox { background: var(--t-gray50); border-radius: var(--t-radius-sm); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
 .num__label { color: var(--t-gray600); font-size: 13px; font-weight: 600; }
-.num__val { font-size: 22px; font-weight: 700; color: var(--t-blue); }
+.num__val { font-size: 26px; font-weight: 700; color: var(--t-blue); }
 .nbox--cmp { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 12px; }
 .nbox--cmp .num__label { grid-column: 1 / -1; }
 .num__bars { display: flex; flex-direction: column; gap: 6px; }
@@ -946,13 +946,6 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 @media (max-width: 600px) { .totop { right: 16px; bottom: 16px; } }
 
 /* 이력서 항목 위 숫자 칸: 화면 폭을 다 쓰고, 긴 칸(자료 문단이 간 곳)은 두 칸 몫. 줄이 꺾이지 않게 */
-.xsum--wide .xsum__stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.xsum--wide .xstat { padding: 14px 18px; min-width: 0; }
 .xsum--wide .xstat > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xsum--wide .xstat--wide { grid-column: span 2; }
 @media (max-width: 720px) { .xsum--wide .xstat--wide { grid-column: auto; } .xsum--wide .xstat > * { white-space: normal; } }
-.xsum--wide .xstat { padding: 18px 22px; gap: 6px; }
-.xsum--wide .xstat span { font-size: 15px; }
-.xsum--wide .xstat b { font-size: 32px; line-height: 1.2; }
-.xsum--wide .xstat b small { font-size: 17px; margin-left: 4px; }
-.xsum--wide .xstat em { font-size: 14px; }

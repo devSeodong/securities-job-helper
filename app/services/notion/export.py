@@ -161,7 +161,7 @@ def build_nodes(conn: sqlite3.Connection, now: datetime | None = None) -> list[N
     """마크다운 사본(outputs/경험장부.md). 노션과 같은 분류 순서로 묶는다."""
     now = now or datetime.now()
     cards = load_cards(conn)
-    nodes = [Node("quote", f"{now:%Y-%m-%d %H:%M}에 증권사 취업 도우미에서 내보냈어요. 경험 {len(cards)}개.")]
+    nodes = [Node("quote", f"{now:%Y-%m-%d %H:%M}에 커리어원장에서 내보냈어요. 경험 {len(cards)}개.")]
     if not cards:
         nodes.append(Node("p", "아직 정리된 경험이 없어요."))
     else:
