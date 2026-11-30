@@ -251,7 +251,7 @@ def essay_fit(request: Request, pid: int, qid: int, text: str | None = Form(None
             msg += f" 아직 {r['after'] - r['limit']:,}자 넘어요. 한 번 더 누르거나 직접 줄여 주세요."
         return msg
 
-    bg.start_for(request, f"fit:{pid}:{qid}", "AI가 글자 수에 맞게 줄이고 있어요", work, hint="보통 20~40초 걸려요", short="글자 수 맞추는 중")
+    bg.start_for(request, f"fit:{pid}:{qid}", "AI가 글자 수에 맞게 줄이고 있어요", work, hint="보통 10~30초 걸려요", short="글자 수 맞추는 중")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 
