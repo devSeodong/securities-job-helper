@@ -18,7 +18,7 @@ class FitLLM:
 
     def run(self, prompt):
         self.prompts.append(prompt)
-        return Reply(text=json.dumps({"text": self.out}, ensure_ascii=False), input_tokens=1, output_tokens=1)
+        return Reply(text=json.dumps({"edits": self.out}, ensure_ascii=False), input_tokens=1, output_tokens=1)
 
 
 def _limit(db, qid, n):
@@ -31,10 +31,11 @@ def test_fit_shortens_into_new_version(db):
     _limit(db, qid, 60)
     long = "[숫자로 남긴 보고서]\n비교기업 12곳을 분석해 밸류에이션 보고서를 정말 열심히 열심히 맡아 썼습니다.\n\n그 결과 대표 자료가 되었습니다."
     essays.save(db, pid, qid, long, [1])
-    llm = FitLLM("[숫자로 남긴 보고서]\n비교기업 12곳을 분석해 **보고서**를 썼습니다.\n\n대표 자료가 됐습니다.")
+    llm = FitLLM([{"no": 2, "to": "비교기업 12곳을 분석해 **보고서**를 썼습니다."}, {"no": 3, "to": "대표 자료가 됐습니다."}])
     r = fit.fit(db, pid, qid, llm)
-    assert r["new"] and r["before"] == len(long) and r["after"] <= 60
+    assert r["new"] and r["before"] == len(long) and r["after"] <= 60 and len(llm.prompts) == 1
     assert "60자" in llm.prompts[0] and "［빈 자리 N］" in llm.prompts[0]
+    assert "[2] 비교기업" in llm.prompts[0] and "답 전체를 다시 쓰지 말고" in llm.prompts[0]     # 줄일 문장만 번호로 받는다
     cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (qid,)).fetchone()[0]
     assert cur.startswith("[숫자로 남긴 보고서]\n") and "**" not in cur and "\n\n" in cur      # 소제목·문단은 그대로, 기호는 뺌
 
@@ -43,7 +44,7 @@ def test_fit_skips_when_within_limit_and_page_button(client):
     db = client.app.state.db
     pid, qid = _setup(db)
     _limit(db, qid, 2000)
-    assert fit.fit(db, pid, qid, FitLLM("x"))["new"] is False                           # 제한 안이면 AI 를 안 부른다
+    assert fit.fit(db, pid, qid, FitLLM([]))["new"] is False                           # 제한 안이면 AI 를 안 부른다
     assert 'id="fit-slot" hidden' in client.get(f"/postings/{pid}/essays/{qid}").text   # 넘기 전엔 숨김
     _limit(db, qid, 10)
     page = client.get(f"/postings/{pid}/essays/{qid}").text
@@ -105,3 +106,24 @@ def test_answer_card_shows_version_and_last_draft(client):
     meta = page[page.index('class="ans-meta"'):page.index('id="counter"')]
     assert "번째 버전</b>" in meta and "오늘" in meta and "AI 초안 오늘" in meta and "저장" in meta
     assert clock.when("2026-11-30 07:35:00", clock.datetime(2026, 11, 30, 18)).endswith(":35")
+
+
+def test_fit_second_round_when_still_over(db):
+    # 한 번에 덜 줄었으면 한 번 더(많아야 2번), 줄일 문장이 없으면 알린다
+    import pytest
+    from app.services.llm.providers import LLMError
+    pid, qid = _setup(db)
+    _limit(db, qid, 25)
+    essays.save(db, pid, qid, "첫째 문장은 꽤 길게 늘어놓은 문장입니다. 둘째 문장도 길게 늘어놓았습니다. 셋째도 그렇습니다.", [1])
+
+    class Two(FitLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            edits = [{"no": 1, "to": ""}] if len(self.prompts) == 1 else [{"no": 1, "to": "둘째는 짧게."}]
+            return Reply(text=json.dumps({"edits": edits}, ensure_ascii=False), input_tokens=1, output_tokens=1)
+    llm = Two([])
+    r = fit.fit(db, pid, qid, llm)
+    assert len(llm.prompts) == 2 and r["after"] <= 25
+    _limit(db, qid, 5)
+    with pytest.raises(LLMError):
+        fit.fit(db, pid, qid, FitLLM([{"no": 99, "to": "x"}]))
