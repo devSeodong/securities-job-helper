@@ -241,7 +241,7 @@ def test_build_fills_school_details_from_source_paragraphs(db):
                        "고객 데이터를 엑셀로 정리했어요", "지원서 작성 안내"])
     llm = LedgerLLM()
     resume.build(db, llm)
-    assert len(llm.prompts) == 1                                     # 문단을 한 번에. 이력서용 AI 를 따로 안 부른다
+    assert len([x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]) == 1   # 문단을 한 번에. 이력서용 AI 를 따로 안 부른다
     p = llm.prompts[0]
     assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" in p
     assert "- 연락처:" not in p and "- 주소:" not in p               # 연락처 칸은 묻지도 않는다

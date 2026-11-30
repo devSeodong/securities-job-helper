@@ -1,0 +1,262 @@
+"""장부 점검: 이미 정리된 장부를 문단부터 다시 읽지 않고, 경험 카드와 줄 목록만 보고 빠진 줄·겹친 카드를 찾는다.
+
+- 빠진 줄: 상을 받은 경험인데 「수상」 줄이 없다, 수료한 교육인데 「교육이수」 줄이 없다 … → 칸 줄을 더한다.
+- 겹친 카드: 같은 경험이 카드 두 개로 나뉘었다(파일마다 따로 만들어짐) → 하나로 합친다(근거·칸·질문을 옮김).
+카드 글(가린 글)과 줄 이름만 보낸다. 입력이 같으면 다시 부르지 않는다(설정 ledger.audit). 프롬프트를 바꾸면 VERSION 을 올린다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+
+from app.db.settings import get_setting, set_setting
+from app.services.ledger import items as ledger_items
+from app.services.llm.client import complete_json, pick_provider
+
+VERSION = "audit-v1"
+CARDS_PER_CALL = 40
+SAME_MIN = 0.3   # 합칠 두 카드 제목의 두 글자 조각 겹침(엉뚱한 카드를 합치지 않게)
+
+PROMPT = """너는 취업 준비생의 「장부」를 점검하는 담당이야. 장부는 이 사람의 이력·경험 전부를 이력서 표준표에 정리한 기록이야.
+아래 「경험 카드」(E번호, [대표 묶음])와 「칸 줄」(R번호)을 보고 두 가지를 찾아.
+
+1. 빠진 줄: 경험 카드에 나온 사실인데 이력서 표준표의 다른 묶음에 줄이 없는 것. 「묶음과 칸」의 모든 대분류를 하나씩 대 봐.
+   - 상을 받았으면(최우수상·대상·우수상·장려상·입상·선정 …) 「수상」 줄(상훈명·대회명·주최기관·수상일·수상등급).
+   - 수료·이수한 교육·부트캠프·국비교육이면 「교육이수」 등 교육 묶음, 딴 자격이면 「자격증」, 어학 성적이면 「공인외국어시험」.
+   - 숫자로 된 성과면 「핵심성과」, 인턴·직장 경험의 업무면 「주요업무」, 쓴 언어·도구면 「프로그래밍 언어」·「기술스택」·「OA 활용능력」 등.
+   - 결과물(서비스·앱·GitHub·블로그·포트폴리오·논문·특허)이 있으면 그 묶음, 해외에 다녀왔으면 「해외경험」 등, 봉사면 「봉사활동」.
+   - 학교·회사·기관 이름이 나오는데 학력·경력 줄이 없으면 그 줄도.
+   - 이미 같은 내용의 R 줄이 있으면 빼. 카드에 없는 사실은 지어내지 마. 모르는 칸은 비워 둬.
+2. 겹친 카드: 같은 경험(같은 대회·같은 회사·같은 프로젝트)이 카드 두 개 이상으로 나뉜 것. 비슷하기만 한 다른 경험은 넣지 마.
+
+묶음과 칸
+{catalog}
+
+경험 카드
+{cards}
+
+다른 경험 카드(제목만, 겹친 카드를 찾을 때만 써)
+{others}
+
+칸 줄
+{rows}
+
+답은 JSON 하나만: {{"rows": [{{"from": "E3", "section": "수상", "fields": {{"상훈명": "", "대회명": "", "수상일": "", "수상등급": ""}}}}],
+ "same": [["E3", "E9"]]}}"""
+
+
+def _cards(conn: sqlite3.Connection) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT id, title, period, role, result, metrics FROM experiences WHERE status != 'removed' ORDER BY id"):
+        bits = [r["title"]] + [str(r[k])[:200].replace("\n", " ") for k in ("period", "role", "result", "metrics") if r[k]]
+        out.append({"id": r["id"], "line": f"E{r['id']} [{ledger_items.section_of(conn, r['id']) or '묶음 없음'}] " + " | ".join(bits)})
+    return out
+
+
+def _rows_text(conn) -> str:
+    return "\n".join(f"R{r['id']} [{r['section']}] " + " | ".join(f"{k}: {v}" for k, v in r["data"].items() if v)[:160]
+                     for r in ledger_items.summary_rows(conn)) or "(없음)"
+
+
+def _chunks(conn) -> list[list[dict]]:
+    cards = _cards(conn)
+    return [cards[i:i + CARDS_PER_CALL] for i in range(0, len(cards), CARDS_PER_CALL)]
+
+
+def input_hash(conn) -> str:
+    h = hashlib.sha256(VERSION.encode())
+    for c in _cards(conn):
+        h.update(c["line"].encode())
+    return h.hexdigest()[:16]
+
+
+def needed(conn) -> bool:
+    return bool(_cards(conn)) and get_setting(conn, "ledger.audit") != input_hash(conn)
+
+
+def calls(conn) -> int:
+    return len(_chunks(conn)) if needed(conn) else 0
+
+
+def run(conn: sqlite3.Connection, provider=None, force: bool = False) -> dict:
+    """빠진 줄을 더하고 겹친 카드를 합친다. {"rows": 더한 줄 수, "merged": 합친 카드 수}"""
+    out = {"rows": 0, "merged": 0}
+    if not force and not needed(conn):
+        return out
+    from app.services.ledger.prompt import catalog_text
+    provider = provider or pick_provider(conn, "ledger")
+    pairs: list[tuple[int, int]] = []
+    titles = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM experiences WHERE status != 'removed'")}
+    for chunk in _chunks(conn):
+        ids = {c["id"] for c in chunk}
+        others = "\n".join(f"E{i} {t}" for i, t in titles.items() if i not in ids) or "(없음)"
+        data = complete_json(conn, provider, "ledger_audit", VERSION, PROMPT.format(
+            catalog=catalog_text(), cards="\n".join(c["line"] for c in chunk), others=others, rows=_rows_text(conn)))
+        if not isinstance(data, dict):
+            continue
+        for r in data.get("rows") or []:
+            if not isinstance(r, dict) or not isinstance(r.get("fields"), dict):
+                continue
+            src = _eid(r.get("from"), ids)
+            rid = ledger_items.add(conn, str(r.get("section") or "").strip(), r["fields"])
+            if rid:
+                out["rows"] += 1
+                if src:   # 그 카드의 근거 문단을 이 줄의 근거로도
+                    conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) "
+                                 "SELECT ?, text_hash FROM experience_sources WHERE experience_id = ?", (rid, src))
+        for grp in data.get("same") or []:
+            got = [i for i in (_eid(x, set(titles)) for x in grp) if i] if isinstance(grp, list) else []
+            pairs += [(got[0], g) for g in got[1:]]
+        conn.commit()
+    for keep, drop in pairs:
+        if merge(conn, keep, drop):
+            out["merged"] += 1
+    ledger_items.dedupe(conn)
+    ledger_items.place_orphans(conn)
+    set_setting(conn, "ledger.audit", input_hash(conn))
+    conn.commit()
+    return out
+
+
+# ---------------------------------------------------------------- 「이력 아님」 문단 다시 보기
+
+RECHECK_VERSION = "recheck-v1"
+RECHECK_CHARS = 20000   # 한 번에 보내는 글자
+HEAD = 180              # 문단마다 앞부분(장부 AI 가 이미 전체를 한 번 읽었다. 두 번째 눈으로 고르기만)
+RECHECK = """아래는 취업 준비생 자료 중 장부 정리 담당이 「이 사람의 이력이 아님」으로 둔 문단과 그 이유야(앞부분만).
+이 사람 자신의 이력·경험(학력·경력·인턴·아르바이트·활동·동아리·프로젝트·수상·자격·어학·교육·기술·봉사·해외·성과 …)이
+조금이라도 담긴 문단 번호만 골라. 회사 소개·공고·안내문·빈 양식·남의 이야기는 고르지 마. 애매하면 골라.
+답은 JSON 하나만: {{"back": ["p3", "p17"]}}
+
+{body}"""
+
+
+def _none_paras(conn) -> list[tuple[str, str, str]]:
+    return [(r[0], (r[1] or "").strip(), r[2] or "") for r in conn.execute(
+        """SELECT v.text_hash, MIN(c.text_clean), v.reason FROM para_verdicts v
+             JOIN chunks c ON c.text_hash = v.text_hash JOIN source_files f ON f.id = c.file_id
+            WHERE v.verdict = 'none' AND f.dup_of_id IS NULL AND f.skip = 0
+              AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))
+            GROUP BY v.text_hash ORDER BY MIN(c.id)""")]
+
+
+def _recheck_todo(conn) -> list[list[tuple[str, str, str]]]:
+    done = set(get_setting(conn, "ledger.rechecked") or [])
+    todo = [p for p in _none_paras(conn) if p[0] not in done and p[1]]
+    out, cur, size = [], [], 0
+    for p in todo:
+        n = min(len(p[1]), HEAD) + len(p[2]) + 20
+        if cur and size + n > RECHECK_CHARS:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += n
+    return out + ([cur] if cur else [])
+
+
+def recheck_calls(conn) -> int:
+    return len(_recheck_todo(conn))
+
+
+def recheck(conn: sqlite3.Connection, provider=None) -> int:
+    """「이력 아님」 문단을 두 번째로 본다. 이력이 담겼다고 고른 문단은 판정을 지워 장부 AI 가 다시 읽게 한다.
+    다시 볼 문단 수를 돌려준다. 한 번 본 문단은 다시 묻지 않는다(설정 ledger.rechecked)."""
+    batches = _recheck_todo(conn)
+    if not batches:
+        return 0
+    provider = provider or pick_provider(conn, "ledger")
+    done = set(get_setting(conn, "ledger.rechecked") or [])
+    back = 0
+    for batch in batches:
+        refs = {f"p{i}": p for i, p in enumerate(batch, 1)}
+        body = "\n".join(f"[{k}] ({p[2][:40]}) {p[1][:HEAD]}".replace("\r", " ") for k, p in refs.items())
+        data = complete_json(conn, provider, "ledger_recheck", RECHECK_VERSION, RECHECK.format(body=body))
+        for k in (data or {}).get("back") or [] if isinstance(data, dict) else []:
+            p = refs.get(str(k).strip())
+            if p:
+                conn.execute("DELETE FROM para_verdicts WHERE text_hash = ?", (p[0],))
+                back += 1
+        done |= {p[0] for p in batch}
+        set_setting(conn, "ledger.rechecked", sorted(done))
+        conn.commit()
+    return back
+
+
+def finish(conn: sqlite3.Connection, provider=None) -> dict:
+    """장부 갱신 뒤 마무리: 「이력 아님」 문단을 두 번째로 보고(되돌린 문단은 장부 AI 가 다시 읽음) → 빠진 줄·겹친 카드 점검.
+    입력이 같으면 AI 를 다시 부르지 않는다."""
+    from app.services.ledger.update import update_ledger
+    out = {"back": recheck(conn, provider), "rows": 0, "merged": 0}
+    if out["back"]:
+        update_ledger(conn, provider)
+    out |= run(conn, provider)
+    return out
+
+
+def pending_calls(conn) -> int:
+    return recheck_calls(conn) + calls(conn)
+
+
+def _eid(v, ids: set[int]) -> int | None:
+    s = str(v or "").strip().upper()
+    return int(s[1:]) if s[:1] == "E" and s[1:].isdigit() and int(s[1:]) in ids else None
+
+
+def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
+    """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다."""
+    from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _grams, _rebuild_card
+    if keep == drop:
+        return False
+    a = conn.execute("SELECT * FROM experiences WHERE id = ?", (keep,)).fetchone()
+    b = conn.execute("SELECT * FROM experiences WHERE id = ?", (drop,)).fetchone()
+    if a is None or b is None:
+        return False
+    ga, gb = _grams(a["title"] or ""), _grams(b["title"] or "")
+    if not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN:
+        return False
+    sets = {}
+    for k in CARD_FIELDS:
+        if b[k] and not a[k]:
+            sets[k] = b[k]
+        elif b[k] and k in APPEND_FIELDS:
+            sets[k] = _append(a[k], b[k])
+    if b["extra"]:
+        sets["extra"] = _append(a["extra"], b["extra"])
+    sets["tags_json"] = json.dumps(list(dict.fromkeys(json.loads(a["tags_json"] or "[]") + json.loads(b["tags_json"] or "[]"))),
+                                   ensure_ascii=False)
+    sets["missing_json"] = json.dumps(list(dict.fromkeys(json.loads(a["missing_json"] or "[]") + json.loads(b["missing_json"] or "[]"))),
+                                      ensure_ascii=False)
+    if not a["category"] and b["category"]:
+        sets["category"] = b["category"]
+    conn.execute(f"UPDATE experiences SET {', '.join(f'{k} = ?' for k in sets)}, updated_at = datetime('now') WHERE id = ?",
+                 (*sets.values(), keep))
+    conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) "
+                 "SELECT ?, text_hash FROM experience_sources WHERE experience_id = ?", (keep, drop))
+    conn.execute("UPDATE para_verdicts SET experience_id = ? WHERE experience_id = ?", (keep, drop))
+    conn.execute("UPDATE experience_conflicts SET experience_id = ? WHERE experience_id = ?", (keep, drop))
+    conn.execute("UPDATE OR IGNORE questions SET origin_id = ? WHERE origin = 'experience' AND origin_id = ?", (keep, drop))
+    conn.execute("DELETE FROM questions WHERE origin = 'experience' AND origin_id = ?", (drop,))
+    conn.execute("UPDATE essay_gaps SET experience_id = ? WHERE experience_id = ?", (keep, drop))
+    for table in ("essay_plans", "essay_answers"):
+        for r in conn.execute(f"SELECT rowid, experience_ids_json FROM {table} WHERE experience_ids_json LIKE ?", (f"%{drop}%",)).fetchall():
+            ids = json.loads(r[1] or "[]")
+            if drop in ids:
+                new = list(dict.fromkeys(keep if i == drop else i for i in ids))
+                conn.execute(f"UPDATE {table} SET experience_ids_json = ? WHERE rowid = ?", (json.dumps(new), r[0]))
+    # 줄: 동생이 고친 줄·지운 줄은 남는 카드로 옮기고, AI 줄은 남는 카드 줄의 빈 칸만 채운 뒤 지운다
+    keep_row = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (keep,)).fetchone()
+    for r in conn.execute("SELECT id, source, data_json FROM resume_items WHERE exp_id = ?", (drop,)).fetchall():
+        if r["source"] in ("user", "hidden") or keep_row is None:
+            conn.execute("UPDATE resume_items SET exp_id = ? WHERE id = ?", (keep, r["id"]))
+            keep_row = keep_row or r
+        else:
+            ledger_items.fill(conn, keep_row["id"], json.loads(r["data_json"] or "{}"))
+            conn.execute("UPDATE OR IGNORE item_sources SET item_id = ? WHERE item_id = ?", (keep_row["id"], r["id"]))
+            conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
+            conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
+    conn.execute("DELETE FROM experience_digests WHERE experience_id = ?", (keep,))   # 요약은 다시 정리
+    conn.execute("DELETE FROM experiences WHERE id = ?", (drop,))
+    _rebuild_card(conn, keep)
+    return True

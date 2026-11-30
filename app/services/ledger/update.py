@@ -212,6 +212,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
 
     # 1) 새 줄: 이야기가 있으면 경험 카드 + 그 줄, 없으면 칸 줄만
     new_refs: dict[str, tuple[int | None, int | None]] = {}   # N1 → (경험 id, 줄 id)
+    extra_rows: dict[str, list[int]] = {}                     # N1/E3 → 같은 경험의 다른 묶음 줄(수상·성과 …)
     for card in data.get("new") or []:
         if not isinstance(card, dict):
             continue
@@ -242,6 +243,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
         if exp_id or item_id:
             new_refs[ref] = (exp_id, item_id)
             summary.items += 1
+            extra_rows[ref] = _extra_rows(conn, card.get("rows"), summary)
 
     def resolve(ref) -> tuple[int | None, int | None] | None:
         """E3 → (3, 그 줄), R5 → (None, 5), N1 → 새 줄. 알 수 없는 번호면 -1(다시 보낸다). null 이면 None."""
@@ -262,6 +264,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
 
     # 2) 문단 판정: 어느 줄(경험 카드·칸 줄)의 근거인지
     answered: set[str] = set()
+    para_to: dict[str, list[str]] = {}   # E3/N1 → 그 줄의 근거 문단(같은 경험의 다른 묶음 줄에도 근거로 잇는다)
     for item in data.get("paragraphs") or []:
         if not isinstance(item, dict) or item.get("p") not in by_ref or item["p"] in answered:
             continue
@@ -281,6 +284,7 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
             for t in [target] + [resolve(x) for x in (item.get("also") or []) if isinstance(item.get("also"), list)]:
                 if t and t != (-1, -1) and t[1]:
                     ledger_items.link(conn, t[1], h)
+            para_to.setdefault(str(item.get("to", item.get("exp")) or "").strip(), []).append(h)
             summary.evidence += 1
         summary.classified += 1
 
@@ -309,6 +313,8 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
         section = _clean(up.get("section"))
         if fields or section:
             _story_section(conn, exp_id, section, fields)
+        extra_rows.setdefault(str(up.get("to", up.get("exp")) or "").strip(), []).extend(
+            _extra_rows(conn, up.get("rows"), summary))
         row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
         for k, v in (up.get("add") or {}).items() if isinstance(up.get("add"), dict) else []:
             v = _clean(v)
@@ -331,11 +337,28 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
                                                    _clean(c.get("new")), h)
         summary.touched.add(exp_id)
 
+    for ref, rids in extra_rows.items():
+        for rid in rids:
+            for h in para_to.get(ref, []):
+                ledger_items.link(conn, rid, h)
     for exp_id in summary.touched:
         _rebuild_card(conn, exp_id)
     ledger_items.dedupe(conn)          # 같은 칸 줄(자바가 여러 번 …)은 하나로
     ledger_items.place_orphans(conn)   # 줄 없는 경험 카드는 추가 경험으로(누락 0)
     ledger_items.sync_categories(conn)
+
+
+def _extra_rows(conn, rows, summary: LedgerSummary) -> list[int]:
+    """경험 하나의 다른 묶음 줄(수상·핵심성과·교육이수 …). 이야기 없이 칸만, 같은 줄이 있으면 빈 칸만 채운다."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or _clean(r.get("section")) not in ledger_items.SECTIONS:
+            continue
+        fields = r.get("fields") if isinstance(r.get("fields"), dict) else {}
+        if rid := ledger_items.add(conn, _clean(r.get("section")), fields):
+            out.append(rid)
+            summary.items += 1
+    return out
 
 
 def _story_section(conn, exp_id: int, section: str, fields: dict) -> None:

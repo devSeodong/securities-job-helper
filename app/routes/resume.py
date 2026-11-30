@@ -39,9 +39,10 @@ def resume_page(request: Request):
 
 def _calls(conn) -> int:
     """「장부 새로 정리」가 부를 AI 횟수 어림."""
+    from app.services.ledger import audit
     from app.services.ledger import update as ledger
     if resume.built(conn):
-        return len(ledger.batches(ledger.pending_paragraphs(conn)))
+        return len(ledger.batches(ledger.pending_paragraphs(conn))) + audit.pending_calls(conn)
     total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
                          "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
     return max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
