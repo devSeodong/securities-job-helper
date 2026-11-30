@@ -283,3 +283,19 @@ def test_every_story_card_has_a_resume_row(db, tmp_path):
     assert place_orphans(db) == 1
     assert resume.coverage(db)["missing"] == []
     assert resume.items(db)["추가 경험"][0]["경험명"] == "혼자 만든 계산기"
+
+
+def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
+    """폴더 감시와 버튼이 동시에 장부를 돌려도 같은 문단을 두 번 보내지 않는다."""
+    import threading
+
+    from app.db import connect
+    read_folder(db, setup_folder(tmp_path))
+    llm = FakeLLM()
+    other = connect(paths.db_path)
+    t = threading.Thread(target=update_ledger, args=(other, llm))
+    t.start()
+    update_ledger(db, llm)
+    t.join()
+    other.close()
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts) == 1
