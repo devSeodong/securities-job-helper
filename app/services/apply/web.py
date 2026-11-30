@@ -231,6 +231,10 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         mine = answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))
+        if not v and not mine and (gone := _not_in_history(res_items, key)):
+            row.update(status="none", why=gone)   # 대학원·경력 3 처럼 장부에 그 줄이 없는 묶음: 채우지도 묻지도 않는다
+            rows.append(row)
+            continue
         if v:
             row.update(value=_fit(f, v, key), status="ready", why="")
         elif mine:
@@ -249,6 +253,24 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     return rows
 
 
+def _not_in_history(res_items: dict, key: str | None) -> str:
+    """장부가 읽는 이력 묶음(학력·경력·자격 …)에 그 번째 줄이 없으면 까닭. 직접 적는 묶음(희망 조건 …)은 묻는다."""
+    from app.services.profile import resume
+    if not key or not key.startswith("r."):
+        return ""
+    try:
+        sec, n, _ = resume._split_key(key)
+    except (ValueError, KeyError):
+        return ""
+    meta = resume.SECTIONS.get(sec)
+    if not meta or meta.how != "ai":
+        return ""
+    have = len([x for x in res_items.get(sec, []) if x.get("_source") != "hidden"])
+    if n <= have:
+        return ""
+    return f"내 이력에 {sec}이 없어요" if not have else f"내 이력의 {sec}은 {have}개예요"
+
+
 SENSITIVE_RE = re.compile(r"비밀|password|주민|외국인\s*등록|계좌|카드\s*번호|인증\s*번호|보안\s*문자", re.I)
 
 
@@ -265,7 +287,7 @@ CONTACT_KEYS = ("name", "phone", "email", "birth")
 
 
 def summary(rows: list[dict]) -> dict:
-    c = {"ready": 0, "ask": 0, "skip": 0, "filled": 0}
+    c = {"ready": 0, "ask": 0, "skip": 0, "filled": 0, "none": 0}
     for r in rows:
         c[r["status"]] = c.get(r["status"], 0) + 1
     return c

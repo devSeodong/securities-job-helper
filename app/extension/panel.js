@@ -143,7 +143,7 @@ function tip(r) {
 function build() {
   st.steps = [];
   for (const r of st.rows) {
-    if (r.status === "filled" || r.why === "이름표가 없는 칸이에요") continue;
+    if (r.status === "filled" || r.status === "none" || r.why === "이름표가 없는 칸이에요") continue;   // none: 내 이력에 없는 묶음(대학원 …)
     if (r.status === "ready") {
       const last = st.steps[st.steps.length - 1];
       if (last && last.who === "app") last.rows.push(r); else st.steps.push({ who: "app", rows: [r] });
