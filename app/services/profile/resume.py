@@ -187,7 +187,7 @@ def _card_id(v, ids: set[int]) -> int | None:
 
 def build(conn: sqlite3.Connection, provider=None) -> str:
     """경험 카드를 표준표로 나눠 담는다. 같은 카드면 캐시로 AI 를 다시 부르지 않는다."""
-    refresh_auto(conn)
+    refresh_auto(conn)   # 여기서 commit 한다. AI 를 부르는 몇 분 동안 쓰기 잠금을 쥐지 않게 쓰기는 맨 끝에 한 번에
     rows = _cards(conn)
     if not rows:
         return "경험 카드가 아직 없어요. 「내 경험」에서 경험 장부를 먼저 만들어 주세요."
@@ -204,6 +204,7 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
                 by_group[g].append(cid)
     placed: set[int] = set()
     n = 0
+    results: list[tuple[str, list[dict]]] = []
     for g in groups:
         secs = sections_of(g)
         got: dict[str, list[dict]] = {s.key: [] for s in secs}
@@ -224,9 +225,10 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
                         got[sec].append(row | {"_exp": exp})
                         if exp:
                             placed.add(exp)
-        for sec, lst in got.items():
-            _replace(conn, sec, "ai", lst)
-            n += len(lst)
+        results += got.items()
+        n += sum(len(lst) for lst in got.values())
+    for sec, lst in results:
+        _replace(conn, sec, "ai", lst)
     # 어느 묶음에도 안 들어간 카드는 추가 경험으로(누락 0). 동생이 고친 줄에 이미 있는 카드도 들어간 것으로 본다
     placed |= {r[0] for r in conn.execute("SELECT DISTINCT exp_id FROM resume_items WHERE exp_id IS NOT NULL "
                                           "AND source IN ('user', 'hidden')")}

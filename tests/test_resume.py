@@ -192,3 +192,26 @@ def test_search_popup_is_opened_and_picked(page, tmp_path):  # noqa: F811
     # 「투자」는 결과가 여럿이고 똑같은 게 없어 고르지 않는다
     assert page.evaluate("([s]) => window.__sjh.pick(s, '투자')", [lic["sjh"]]) == "many"
     assert page.evaluate("() => document.getElementById('lic').value") == ""
+
+
+def test_build_does_not_hold_write_lock_while_ai_runs(db, paths):
+    """AI 를 기다리는 동안 다른 연결(이력서 화면)이 쓸 수 있어야 한다(「database is locked」)."""
+    import sqlite3
+    _cards(db)
+    seen = []
+
+    class LockCheck(ResumeLLM):
+        def run(self, prompt):
+            other = sqlite3.connect(paths.db_path, timeout=0)
+            try:
+                other.execute("DELETE FROM resume_items WHERE section = '취미'")
+                other.commit()
+                seen.append("ok")
+            except sqlite3.OperationalError as e:
+                seen.append(str(e))
+            finally:
+                other.close()
+            return super().run(prompt)
+
+    resume.build(db, provider=LockCheck())
+    assert seen and set(seen) == {"ok"}

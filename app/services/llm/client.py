@@ -69,7 +69,8 @@ def complete_json(conn: sqlite3.Connection, provider: Provider, purpose: str, ve
     if row:
         return json.loads(row[0])
     usage.check(conn)
-
+    if conn.in_transaction:   # AI 를 기다리는 몇 분 동안 쓰기 잠금을 쥐면 다른 화면이 「database is locked」로 죽는다
+        conn.commit()
     reply = provider.run(prompt)
     _record(conn, purpose, provider, reply, key)
     try:
