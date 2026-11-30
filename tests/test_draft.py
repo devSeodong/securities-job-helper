@@ -101,10 +101,20 @@ def test_draft_pages(client, monkeypatch):
     assert "문항 2개에 쓸 경험을 나눴어요" in r.text
     q2 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
     r = client.post(f"/postings/{pid}/essays/{q2}/draft", data={"text": ""})
-    assert "빈 자리로 두고 질문을 만들었어요" in r.text and "답하러 가기 (2개)" in r.text and "근거가 약한 문장" in r.text
+    assert "빈 자리로 두고 질문을 만들었어요" in r.text and "2개 남았어요" in r.text and "근거가 약한 문장" in r.text
     assert "AI 초안</strong>" in r.text
-    r = client.get("/questions")
-    assert "가나증권 2번 문항 초안" in r.text
+    assert "가나증권 2번 문항 초안" in client.get("/questions").text      # 답변할 질문 메뉴에도 보인다
+    # 빈 자리 질문은 자소서 화면 안에서 답하고, 답한 뒤에도 자소서 화면에 머문다
+    here = f"/postings/{pid}/essays/{q2}"
+    qids = [g["question_id"] for g in essays.editor(db, int(pid), q2)["gaps"]]
+    assert f'action="/questions/{qids[0]}/answer"' in r.text and "몰라요" in r.text
+    res = client.post(f"/questions/{qids[0]}/answer", data={"text": "40명", "next": here + "#gaps"}, follow_redirects=False)
+    assert res.headers["location"] == here + "#gaps"
+    res = client.post(f"/questions/{qids[1]}/skip", data={"how": "unknown", "next": here}, follow_redirects=False)
+    assert res.headers["location"] == here
+    assert [g["status"] for g in essays.editor(db, int(pid), q2)["gaps"]] == ["answered", "unknown"]
+    res = client.post(f"/questions/{qids[0]}/answer", data={"text": "x", "next": "//evil.example"}, follow_redirects=False)
+    assert not res.headers["location"].startswith("//")
 
 
 def test_draft_uses_checked_experiences(db, posting):

@@ -69,16 +69,23 @@
   {% endif %}
 
   {% if v.gaps or (v.current and v.current.notes) %}
-  <section class="card">
-    <div class="card__head"><h2 class="card__title">초안에 필요한 답</h2>
-      {% if v.gap_status.open %}<a class="btn btn--primary btn--sm" href="/questions?q={{ (v.gaps|selectattr('status', 'equalto', 'open')|first).question_id }}">답하러 가기 ({{ v.gap_status.open }}개)</a>{% endif %}</div>
+  <section class="card" id="gaps">
+    <div class="card__head"><h2 class="card__title">초안에 필요한 답 {{ tip("여기서 바로 답하면 돼요. 경험과 이어진 답은 그 경험 카드에도 들어가요.") }}</h2>
+      {% if v.gap_status.open %}<span class="muted small">{{ v.gap_status.open }}개 남았어요</span>{% endif %}</div>
     {% if v.gap_status.answered_since and not v.gap_status.open %}<p class="toast">답이 모두 모였어요. 「AI 초안 다시 쓰기」를 누르면 빈 자리를 채워서 다시 써요.</p>
     {% elif v.gap_status.answered_since %}<p class="muted">새로 답한 {{ v.gap_status.answered_since }}개는 다시 쓸 때 들어가요.</p>{% endif %}
     {% if v.gaps %}
     <ol class="rows gaps">
       {% for g in v.gaps %}
-      <li class="item"><span class="item__body"><strong class="wrap">{{ g.ask }}</strong>
-        <small>{% if g.exp_title %}{{ g.exp_title }} 카드에 저장 · {% endif %}{{ g.why or "" }}{% if g.answer %} · 답: {{ g.answer }}{% endif %}</small></span>
+      <li class="item gap-item"><span class="item__body"><strong class="wrap">{{ g.ask }}</strong>
+        <small>{% if g.exp_title %}{{ g.exp_title }} 카드에 저장 · {% endif %}{{ g.why or "" }}{% if g.answer %} · 답: {{ g.answer }}{% endif %}</small>
+        {% if g.status == "open" and g.question_id %}
+        <form method="post" action="/questions/{{ g.question_id }}/answer" class="gap-answer">
+          <input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#gaps">
+          <textarea name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="답"></textarea>
+          <span class="gap-answer__btns"><button class="btn btn--primary btn--sm">저장</button>
+            <button class="btn btn--ghost btn--sm" formaction="/questions/{{ g.question_id }}/skip" name="how" value="unknown">몰라요</button></span>
+        </form>{% endif %}</span>
         <span class="tag {{ 'tag--orange' if g.status == 'open' else 'tag--green' if g.status == 'answered' else 'tag--gray' }}">{{ {"open": "답 기다림", "answered": "답함", "unknown": "모름"}[g.status] }}</span></li>
       {% endfor %}
     </ol>
