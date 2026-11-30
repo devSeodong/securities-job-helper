@@ -1,57 +1,75 @@
 {% extends "base.html" %}
 {% block title %}이력서 항목 · 증권사 취업 도우미{% endblock %}
+{% macro row_form(sec, r) %}
+<form class="rform" method="post" action="/resume/save">
+  <input type="hidden" name="_section" value="{{ sec.key }}">{% if r %}<input type="hidden" name="_id" value="{{ r.id }}">{% endif %}
+  {% for c in sec.cols %}<label><span>{{ c }}</span><input class="input input--sm" name="{{ c }}" value="{{ r.cells[loop.index0].value if r else '' }}"></label>{% endfor %}
+  <div class="rform__btns"><button class="btn btn--primary btn--sm" type="submit">{{ '저장' if r else '더하기' }}</button></div>
+</form>
+{% endmacro %}
 {% block content %}
 <div class="pagehead">
   <div class="pagehead__text">
     {% if lines %}
     <h1 class="headline">이력서 항목 <em class="num">{{ lines }}줄</em>을 정리했어요</h1>
-    <p class="sub">지원서·양식을 채울 때 이 값을 그대로 넣어요. 줄을 눌러 고치면 그 값이 먼저예요.</p>
     {% else %}
     <h1 class="headline">{{ page.headline }}</h1>
-    <p class="sub">{% if cards %}경험 카드 {{ cards }}개를 경력·프로젝트·수상·교육처럼 이력서 칸으로 나눠요.{% else %}「내 경험」에서 경험 장부를 먼저 만들어 주세요.{% endif %}</p>
     {% endif %}
+    <p class="sub">묶음 {{ total }}개 중 {{ filled }}개에 내용이 있어요{% if cov.cards %} · 경험 카드 {{ cov.cards }}개 중 {{ cov.inside }}개가 들어갔어요{% endif %}</p>
   </div>
   <div class="pagehead__actions">
     {% if busy("resume") %}<span class="btn btn--white is-busy" data-job="resume" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
-    {% elif cards %}<form method="post" action="/resume/build"><button class="btn {{ 'btn--primary' if stale else 'btn--white' }}" type="submit">{{ '경험 카드로 다시 정리' if built else 'AI로 정리하기' }}</button></form>{% endif %}
+    {% elif cov.cards %}<form method="post" action="/resume/build"><button class="btn {{ 'btn--primary' if stale else 'btn--white' }}" type="submit">{{ '경험 카드로 다시 정리' if built else 'AI로 정리하기' }}</button></form>{% endif %}
   </div>
 </div>
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
-{% if stale and built %}<div class="catnote"><p>경험 카드가 바뀌었어요. 다시 정리하면 새 경험이 이력서 항목에 들어가요. 내가 고친 줄은 그대로 남아요.</p></div>{% endif %}
+{% if stale and built %}<div class="catnote"><p>경험 카드가 바뀌었어요. 다시 정리하면 새 경험이 들어가요. 내가 고친 줄은 그대로 남아요.</p></div>{% endif %}
+{% if built and cov.missing %}<div class="catnote"><p>아직 이력서 항목에 없는 경험 카드 {{ cov.missing|length }}개: {% for m in cov.missing[:5] %}「{{ m.title }}」{% endfor %}{% if cov.missing|length > 5 %} 외 {{ cov.missing|length - 5 }}개{% endif %}. 다시 정리하면 「추가 경험」에 들어가요.</p></div>{% endif %}
 
-<div class="rgrid">
-{% for s in sections %}
-<section class="rsec{% if not s.rows %} is-empty{% endif %}" id="sec-{{ s.key }}">
-  <header class="rsec__head">
-    <h2>{{ s.title }}</h2>
-    <span class="rsec__n">{% if s.rows %}{{ s.rows|length }}줄{% else %}없음{% endif %}</span>
+<nav class="rjump">
+  {% for g in groups %}<a href="#g-{{ loop.index }}" class="rjump__item{% if not g.lines %} is-empty{% endif %}">{{ g.title }} <b>{{ g.lines }}</b></a>{% endfor %}
+</nav>
+
+{% for g in groups %}
+<section class="rgroup" id="g-{{ loop.index }}">
+  <header class="rgroup__head">
+    <h2>{{ g.title }}</h2>
+    <span class="sub small">{% if g.how == "user" %}직접 적어 주세요 · {% endif %}묶음 {{ g.filled|length + g.empty|length }}개 중 {{ g.filled|length }}개</span>
   </header>
-  {% for r in s.rows %}
-  <details class="rrow">
-    <summary>
-      <span class="rrow__main">{% for m in r.main %}<b>{{ m }}</b>{% endfor %}{% if not r.main %}<b class="muted">(비어 있음)</b>{% endif %}</span>
-      {% if r.empty %}<span class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</span>{% endif %}
-      {% if r.source == "user" %}<span class="chip">고침</span>{% endif %}
-    </summary>
-    <form class="rform" method="post" action="/resume/{{ s.key }}/save">
-      <input type="hidden" name="id" value="{{ r.id }}">
-      {% for c in r.cells %}<label><span>{{ c.label }}</span><input class="input input--sm" name="{{ c.col }}" value="{{ c.value }}"></label>{% endfor %}
-      <div class="rform__btns"><button class="btn btn--primary btn--sm" type="submit">저장</button></div>
-    </form>
-    <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
-      <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>
-    </form>
-  </details>
+  {% if g.filled %}
+  <div class="rgrid">
+  {% for s in g.filled %}
+  <section class="rsec">
+    <header class="rsec__head"><h3>{{ s.key }}</h3><span class="rsec__n">{{ s.rows|length }}줄</span></header>
+    {% for r in s.rows %}
+    <details class="rrow">
+      <summary>
+        <span class="rrow__main">{% for m in r.main %}<b>{{ m }}</b>{% endfor %}</span>
+        {% if r.empty %}<span class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</span>{% endif %}
+        {% if r.source == "user" %}<span class="chip">고침</span>{% endif %}
+      </summary>
+      {{ row_form(s, r) }}
+      <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
+        <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>
+      </form>
+    </details>
+    {% endfor %}
+    <details class="rrow rrow--add"><summary>+ 줄 더하기</summary>{{ row_form(s, none) }}</details>
+  </section>
   {% endfor %}
-  <details class="rrow rrow--add">
-    <summary>+ 줄 더하기</summary>
-    <form class="rform" method="post" action="/resume/{{ s.key }}/save">
-      {% for c, label in s.cols %}<label><span>{{ label }}</span><input class="input input--sm" name="{{ c }}"></label>{% endfor %}
-      <div class="rform__btns"><button class="btn btn--primary btn--sm" type="submit">더하기</button></div>
-    </form>
+  </div>
+  {% endif %}
+  {% if g.empty %}
+  <details class="rempty">
+    <summary>빈 묶음 {{ g.empty|length }}개 <span class="muted">{% for s in g.empty[:6] %}{{ s.key }}{% if not loop.last %} · {% endif %}{% endfor %}{% if g.empty|length > 6 %} …{% endif %}</span></summary>
+    <div class="rgrid">
+      {% for s in g.empty %}
+      <details class="rsec rrow--add"><summary>+ {{ s.key }}</summary>{{ row_form(s, none) }}</details>
+      {% endfor %}
+    </div>
   </details>
+  {% endif %}
 </section>
 {% endfor %}
-</div>
 {% endblock %}

@@ -103,14 +103,14 @@ def rule_map(conn: sqlite3.Connection, pid: int, fields: list[FormField]) -> dic
                 m[f.id] = f"cert.{f.row_no}.{col}"
             elif col := _lookup(LANG_COLS, base):
                 m[f.id] = f"lang.{f.row_no}.{col}"
-            elif rk := resume.key_for("", base, f.header, f.row_no):
+            elif rk := resume.key_by_label(base, f.header, f.row_no):
                 m[f.id] = rk
             continue
         if key := _lookup(RULES, base):
             if "대학원" in (f.header or "") and key in SCHOOL_KEYS:
                 continue   # 대학원 칸에 대학교 값을 넣지 않는다
             m[f.id] = HIGH_SCHOOL_KEYS.get(key, key) if _is_high_school(f.header) else key
-        elif rk := resume.key_for("", base, f.header, 1):   # 경력·수상·교육 … 은 이력서 항목에서
+        elif rk := resume.key_by_label(base, f.header, 1):   # 경력·수상·교육 … 은 이력서 항목에서
             m[f.id] = rk
     return m
 
