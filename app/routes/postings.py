@@ -213,9 +213,10 @@ def essay_plan(request: Request, pid: int):
 
 
 @router.post("/postings/{pid}/essays/{qid}/draft")
-def essay_draft(request: Request, pid: int, qid: int):
+def essay_draft(request: Request, pid: int, qid: int, exp: list[str] = Form([])):
+    picked = [int(x) for x in exp if str(x).isdigit()]   # 「쓸 경험」에서 체크한 경험
     bg.start_for(request, f"draft:{pid}:{qid}", "AI가 자소서 초안을 쓰고 있어요",
-                 lambda conn: _draft_message(draft.write_draft(conn, pid, qid)), hint="보통 30초~1분 걸려요", short="초안 쓰는 중")
+                 lambda conn: _draft_message(draft.write_draft(conn, pid, qid, exp_ids=picked)), hint="보통 30초~1분 걸려요", short="초안 쓰는 중")
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 

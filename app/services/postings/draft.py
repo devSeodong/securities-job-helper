@@ -166,18 +166,25 @@ def _notes(conn, qid: int) -> list[dict]:
         "SELECT * FROM essay_gaps WHERE essay_question_id = ? AND status IN ('answered', 'unknown') ORDER BY id", (qid,))]
 
 
-def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None) -> dict:
-    """AI 초안을 새 버전(source='ai')으로 저장하고, 빈 자리 질문을 만든다."""
+def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp_ids: list[int] | None = None) -> dict:
+    """AI 초안을 새 버전(source='ai')으로 저장하고, 빈 자리 질문을 만든다.
+
+    exp_ids: 화면 「쓸 경험」에서 체크한 경험. 있으면 그 경험으로 쓰고, 없을 때만 AI가 나눈 경험(essay_plans)을 쓴다."""
     p, card = _posting(conn, pid)
     q = conn.execute("SELECT * FROM essay_questions WHERE id = ? AND posting_id = ?", (qid, pid)).fetchone()
     if q is None:
         raise KeyError(qid)
     provider = provider or pick_provider(conn, "essay")
-    pl = plan_for(conn, qid)
-    if pl is None:
-        plan(conn, pid, provider)
-        pl = plan_for(conn, qid) or {"experience_ids": [], "reason": ""}
-    exp_ids = pl["experience_ids"]
+    picked = sorted({int(i) for i in exp_ids or []
+                     if conn.execute("SELECT 1 FROM experiences WHERE id = ?", (int(i),)).fetchone()})
+    if picked:
+        exp_ids = picked
+    else:
+        pl = plan_for(conn, qid)
+        if pl is None:
+            plan(conn, pid, provider)
+            pl = plan_for(conn, qid) or {"experience_ids": [], "reason": ""}
+        exp_ids = pl["experience_ids"]
     notes = _notes(conn, qid)
     data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes))
     if not isinstance(data, dict):

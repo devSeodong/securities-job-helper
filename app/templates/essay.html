@@ -25,7 +25,7 @@
       {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
     {% if v.rules %}<p class="muted">지킬 규칙: {{ v.rules|join(" / ") }} <a href="/postings/{{ v.posting.id }}#rules">바꾸기</a></p>{% endif %}
-    <p class="muted">AI 초안은 경험 카드와 내가 한 답에 있는 사실로만 써요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.</p>
+    <p class="muted">AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 써요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.</p>
   </section>
 
   {% set rv = v.review %}
