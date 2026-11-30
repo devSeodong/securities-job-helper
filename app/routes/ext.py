@@ -87,7 +87,9 @@ def hello(request: Request, url: str = ""):
     rows = conn.execute("SELECT id, company, title, role, deadline_at, status FROM postings "
                         "ORDER BY status IN ('submitted', 'result'), COALESCE(deadline_at, '9999'), id DESC").fetchall()
     postings = [{"id": r["id"], "label": _label(dict(r)), "deadline": (r["deadline_at"] or "")[:10]} for r in rows]
-    return {"ok": True, "app": "securities-job-helper", "postings": postings, "match": _match(conn, url)}
+    from app.routes.pages import ui_theme
+    return {"ok": True, "app": "securities-job-helper", "postings": postings, "match": _match(conn, url),
+            "theme": ui_theme(request)}
 
 
 def _public(r: dict) -> dict:

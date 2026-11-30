@@ -28,14 +28,7 @@
   --t-font: "Gowun Dodum", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;   /* 앱에 넣은 글꼴(static/fonts) */
 }
 
-/* 어두운 화면: 설정 「어둡게」, 또는 「컴퓨터 설정 따라」 + 컴퓨터가 어두운 모드 */
-@media (prefers-color-scheme: dark) { :root[data-theme="system"] { color-scheme: dark;
-  --t-blue: #5b93ff; --t-blue-weak: #17233a;
-  --t-red: #ff6b75; --t-red-weak: #3a1a1e; --t-orange: #ffad33; --t-orange-weak: #3a2a10; --t-orange-ink: #ffb84d;
-  --t-green: #2fd08c; --t-green-weak: #10291e;
-  --t-gray900: #eceff3; --t-gray700: #c3c9d2; --t-gray600: #9aa3ae; --t-gray500: #7b8490; --t-gray400: #5d6570;
-  --t-gray200: #2b3139; --t-gray100: #0f1216; --t-gray50: #1c2128; --t-white: #161a1f;
-  --t-ink: #eceff3; --t-on-ink: #12151a; --t-shadow: rgba(0, 0, 0, .5); } }
+/* 어두운 화면: 앱 설정 「어둡게」(브라우저·컴퓨터 설정은 따르지 않는다) */
 :root[data-theme="dark"] { color-scheme: dark;
   --t-blue: #5b93ff; --t-blue-weak: #17233a;
   --t-red: #ff6b75; --t-red-weak: #3a1a1e; --t-orange: #ffad33; --t-orange-weak: #3a2a10; --t-orange-ink: #ffb84d;
@@ -973,3 +966,9 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .xsum--wide .xstat > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xsum--wide .xstat--wide { grid-column: span 2; }
 @media (max-width: 720px) { .xsum--wide .xstat--wide { grid-column: auto; } .xsum--wide .xstat > * { white-space: normal; } }
+
+/* 위 메뉴의 밝기 버튼(앱 설정 ui.theme 을 바꾼다) */
+.nav__theme { margin-right: -20px; }
+.nav__themebtn { width: 34px; height: 34px; border: 1px solid var(--t-gray200); border-radius: 50%; background: var(--t-white);
+  color: var(--t-gray700); font-size: 16px; line-height: 1; cursor: pointer; }
+.nav__themebtn:hover { color: var(--t-gray900); border-color: var(--t-gray400); }

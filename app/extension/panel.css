@@ -1,9 +1,16 @@
 :root {
   --blue: #3182f6; --blue-weak: #e8f3ff; --orange: #ff8a00; --orange-weak: #fff3e0;
   --grey-50: #f9fafb; --grey-100: #f2f4f6; --grey-200: #e5e8eb; --grey-500: #8b95a1; --grey-700: #4e5968; --grey-900: #191f28;
+  --white: #fff; --orange-ink: #a65a00; --shadow: rgba(0,0,0,.08);
+}
+/* 어두운 화면: 앱 설정 「어둡게」를 따른다(/ext/hello 의 theme). 브라우저 설정은 따르지 않는다 */
+:root[data-theme="dark"] { color-scheme: dark;
+  --blue: #5b93ff; --blue-weak: #17233a; --orange: #ffad33; --orange-weak: #3a2a10;
+  --grey-50: #1c2128; --grey-100: #0f1216; --grey-200: #2b3139; --grey-500: #7b8490; --grey-700: #c3c9d2; --grey-900: #eceff3;
+  --white: #161a1f; --orange-ink: #ffb84d; --shadow: rgba(0,0,0,.5);
 }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 12px 14px 24px; font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: var(--grey-900); background: #fff; }
+body { margin: 0; padding: 12px 14px 24px; font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: var(--grey-900); background: var(--white); }
 button { font: inherit; cursor: pointer; }
 .tab { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--grey-100); }
 .tab img { margin-top: 18px; }
@@ -11,12 +18,12 @@ button { font: inherit; cursor: pointer; }
 .tab__text small { color: var(--grey-500); font-size: 11px; }
 .tab__text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab__text span { color: var(--grey-500); font-size: 12px; }
-.banner { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--orange-weak); color: #a65a00; font-size: 13px; }
+.banner { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--orange-weak); color: var(--orange-ink); font-size: 13px; }
 .seg { display: flex; margin: 14px 0 12px; padding: 3px; border-radius: 10px; background: var(--grey-100); }
 .seg__btn { flex: 1; border: 0; padding: 7px 0; border-radius: 8px; background: none; color: var(--grey-700); font-weight: 600; }
-.seg__btn.is-on { background: #fff; color: var(--grey-900); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.seg__btn.is-on { background: var(--white); color: var(--grey-900); box-shadow: 0 1px 3px var(--shadow); }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; color: var(--grey-700); }
-select { padding: 9px 10px; border: 1px solid var(--grey-200); border-radius: 10px; font: inherit; background: #fff; }
+select { padding: 9px 10px; border: 1px solid var(--grey-200); border-radius: 10px; font: inherit; background: var(--white); color: var(--grey-900); }
 .btn { width: 100%; border: 0; padding: 11px 12px; border-radius: 12px; font-weight: 700; }
 .btn--primary { background: var(--blue); color: #fff; }
 .btn--weak { background: var(--blue-weak); color: var(--blue); }
@@ -28,7 +35,7 @@ select { padding: 9px 10px; border: 1px solid var(--grey-200); border-radius: 10
 .muted { color: var(--grey-500); font-size: 12px; }
 .sites__title { margin: 18px 0 8px; font-size: 13px; color: var(--grey-700); }
 .sites { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.sites button { border: 1px solid var(--grey-200, #e5e8eb); background: #fff; border-radius: 10px; padding: 8px 4px; font-size: 12px; font-weight: 600; color: var(--grey-700); cursor: pointer; }
+.sites button { border: 1px solid var(--grey-200); background: var(--white); border-radius: 10px; padding: 8px 4px; font-size: 12px; font-weight: 600; color: var(--grey-700); cursor: pointer; }
 .sites button:hover { border-color: var(--blue); color: var(--blue); }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .stats div { display: flex; flex-direction: column; align-items: center; padding: 10px 0; border-radius: 12px; background: var(--grey-50); }
