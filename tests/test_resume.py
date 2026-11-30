@@ -144,15 +144,19 @@ def test_web_plan_uses_resume_items(db):
             "options": ["선택", "상", "중", "하"], "section": "외국어"},
            {"sjh": "h", "label": "자격증명", "type": "text", "name": "license[0].name", "section": "자격증", "search": "자격증검색"},
            {"sjh": "i", "label": "근무처", "type": "text", "name": "", "section": "경력 사항"},
-           {"sjh": "j", "label": "근무처", "type": "text", "name": "", "section": "경력 사항"}]
+           {"sjh": "j", "label": "근무처", "type": "text", "name": "", "section": "경력 사항"},
+           {"sjh": "k", "label": "학교명", "type": "text", "name": "graduateSchool[0].name", "section": "학력 > 대학원"},
+           {"sjh": "l", "label": "희망연봉", "type": "text", "name": "", "section": "희망근무조건"}]
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 5, web.fields_from(raw), use_ai=False)}
     assert rows["a"]["value"] == "가나데이터" and rows["a"]["key_label"] == "직장경력 1 회사명"
     assert rows["b"]["value"] == "2024.01" and rows["c"]["value"] == "2024.06.01"
     assert rows["d"]["value"] == "퇴사"
-    assert rows["e"]["status"] == "ask" and "직장경력 2 회사명" in rows["e"]["why"]
+    assert rows["e"]["status"] == "none" and "직장경력은 1개" in rows["e"]["why"]   # 장부에 없는 두 번째 경력은 묻지 않는다
     assert rows["f"]["value"] == "투자 아이디어 공모전 우수상"
     assert rows["g"]["value"] == "중"
-    assert rows["h"]["status"] == "ask" and rows["h"]["f"]["search"] == "자격증검색"
+    assert rows["h"]["status"] == "none" and rows["h"]["f"]["search"] == "자격증검색"
+    assert rows["k"]["status"] == "none" and "대학원" in rows["k"]["why"]           # 대학원 이력이 없으면 건너뜀
+    assert rows["l"]["status"] == "ask"                                            # 직접 적는 묶음은 묻는다
     assert rows["i"]["value"] == "가나데이터" and rows["j"]["key"] == "r.직장경력.2.회사명"
 
 

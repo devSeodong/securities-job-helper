@@ -18,6 +18,8 @@ const searchBtn = (el) => {
   }
   return null;
 };
+const inlineSearch = (el) => el.tagName === "INPUT" && !el.readOnly
+  && ((el.type || "").toLowerCase() === "search" || /검색|search/i.test(el.getAttribute("placeholder") || ""));
 const dist = (a, b) => { const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return Math.abs(r.top - q.top) * 3 + Math.abs(r.right - q.left); };
 
 S.scan = (base) => {
@@ -100,6 +102,8 @@ S.scan = (base) => {
     // 꺼진 칸(disabled)도 읽는다: 「졸업 구분」 같은 앞 칸을 골라야 켜지는 화면이 많다(학교 칸). 앱이 앞 칸부터 넣으면 켜진다
     const sbtn = el.readOnly && type !== "password" ? searchBtn(el) : null;
     if (el.readOnly && !sbtn) continue;
+    // 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸(「학교검색」 「키워드 입력 후 Enter로 검색」)
+    const inline = !sbtn && inlineSearch(el);
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
     if (type === "radio" && el.name && radios[el.name]) {
       radios[el.name].options.push(own(el) || el.value);
@@ -124,6 +128,11 @@ S.scan = (base) => {
     }
     if (type === "radio") { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
+    if (inline) {
+      f.search = (/검색|찾기|조회/.test(f.label) ? f.label : "검색").slice(0, 30);
+      if (/^\S{1,10}(검색|찾기|조회)$/.test(f.label) || !f.label) f.label = (f.label.replace(/(검색|찾기|조회)$/, "") || around(el)).slice(0, 300);
+      el.setAttribute("data-sjh-search", "inline");
+    }
     out.push(f);
   }
   return out;
@@ -153,7 +162,8 @@ S.fill = (items) => {
         continue;
       }
       if (type === "radio") {
-        const hit = [...els].find((r) => { const l = norm((r.labels && r.labels[0] && r.labels[0].innerText) || r.value); return l === v || (v && l && (l.includes(v) || v.includes(l))); });
+        const opts = [...els].map((r) => [r, norm(optText(r))]);
+        const hit = (opts.find(([, l]) => l === v) || opts.find(([, l]) => v && l && (l.includes(v) || v.includes(l))) || [])[0];
         if (!hit) { res[it.sjh] = "nomatch"; continue; }
         hit.click();
         res[it.sjh] = "ok";
@@ -307,7 +317,9 @@ S.point = (sjh, msg, step, remember) => {
 
 // 앞 칸을 골라야 켜지는 칸: 이 칸보다 앞에 있는, 아직 안 고른 라디오·목록 칸(「졸업 구분」 같은)을 찾는다.
 const NONE_RE = /^(선택|작성\s*안\s*함|해당\s*없음|없음|-+)$/;
-const optText = (r) => ((r.labels && r.labels[0] && r.labels[0].innerText) || r.value || "").trim();
+const optText = (r) => ((r.labels && r.labels[0] && r.labels[0].innerText)
+  || (r.nextSibling && r.nextSibling.nodeType === 3 && r.nextSibling.textContent.trim())
+  || (r.nextElementSibling && !r.nextElementSibling.matches("input,select,textarea") && r.nextElementSibling.innerText) || r.value || "").trim();
 const answered = (c) => {
   if ((c.type || "").toLowerCase() === "radio") {
     const g = c.name ? [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(c.name)}"]`)] : [c];
@@ -355,35 +367,41 @@ S.waitOn = async (sjh, msg) => {
   return !!ok && !stop;
 };
 
-// 앱이 채울 칸: 커서를 옮기며 하나씩 넣는다.
-S.fillSteps = async (items) => {
+// 앱이 채울 칸: 커서를 옮기며 화면 순서대로 하나씩 넣는다.
+// stop(차례대로 하기): 꺼진 칸을 만났는데 그 앞에 안 고른 구분 칸(학위·졸업 구분 …)이 있으면 거기서 멈추고
+// 그 칸과 뒤 칸을 「off」·「later」로 돌려준다 → 패널이 구분 칸부터 짚고, 고르면 이어서 채운다(뒤 칸을 먼저 훑지 않는다).
+const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 60 && r.bottom <= innerHeight - 60; };
+S.fillSteps = async (items, stop) => {
   ensure();
   ring.style.display = "none";
   bubble.style.display = "none";
   target = null;
-  const res = {}, skip = new Set();
-  for (const it of items) {
-    const el = els(it.sjh)[0];
-    if (!el || skip.has(it.sjh)) continue;
-    el.scrollIntoView({ block: "center" });
-    await moveCursor(el);
-    if (el.disabled) await until(() => !el.disabled, 1500);   // 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
-    if (el.hasAttribute("data-sjh-search")) {
-      // 검색 버튼이 꺼져 있거나, 눌러도 창이 안 뜨는데 앞에 안 고른 구분 칸이 있으면 「꺼진 칸」: 앞 칸을 고른 뒤 다시
-      if (el.disabled || offBtn(searchBtn(el))) res[it.sjh] = "off";
-      else {
-        res[it.sjh] = await S.pick(it.sjh, it.value);
-        if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
-      }
-    } else Object.assign(res, S.fill([it]));
-    if (res[it.sjh] === "off" && el.hasAttribute("data-sjh-search")) {   // 학교를 못 골랐으면 같은 묶음의 뒤 칸(소재지 …)도 기다린다
-      const box = el.closest("table, fieldset, section, li, dl") || el.parentElement;
-      for (const rest of items.slice(items.indexOf(it) + 1)) {
-        const r = els(rest.sjh)[0];
-        if (r && box && box.contains(r)) { res[rest.sjh] = "off"; skip.add(rest.sjh); }
-      }
+  const res = {};
+  let changed = true;   // 바로 앞에서 라디오·목록을 골랐음(그게 뒤 칸을 켤 수 있다). 처음 칸은 동생이 막 고른 뒤일 수 있다
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], el = els(it.sjh)[0];
+    if (!el) continue;
+    const search = el.getAttribute("data-sjh-search");
+    const isOff = () => el.disabled || (search === "1" && offBtn(searchBtn(el)));
+    if (isOff() && changed) await until(() => !isOff(), 1500);   // 바로 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
+    if (isOff()) {
+      // 아직 꺼져 있음: 켜는 구분 칸이 앞에 있으면 기다릴 칸(off), 없으면 직접 할 칸(dead). 화면은 그쪽으로 옮기지 않는다
+      const gate = controller(el);
+      res[it.sjh] = gate ? "off" : "dead";
+      if (gate && stop) { for (const rest of items.slice(i + 1)) res[rest.sjh] = "later"; break; }
+      continue;
     }
-    if ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") await sleep(150);   // 고르면 다른 칸이 켜지는 화면
+    if (!inView(el)) el.scrollIntoView({ block: "center" });
+    await moveCursor(el);
+    if (search === "1") {
+      res[it.sjh] = await S.pick(it.sjh, it.value);
+      if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
+    } else if (search === "inline") res[it.sjh] = await S.pickInline(it.sjh, it.value);
+    else Object.assign(res, S.fill([it]));
+    if (res[it.sjh] === "off" && stop) { for (const rest of items.slice(i + 1)) res[rest.sjh] = "later"; break; }
+    changed = ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") && res[it.sjh] === "ok";
+    if (changed) await sleep(150);   // 고르면 다른 칸이 켜지는 화면
+    else if (res[it.sjh] === "ok" && search) changed = true;   // 학교를 고르면 소재지 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
   return res;
@@ -431,7 +449,7 @@ S.pick = async (sjh, query) => {
       const cells = row.tagName === "TR" ? [...row.cells].map((x) => nq(x.innerText)) : [nq(row.innerText)];
       if (!cells.some((x) => x.includes(q))) continue;
       seen.add(row);
-      out.push({ row, exact: cells.some((x) => x === q) });
+      out.push({ row, exact: cells.some((x) => x === q) || [...row.querySelectorAll("[title], strong, b, span")].some((x) => nq(x.title) === q || nq(x.innerText) === q) });
     }
     return out.length ? out : null;
   };
@@ -447,6 +465,49 @@ S.pick = async (sjh, query) => {
   const ok = [...pop.querySelectorAll("button, a, input[type=button]")].find((b) => visible(b) && /^(확인|선택|적용)$/.test(btnText(b)));
   if (ok && !(el.value || "").trim()) { ok.click(); await sleep(400); }
   return (el.value || "").trim() ? "ok" : "picked";
+};
+
+// 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸: 이름을 넣고 검색해서, 이름이 똑같은 결과가 하나면 고른다
+const enter = (box) => {
+  for (const t of ["keydown", "keypress", "keyup"]) {
+    const e = new KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
+    for (const k of ["keyCode", "which"]) { try { Object.defineProperty(e, k, { get: () => 13 }); } catch (x) {} }
+    box.dispatchEvent(e);
+  }
+};
+S.pickInline = async (sjh, query) => {
+  const el = els(sjh)[0];
+  if (!el || !query) return "none";
+  if (el.disabled) return "off";
+  const near = () => { let p = el.parentElement; for (let i = 0; i < 4 && p; i++, p = p.parentElement) if (p.querySelectorAll("li, tr, a, button, [role=option]").length) return p; return el.parentElement; };
+  const before = new Set([...document.querySelectorAll("li, tr, a, button, [role=option], [onclick]")].filter(visible));
+  setVal(el, query);
+  enter(el);
+  const q = nq(query);
+  const cands = () => {
+    const pool = new Set([...near().querySelectorAll("li, tr, a, button, [role=option], [onclick]")]);
+    for (const d of document.querySelectorAll(POP)) if (visible(d)) for (const c of d.querySelectorAll("li, tr, a, button, [role=option], [onclick]")) pool.add(c);
+    const seen = new Set(), out = [];
+    for (const c of pool) {
+      if (before.has(c) || c.contains(el) || !visible(c)) continue;
+      const row = c.closest("tr, li, [role=option]") || c;
+      if (seen.has(row)) continue;
+      const cells = row.tagName === "TR" ? [...row.cells].map((x) => nq(x.innerText)) : [nq(row.innerText)];
+      if (!cells.some((x) => x.includes(q))) continue;
+      seen.add(row);
+      out.push({ row, exact: cells.some((x) => x === q) || [...row.querySelectorAll("[title], strong, b, span")].some((x) => nq(x.title) === q || nq(x.innerText) === q) });
+    }
+    return out.length ? out : null;
+  };
+  const found = await until(cands, 5000);
+  if (!found) return "none";
+  const exact = found.filter((x) => x.exact);
+  const one = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  if (!one) return "many";
+  const hit = [...one.row.querySelectorAll("a, button, [onclick]")].find((b) => /선택|확인/.test(btnText(b))) || one.row.querySelector("a, button, [onclick]") || one.row;
+  hit.click();
+  await sleep(500);
+  return visible(one.row) && document.documentElement.contains(one.row) ? "picked" : "ok";
 };
 
 S.text = () => [document.title || "", document.body ? document.body.innerText : ""];

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 import re
 import sqlite3
 
@@ -330,9 +331,23 @@ def value(all_items: dict[str, list[dict]], key: str) -> str | None:
     if n > len(rows):
         return None
     row = rows[n - 1]
-    if col == "재직/퇴사" and not row.get(col):
+    if row.get(col):
+        return row[col]
+    return _derived(sec, col, row)
+
+
+def _derived(sec: str, col: str, row: dict) -> str | None:
+    """적힌 칸에서 바로 알 수 있는 구분 칸(지원서는 이걸 먼저 골라야 학교 칸이 켜지는 곳이 많다)."""
+    if col == "재직/퇴사":
         return "퇴사" if row.get("퇴사일") else None
-    return row.get(col) or None
+    if col == "졸업구분" and (m := re.match(r"(\d{4})\D{0,3}(\d{1,2})", row.get("졸업일") or "")):
+        return "졸업" if (int(m[1]), int(m[2])) <= (date.today().year, date.today().month) else "졸업예정"
+    if sec == "대학교" and col == "학위" and (name := (row.get("학교명") or "").strip()):
+        if re.search(r"대학교(\s|$|\()", name) and not re.search(r"전문|기능|폴리텍", name):
+            return "학사"
+        if re.search(r"전문대학|폴리텍|기능대학", name):
+            return "전문학사"
+    return None
 
 
 def key_label(key: str) -> str:
@@ -473,6 +488,8 @@ def key_by_label(label: str, heading: str, nth: int = 1) -> str | None:
     if not sec:
         return None
     col = col_for(sec, label)
+    if not col and (bare := re.sub(r"\s*(검색|찾기|조회)$", "", label or "").strip()) and bare != label:
+        col = col_for(sec, bare)   # 「학교검색」「자격증검색」 칸 = 학교명·자격증명
     if not col and _PERIOD_RE.search(label or ""):   # 「기간」 칸이 두 개면 앞이 시작
         starts = [c for c in cols(sec) if c in START_COLS]
         ends = [c for c in cols(sec) if c in END_COLS]

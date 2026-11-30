@@ -143,7 +143,7 @@ function tip(r) {
 function build() {
   st.steps = [];
   for (const r of st.rows) {
-    if (r.status === "filled" || r.why === "이름표가 없는 칸이에요") continue;
+    if (r.status === "filled" || r.status === "none" || r.why === "이름표가 없는 칸이에요") continue;   // none: 내 이력에 없는 묶음(대학원 …)
     if (r.status === "ready") {
       const last = st.steps[st.steps.length - 1];
       if (last && last.who === "app") last.rows.push(r); else st.steps.push({ who: "app", rows: [r] });
@@ -232,7 +232,7 @@ const PICK = {
   off: (v) => `아직 꺼진 칸이에요. 앞의 구분을 고른 뒤 「${v}」를 찾아 골라 주세요`,
 };
 
-async function fill_rows(rows) {
+async function fill_rows(rows, stop) {
   const groups = [];
   for (const r of rows) {
     const fid = st.frames[r.sjh], last = groups[groups.length - 1];
@@ -242,12 +242,15 @@ async function fill_rows(rows) {
   const picks = [];   // 검색 창에서 못 고른 칸 → 직접 고르게 짚는다
   const offs = [];    // 아직 꺼진 칸(앞의 「졸업 구분」 같은 칸을 골라야 켜짐) → 그 칸을 고르면 이어서 채운다
   st.filling = true;   // 앱이 넣으면서 켜진 칸 때문에 다시 읽지 않게
+  let halted = false;   // 앞 구분 칸을 기다려야 해서 멈춤: 뒤 칸(다른 프레임 포함)은 그 뒤에
   for (const g of groups) {
-    const res = (await call(g.fid, "fillSteps", g.items).catch(() => null)) || {};
+    const res = halted ? Object.fromEntries(g.items.map((it) => [it.sjh, "later"]))
+      : (await call(g.fid, "fillSteps", g.items, !!stop).catch(() => null)) || {};
     for (const it of g.items) {
       if (res[it.sjh] === "ok") { ok++; continue; }
       const r = rows.find((x) => x.sjh === it.sjh);
-      if (r && res[it.sjh] === "off") { offs.push(r); continue; }
+      if (r && (res[it.sjh] === "off" || res[it.sjh] === "later")) { offs.push(r); if (res[it.sjh] === "later") halted = true; continue; }
+      if (r && res[it.sjh] === "dead") { picks.push({ ...r, status: "ask", why: PICK.off(r.value) }); continue; }
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
       miss++;
     }
@@ -272,17 +275,28 @@ async function run(i) {
     const r = s.rows[0];
     const on = await call(st.frames[r.sjh], "waitOn", r.sjh, `이것부터 골라 주세요 · 고르면 「${(r.label || "").slice(0, 20)}」부터 이어서 채울게요`).catch(() => false);
     if (i !== st.now) return;
-    st.steps[i] = on ? { who: "app", rows: s.rows, tries: (s.tries || 0) + 1 }
-                     : { who: "me", rows: [{ ...s.rows[0], status: "ask", why: PICK.off(s.rows[0].value) }] };
+    if (on) st.steps[i] = { who: "app", rows: s.rows, tries: (s.tries || 0) + 1, gate: s.gate };
+    else st.steps.splice(i, 1, { who: "me", rows: [{ ...s.rows[0], status: "ask", why: PICK.off(s.rows[0].value) }] },
+                         ...(s.rows.length > 1 ? [{ who: "app", rows: s.rows.slice(1) }] : []));
     return run(i);
   }
   if (s.who === "app") {
     say(`앱이 ${s.rows.length}칸을 채우고 있어요.`);
-    const { miss, picks, offs } = await fill_rows(s.rows);
+    const { miss, picks, offs } = await fill_rows(s.rows, true);
     s.done = true;
-    if (picks.length) st.steps.splice(i + 1, 0, ...picks.map((r) => ({ who: "me", rows: [r] })));
-    if (offs.length && (s.tries || 0) < 2) st.steps.splice(i + 1, 0, { who: "wait", rows: offs, tries: s.tries || 0 });
-    else if (offs.length) st.steps.splice(i + 1, 0, ...offs.map((r) => ({ who: "me", rows: [{ ...r, status: "ask", why: PICK.off(r.value) }] })));
+    const after = [];
+    // 꺼진 칸을 만나면 거기서 멈췄다: 켜는 구분 칸부터 짚고(먼저), 고르면 그 칸부터 이어서 채운다.
+    // 같은 칸에서 두 번 넘게 막히면 그 칸만 직접 하게 두고 나머지는 계속
+    if (offs.length) {
+      const gate = offs[0].sjh, tries = s.gate === gate ? (s.tries || 0) : 0;
+      if (tries < 2) after.push({ who: "wait", rows: offs, tries, gate });
+      else {
+        after.push({ who: "me", rows: [{ ...offs[0], status: "ask", why: PICK.off(offs[0].value) }] });
+        if (offs.length > 1) after.push({ who: "app", rows: offs.slice(1) });
+      }
+    }
+    after.push(...picks.map((r) => ({ who: "me", rows: [r] })));
+    st.steps.splice(i + 1, 0, ...after);
     if (miss) say(`${miss}칸은 넣지 못했어요(선택지가 맞지 않거나 화면이 바뀜). 창에서 직접 확인해 주세요.`);
     return run(i + 1);
   }

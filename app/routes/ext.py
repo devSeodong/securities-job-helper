@@ -124,6 +124,8 @@ async def plan(request: Request):
         msg = "지원서를 시작하는 화면이에요. 동의·비밀번호는 직접, 이름·연락처는 앱이 넣어요."
     else:
         msg = f"칸 {len(rows)}개 중 {c['ready']}개를 내 자료로 채울 수 있어요."
+        if c.get("none"):
+            msg += f" 내 이력에 없는 묶음(대학원 같은) 칸 {c['none']}개는 건너뛰어요."
     # 자소서 문항은 대개 지원서 안쪽 화면에만 있다. 그 화면을 읽으면 따로 누르지 않아도 문항을 앱에 넣는다(이미 있는 문항은 그대로)
     added = web.import_essays(conn, pid, fields) if any(f.kind == "essay" for f in fields) else 0
     if added:
