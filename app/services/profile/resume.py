@@ -353,7 +353,7 @@ NAME_SECTIONS = (
     (r"^grad\w*school|^graduate", "대학원"),
     (r"^(college|univ)", "대학교"),
 )
-_SCHOOL = [(r"graduat\w*(type|status|code)", "졸업구분"), (r"location|region|area", "소재지"),
+_SCHOOL = [(r"graduat\w*(type|status|code)", "졸업구분"), (r"entrance\w*type|entry|transfer", "입학구분"), (r"location|region|area", "소재지"),
            (r"category|track|series|affiliation", "계열"), (r"day|night", "주야구분"), (r"degree", "학위"),
            (r"branch|campus", "본분교"), (r"entrance|admission|enter", "입학일"), (r"graduat\w*date|end", "졸업일"),
            (r"perfect|max|total", "만점"), (r"score|gpa|grade", "평점"), (r"major", "전공"),
@@ -454,7 +454,7 @@ def key_by_name(name: str) -> str | None:
     if inner and re.search(r"major", sub, re.I) and sec in ("대학교", "대학원"):   # collegeMajor[0].majorName
         if re.search(r"double|minor|sub|second", inner, re.I):
             return None   # 복수·부전공은 「추가전공」 묶음이라 학교 줄과 번호가 다르다
-        text = "major"
+        text = "category" if re.search(r"category|series|affiliation", inner, re.I) else "major"   # 전공 계열 고르기
     col = next((c for rx, c in NAME_COLS.get(sec, []) if re.search(rx, text)), None)
     return f"r.{sec}.{int(idx or 0) + 1}.{col}" if col else None
 

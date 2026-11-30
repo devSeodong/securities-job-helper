@@ -324,3 +324,31 @@ def test_school_sections_names_and_date_format(client):
     assert rows["a"]["value"] == "2015.03" and rows["b"]["value"] == "2018.02"
     assert rows["c"]["key"] == "admission" and rows["c"]["value"] == "2018.03"
     assert rows["d"]["value"] == "3.95" and rows["e"]["value"] == "4.5"
+
+
+GATED = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<h3>고등학교</h3>
+<label><input type="radio" name="highschool.graduationTypeCode" value="" checked>작성안함</label>
+<label><input type="radio" name="highschool.graduationTypeCode" value="01">졸업</label>
+<label><input type="radio" name="highschool.graduationTypeCode" value="07">재학</label>
+<div><label for="hsn">학교명</label><input id="hsn" name="highschool.schoolName" disabled></div>
+<div><label for="hse">입학년월</label><input id="hse" name="highschool.entranceDate" disabled></div>
+<script>
+for (const r of document.querySelectorAll('[name="highschool.graduationTypeCode"]'))
+  r.addEventListener('change', () => { for (const i of document.querySelectorAll('#hsn, #hse')) i.disabled = !r.value; });
+</script></body></html>"""
+
+
+def test_fields_turned_on_by_a_choice_are_read_and_filled(page, tmp_path):
+    """recruiter.co.kr 처럼 「졸업 구분」을 골라야 학교 칸이 켜지는 화면: 꺼진 칸도 읽고, 구분부터 넣으면 이어서 채운다."""
+    fields = _open(page, tmp_path, GATED)
+    by = {f["name"]: f for f in fields}
+    assert by["highschool.schoolName"]["off"] and by["highschool.entranceDate"]["off"]
+    assert by["highschool.graduationTypeCode"]["value"] == ""            # 「작성안함」은 빈 칸으로 본다
+    items = [{"sjh": by["highschool.graduationTypeCode"]["sjh"], "value": "졸업"},
+             {"sjh": by["highschool.schoolName"]["sjh"], "value": "가나고등학교"},
+             {"sjh": by["highschool.entranceDate"]["sjh"], "value": "2015.03"}]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items)", items)
+    assert set(res.values()) == {"ok"}
+    assert page.evaluate("() => document.getElementById('hsn').value") == "가나고등학교"
+    assert page.evaluate("() => document.getElementById('hse').value") == "2015.03"

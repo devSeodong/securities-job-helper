@@ -97,8 +97,9 @@ S.scan = (base) => {
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
     // 비밀번호 칸은 「직접 입력」으로 보여 주려고 자리만 센다. 값은 읽지 않는다.
     // 읽기 전용 칸은 건너뛰되, 옆에 「학교검색」「자격증검색」 같은 검색 버튼이 있으면 검색으로 고르는 칸으로 읽는다
-    const sbtn = el.readOnly && !el.disabled && type !== "password" ? searchBtn(el) : null;
-    if (el.disabled || (el.readOnly && !sbtn)) continue;
+    // 꺼진 칸(disabled)도 읽는다: 「졸업 구분」 같은 앞 칸을 골라야 켜지는 화면이 많다(학교 칸). 앱이 앞 칸부터 넣으면 켜진다
+    const sbtn = el.readOnly && type !== "password" ? searchBtn(el) : null;
+    if (el.readOnly && !sbtn) continue;
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
     if (type === "radio" && el.name && radios[el.name]) {
       radios[el.name].options.push(own(el) || el.value);
@@ -114,7 +115,7 @@ S.scan = (base) => {
       section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
       required: !!el.required || el.getAttribute("aria-required") === "true",
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
-      options: [],
+      options: [], off: !!el.disabled,
     };
     if (el.tagName === "SELECT") {
       f.options = [...el.options].map((o) => txt(o.text)).filter(Boolean);
@@ -138,6 +139,7 @@ S.fill = (items) => {
     if (!els.length) continue;
     const el = els[0], type = (el.type || "").toLowerCase(), v = norm(it.value);
     if (type === "password" || type === "checkbox" || type === "file") continue;   // 앱은 절대 넣지 않는다
+    if (el.disabled) { res[it.sjh] = "off"; continue; }   // 아직 꺼진 칸(앞 칸을 골라야 켜짐)
     try {
       if (el.tagName === "SELECT") {
         const opts = [...el.options];
@@ -315,8 +317,10 @@ S.fillSteps = async (items) => {
     if (!el) continue;
     el.scrollIntoView({ block: "center" });
     await moveCursor(el);
-    if (el.hasAttribute("data-sjh-search")) res[it.sjh] = await S.pick(it.sjh, it.value);
+    if (el.disabled) await until(() => !el.disabled, 1500);   // 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
+    if (el.hasAttribute("data-sjh-search")) res[it.sjh] = el.disabled ? "off" : await S.pick(it.sjh, it.value);
     else Object.assign(res, S.fill([it]));
+    if ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") await sleep(150);   // 고르면 다른 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
   return res;
@@ -383,4 +387,18 @@ S.pick = async (sjh, query) => {
 };
 
 S.text = () => [document.title || "", document.body ? document.body.innerText : ""];
+
+// 칸이 새로 생기거나 꺼진 칸이 켜지면(학력 구분을 고르면 학교 칸이 켜지는 화면) 패널에 알려 다시 읽게 한다.
+// 앱이 채우는 동안 생긴 변화는 패널이 무시한다. 잦은 변화는 1초 모아서 한 번만.
+let domTimer = 0;
+const domObs = new MutationObserver((ms) => {
+  const hit = ms.some((m) => (m.type === "attributes" && m.attributeName === "disabled" && !m.target.disabled
+      && /^(INPUT|SELECT|TEXTAREA)$/.test(m.target.tagName))
+    || [...m.addedNodes].some((n) => n.nodeType === 1 && !n.hasAttribute("data-sjh-layer")
+      && (n.matches("input, select, textarea") || n.querySelector("input:not([type=hidden]), select, textarea"))));
+  if (!hit) return;
+  clearTimeout(domTimer);
+  domTimer = setTimeout(() => send({ type: "sjh-dom" }), 1000);
+});
+if (document.body) domObs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
 })();
