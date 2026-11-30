@@ -182,12 +182,14 @@ def budget(request: Request, monthly_calls: int = Form(300), max_tokens: int = F
 
 
 @router.post("/settings/theme")
-def theme(request: Request, theme: str = Form("system")):
+def theme(request: Request, theme: str = Form("light"), next: str = Form("")):
     from app.routes.pages import THEMES
     conn = request.app.state.db
-    set_setting(conn, "ui.theme", theme if theme in THEMES else "system")
+    set_setting(conn, "ui.theme", theme if theme in THEMES else "light")
     conn.commit()
-    return _flash(request, {"light": "밝은 화면으로 바꿨어요.", "dark": "어두운 화면으로 바꿨어요."}.get(theme, "화면 밝기를 컴퓨터 설정에 맞췄어요."))
+    if next.startswith("/") and not next.startswith("//"):     # 위 메뉴의 밝기 버튼: 보던 화면으로 돌아간다
+        return RedirectResponse(next, status_code=303)
+    return _flash(request, "어두운 화면으로 바꿨어요." if theme == "dark" else "밝은 화면으로 바꿨어요.")
 
 
 @router.post("/settings/review-ai")

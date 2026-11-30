@@ -25,17 +25,17 @@ def ai_usage(request) -> str:
 
 templates.env.globals["ai_usage"] = ai_usage
 
-THEMES = ("system", "light", "dark")
+THEMES = ("light", "dark")
 
 
 def ui_theme(request) -> str:
-    """화면 밝기: 시스템 따라 · 밝게 · 어둡게(설정 ui.theme)."""
+    """화면 밝기: 밝게 · 어둡게(설정 ui.theme). 브라우저 설정은 따르지 않는다."""
     try:
         from app.db.settings import get_setting
         t = get_setting(request.app.state.db, "ui.theme")
-        return t if t in THEMES else "system"
+        return t if t in THEMES else "light"
     except Exception:
-        return "system"
+        return "light"
 
 
 templates.env.globals["ui_theme"] = ui_theme

@@ -352,3 +352,22 @@ def test_fields_turned_on_by_a_choice_are_read_and_filled(page, tmp_path):
     assert set(res.values()) == {"ok"}
     assert page.evaluate("() => document.getElementById('hsn').value") == "가나고등학교"
     assert page.evaluate("() => document.getElementById('hse').value") == "2015.03"
+
+
+def test_panel_follows_app_theme(client):
+    # 확장 패널은 브라우저 설정이 아니라 앱의 화면 설정(밝게·어둡게)을 따른다
+    assert client.get("/ext/hello", headers=H).json()["theme"] == "light"
+    client.post("/settings/theme", data={"theme": "dark"})
+    assert client.get("/ext/hello", headers=H).json()["theme"] == "dark"
+    assert 'data-theme="dark"' in client.get("/settings").text
+    client.post("/settings/theme", data={"theme": "system"})           # 없는 값은 밝게
+    assert client.get("/ext/hello", headers=H).json()["theme"] == "light"
+    assert "prefers-color-scheme" not in (Path(ext.__file__).parents[1] / "static" / "app.css").read_text()
+
+
+def test_nav_theme_button_returns_to_page(client):
+    r = client.post("/settings/theme", data={"theme": "dark", "next": "/experiences"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/experiences"
+    assert 'value="light"' in client.get("/experiences").text                    # 지금 어두우니 버튼은 밝게로
+    r = client.post("/settings/theme", data={"theme": "light", "next": "//evil.example"}, follow_redirects=False)
+    assert r.headers["location"] == "/settings"

@@ -16,9 +16,18 @@ async function api(path, body) {
   return j;
 }
 
+// 화면 밝기는 앱 설정을 따른다. 다음에 패널을 열 때 깜빡이지 않게 마지막 값을 기억해 둔다
+function theme(t) {
+  if (t !== "dark" && t !== "light") return;
+  document.documentElement.dataset.theme = t;
+  chrome.storage.local.set({ theme: t });
+}
+chrome.storage.local.get("theme").then((o) => { if (o.theme) document.documentElement.dataset.theme = o.theme; });
+
 async function hello() {
   try {
     const j = await api("/ext/hello?url=" + encodeURIComponent(st.url));
+    theme(j.theme);
     const sel = $("posting"), keep = sel.value;
     sel.length = 1;
     for (const p of j.postings) {
@@ -361,6 +370,7 @@ $("all").onclick = () => fill_all();
 $("essays").onclick = () => essays();
 $("save").onclick = () => save();
 $("retry").onclick = () => hello();
+window.addEventListener("focus", () => hello());   // 앱에서 밝기를 바꾸고 돌아오면 따라간다
 $("posting").onchange = (e) => { st.pid = e.target.value ? Number(e.target.value) : null; if (st.pid) remember_pid(st.pid); reset(); };
 for (const b of document.querySelectorAll(".seg__btn")) b.onclick = () => {
   for (const x of document.querySelectorAll(".seg__btn")) x.classList.toggle("is-on", x === b);

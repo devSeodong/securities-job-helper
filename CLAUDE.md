@@ -45,7 +45,7 @@
 - 지원 현황(`app/services/applications.py`, F-17, T-07): 단계는 `postings.status`. 답 저장 → 쓰는 중, 빠른 검토·15인 심사 → 검토 중으로 앱이 올리고, 제출은 동생이 「제출했어요」를 눌러야만 바뀐다. 그때 자소서 최신 답과 양식 작성본을 `outputs/제출본/` 에 사본으로 남긴다. 카드의 다음 할 일 한 줄은 AI 호출 없음
 - AI 사용량(`app/services/llm/usage.py`, F-19, T-08): 구독이라 원 대신 이번 달 호출 수로 한도. 캐시로 다시 쓴 답은 안 셈. `complete_json` 과 15인 심사 시작 전에 `usage.check`. 80% 넘으면 15인 심사는 막음(설정). 15인 심사는 보내기 전 미리 보기(설정)
 - 설정·백업(F-21, T-08): 백업은 데이터 폴더의 DB(SQLite backup API)·outputs·forms·profile 을 `backups/백업_*.zip` 으로, 최근 10개. 폴더 고르기는 그 PC 의 기본 창(`app/services/pick.py`: 윈도우 PowerShell, 맥 osascript)
-- `app/static/app.css` 토스풍 토큰. 피그마 변수 이름과 맞춘다
+- `app/static/app.css` 토스풍 토큰. 피그마 변수 이름과 맞춘다. 밝기는 앱 설정 `ui.theme`(밝게·어둡게, 위 메뉴 버튼·설정 「화면」)만 따르고 브라우저·컴퓨터 설정은 따르지 않는다. 크롬 확장 패널도 `/ext/hello` 의 `theme` 으로 같은 밝기를 쓴다
 - 진행 표시(`app/static/app.js`, 모든 화면): 오른쪽 아래 작은 칩(누르면 자세히 펼침)이 `/progress`(폴더 읽기 `pipeline.PROGRESS`·경험 장부 `ledger.update.PROGRESS`, 몇 번째/전체·남은 시간 어림)를 2초마다 묻는다. 되돌릴 수 없는 버튼은 form `data-confirm`(버튼 이름 `data-confirm-ok`)으로 앱 안 모달(`sjhConfirm`)이 묻는다. 브라우저 기본 alert·confirm·prompt 는 쓰지 않는다. POST 버튼은 누르면 막히고, 주소 모양(`HINTS`)으로 「AI가 … 하고 있어요 · n초 지났어요 · 보통 걸리는 시간」을 띄운다. 새 오래 걸리는 버튼을 만들면 `HINTS` 에 한 줄 더한다. 경험 장부는 AI 를 부른 갱신마다 설정 `ledger.last_run`(시각·새 경험·보강·파일)에 남겨 「마지막 갱신 오늘 오후 7:12」와 카드의 「최근 갱신」으로 보여 준다. 화면을 떠나도 계속 돌아야 하는 AI 작업은 `app/services/jobs.py` `start(key, …)`로 뒤에서 돌리고(같은 key 는 한 번만, SQLite 연결 따로), `/progress` 가 도는 일과 끝난 알림을 준다. `jobs.start_for` 를 쓰는 버튼: AI 초안(`draft:공고:문항`)·문항별 경험 나누기(`plan:`)·빠른 검토(`review:`)·공고 다시 확인(`posting:`)·직무별 빈 곳(`gaps:`)·노션 내보내기(`notion`). 화면은 `busy(key)` 로 버튼 대신 「하는 중」(`data-job`)을 띄우고, 끝나면 그 화면을 새로 고쳐 알림을 보여 준다. 테스트는 `jobs.SYNC=True`(conftest)로 그 자리에서 끝낸다
 
 ## 지켜야 할 규칙

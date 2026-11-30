@@ -52,7 +52,7 @@
   <div class="card__head"><h2 class="card__title">화면</h2></div>
   <form class="segtabs" method="post" action="/settings/theme">
     {% set cur = ui_theme(request) %}
-    {% for key, label in [("system", "컴퓨터 설정 따라"), ("light", "밝게"), ("dark", "어둡게")] %}<button class="segtabs__item{% if key == cur %} is-on{% endif %}" name="theme" value="{{ key }}" type="submit">{{ label }}</button>{% endfor %}
+    {% for key, label in [("light", "밝게"), ("dark", "어둡게")] %}<button class="segtabs__item{% if key == cur %} is-on{% endif %}" name="theme" value="{{ key }}" type="submit">{{ label }}</button>{% endfor %}
   </form>
 </section>
 
