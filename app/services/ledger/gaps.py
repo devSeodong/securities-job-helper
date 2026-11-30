@@ -11,6 +11,7 @@ import hashlib
 import json
 import sqlite3
 
+from app.services.clock import local
 from app.db.settings import get_setting
 from app.services.llm.client import complete_json, pick_provider
 
@@ -122,6 +123,6 @@ def view(conn: sqlite3.Connection) -> list[dict]:
                 x["exps"] = [{"ref": e, "id": e[1:], "title": titles[e]} for e in x.get("exp") or [] if e in titles]
                 x["key"] = (short_key(x["key"], given=True) if x.get("key")
                             else short_key(x.get("point") or x.get("need") or ""))
-            item.update(result=res, stale=r[1] != now, at=r[3][:16])
+            item.update(result=res, stale=r[1] != now, at=local(r[3]))
         out.append(item)
     return out

@@ -192,6 +192,42 @@
     if (y && !location.hash) window.scrollTo(0, Number(y));
   } catch (_) { /* 없어도 된다 */ }
 
+  // 목록 찾기: <input type="search" data-find="#목록" data-find-item="줄 선택자" data-find-group="묶음|더 큰 묶음">
+  // 낱말을 띄어 쓰면 모두 들어간 줄만 남긴다. 줄의 data-q 가 있으면 그 글, 없으면 화면 글로 찾는다.
+  document.querySelectorAll("input[data-find]").forEach(inp => {
+    const box = document.querySelector(inp.dataset.find);
+    if (!box) return;
+    const sel = inp.dataset.findItem;
+    const groups = (inp.dataset.findGroup || "").split("|").filter(Boolean);
+    const live = sel.split(",").map(x => x.trim() + ":not(.is-nofind)").join(", ");
+    const none = document.createElement("p");
+    none.className = "muted small find-none";
+    none.hidden = true;
+    if (/^(UL|OL|TABLE|TBODY)$/.test(box.tagName)) box.after(none); else box.append(none);
+    const run = () => {
+      const words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let n = 0;
+      box.querySelectorAll(sel).forEach(it => {
+        const text = (it.dataset.q || it.textContent).toLowerCase();
+        const ok = words.every(w => text.includes(w));
+        it.classList.toggle("is-nofind", !ok);
+        if (ok && !it.hidden) n += 1;
+      });
+      groups.forEach(g => box.querySelectorAll(g).forEach(el => {
+        el.classList.toggle("is-nofind", words.length > 0 && !el.querySelector(live));
+      }));
+      box.classList.toggle("is-finding", words.length > 0);
+      none.hidden = !(words.length && n === 0);
+      none.textContent = `「${inp.value.trim()}」와 맞는 게 없어요.`;
+      const out = inp.dataset.findCount && document.querySelector(inp.dataset.findCount);
+      if (out) out.textContent = words.length ? `${n}개 찾았어요` : "";
+    };
+    inp.addEventListener("input", run);
+    inp.addEventListener("keydown", e => { if (e.key === "Escape") { inp.value = ""; run(); } });
+    document.addEventListener("sjh:refilter", run);
+    if (inp.value) run();
+  });
+
   // 「저장했어요」 같은 알림은 화면 위에 박지 않고 아래에 잠깐 떴다 사라진다
   document.querySelectorAll("p.toast[data-flash]").forEach(t => {
     t.classList.add("toast--float");

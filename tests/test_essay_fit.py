@@ -44,9 +44,10 @@ def test_fit_skips_when_within_limit_and_page_button(client):
     pid, qid = _setup(db)
     _limit(db, qid, 2000)
     assert fit.fit(db, pid, qid, FitLLM("x"))["new"] is False                           # 제한 안이면 AI 를 안 부른다
-    assert "글자 수 맞추기" not in client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'id="fit-slot" hidden' in client.get(f"/postings/{pid}/essays/{qid}").text   # 넘기 전엔 숨김
     _limit(db, qid, 10)
-    assert "글자 수 맞추기" in client.get(f"/postings/{pid}/essays/{qid}").text
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "글자 수 맞추기" in page and 'id="fit-slot" hidden' not in page
 
 
 def test_result_page_shows_length_after_fix(client, two):
@@ -59,3 +60,43 @@ def test_result_page_shows_length_after_fix(client, two):
     i = next(x for x in panel.view(db, r["id"])["left"] if x["suggestion_after"])
     page = client.get(f"/reviews/{r['id']}?issue={i['id']}").text
     assert 'id="fix-len"' in page and 'data-limit="50"' in page
+
+
+def test_fit_button_follows_typing_and_saves_typed_text(client):
+    # 버튼은 처음부터 자리에 있다가(숨김) 적는 동안 넘으면 뜬다. 누르면 적은 글을 먼저 저장한다.
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    _limit(db, qid, 60)
+    essays.save(db, pid, qid, "짧은 글", [])
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'id="fit-slot" hidden' in page and 'id="fit-over"' in page
+    typed = "저장 안 하고 마구 적은 긴 글이에요. " * 5
+    client.post(f"/postings/{pid}/essays/{qid}/fit", data={"text": typed})
+    texts = [r[0] for r in db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ?", (qid,))]
+    assert typed.strip() in texts                                     # 적은 글이 먼저 버전으로 남고, 그걸 줄인다
+
+
+def test_rules_sit_above_answer(client):
+    from app.services.postings import rules
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'class="rulebar' in page and "아직 없어요" in page            # 규칙이 없어도 자리는 보여요
+    client.post(f"/postings/{pid}/rules", data={"rules": "가운뎃점(·) 쓰지 않기 / 문단마다 개행하기"})
+    essays.save(db, pid, qid, "A·B", [])
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    bar = page[page.index('class="rulebar'):page.index('id="text"')]               # 답 칸 바로 위
+    assert "문단마다 개행하기" in bar and 'class="is-bad"' in bar and "1군데 있어요" in bar
+    assert rules.get_rules(db, pid)[0].startswith("가운뎃점")
+
+
+def test_answer_card_shows_version_and_last_draft(client):
+    from app.services import clock
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    essays.save(db, pid, qid, "AI가 쓴 초안", [], source="ai", notes={"title": ""})
+    essays.save(db, pid, qid, "내가 고친 글", [])
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    meta = page[page.index('class="ans-meta"'):page.index('id="counter"')]
+    assert "번째 버전</b>" in meta and "오늘" in meta and "AI 초안 오늘" in meta and "저장" in meta
+    assert clock.when("2026-11-30 07:35:00", clock.datetime(2026, 11, 30, 18)).endswith(":35")

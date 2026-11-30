@@ -26,9 +26,10 @@
 
 {% if v["items"] %}
 <section class="card">
-  <ul class="rows">
+  {% if v["items"]|length > 5 %}<div class="find"><input class="input input--sm" type="search" data-find="#found" data-find-item=".fdrow" data-find-count="#found-n" placeholder="회사·직무·출처로 찾기" aria-label="찾은 공고에서 찾기"><span class="find__n" id="found-n"></span></div>{% endif %}
+  <ul class="rows" id="found">
     {% for f in v["items"] %}
-    <li class="fdrow">
+    <li class="fdrow" data-q="{{ (f.company or '') ~ ' ' ~ f.title ~ ' ' ~ f.source_name ~ ' ' ~ (f.meta or '') }}">
       <span class="dday {{ 'is-urgent' if f.dday_n is not none and 0 <= f.dday_n <= 3 }}">{{ f.dday }}</span>
       <a class="fdrow__body" href="{{ f.url }}" target="_blank" rel="noopener">
         <strong>{{ f.company or f.source_name }} · {{ f.title }}</strong>

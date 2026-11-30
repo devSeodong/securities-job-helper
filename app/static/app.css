@@ -618,7 +618,6 @@ input.input--sm[type=number] { width: 90px; }
 .spinner--dark { width: 14px; height: 14px; border-width: 2px; border-color: rgba(49,130,246,.25); border-top-color: var(--t-blue); margin-right: 6px; }
 
 /* 직무별 더 필요한 경험: 목록은 키워드 칩, 자세한 건 상세 화면 */
-.gap__summary { font-size: 14px; color: var(--t-gray700); margin: 6px 0 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .gap__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
 .gap__label { font-size: 12px; font-weight: 700; color: var(--t-gray500); width: 44px; flex: none; }
 .gap__chips .chip { text-decoration: none; }
@@ -1165,7 +1164,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 /* 자소서 화면의 15인 심사 결과: 남은 숫자를 크게, 결과 보기는 진한 버튼 */
 .panel-sum__row { display: flex; align-items: center; gap: 16px; }
 .panel-sum__text { flex: 1; min-width: 0; }
-.panel-sum__text p { margin: 4px 0 0; font-size: 15px; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.panel-sum__text p { margin: 6px 0 0; font-size: 17px; font-weight: 600; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
 .panel-sum__num { font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -0.5px; }
 .exp-search { width: 100%; margin: 0 0 8px; }
 .exp-pick__card { -webkit-line-clamp: 1; }
@@ -1174,3 +1173,27 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .ver-row .btn--sm { padding: 6px 9px; }
 .ver-row .tag { white-space: nowrap; flex: none; }
 .fit-slot { margin-left: auto; margin-right: 12px; }
+
+/* 목록 찾기(app.js data-find): 맞지 않는 줄·빈 묶음은 숨기고, 찾는 동안엔 접힌 목록도 다 펼친다 */
+.is-nofind { display: none !important; }
+.find { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.find .input { flex: 1; max-width: 420px; }
+.find__n { color: var(--t-gray600); font-size: 13px; white-space: nowrap; }
+.find-none { margin: 12px 0; }
+.is-finding .find-off { display: none !important; }
+.rows.is-collapsed.is-finding > li:nth-child(n+7):not(.is-nofind) { display: flex; }
+
+/* 자소서 편집기: 지킬 규칙은 답 칸 바로 위에 늘 보이게(어긴 규칙은 주황 글자) */
+.rulebar { display: flex; align-items: baseline; gap: 12px; margin: 0 0 10px; padding: 10px 14px; background: var(--t-gray100); border-radius: 6px; font-size: 14px; }
+.rulebar__label { font-weight: 700; white-space: nowrap; }
+.rulebar__list { flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; counter-reset: rule; }
+.rulebar__list li { counter-increment: rule; }
+.rulebar__list li::before { content: counter(rule) ". "; color: var(--t-gray500); }
+.rulebar__list li.is-bad { color: var(--t-orange-ink); }
+.rulebar__list em { font-style: normal; font-weight: 700; }
+.rulebar > .muted { flex: 1; }
+.rulebar__edit { white-space: nowrap; font-size: 13px; color: var(--t-gray700); }
+.panel-sum__text .card__title { margin: 0; }
+.ans-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ans-meta { color: var(--t-gray600); font-size: 13px; }
+.ans-meta b { color: var(--t-gray900); font-weight: 600; }

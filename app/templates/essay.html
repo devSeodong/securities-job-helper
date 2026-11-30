@@ -12,13 +12,20 @@
   <div>
   <section class="card">
     {% set jk = v.posting.id ~ ":" ~ v.q.id %}
-    <div class="card__head"><h2 class="card__title">답</h2>
-      {% if v.q.char_limit and v.counts.with_spaces > v.q.char_limit %}<span class="fit-slot">{% if busy("fit:" ~ jk) %}<span class="btn btn--white btn--sm is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>줄이는 중</span>{% else %}<button class="btn btn--warn btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit">{{ "{:,}".format(v.counts.with_spaces - v.q.char_limit) }}자 넘음 · 글자 수 맞추기</button>{% endif %}</span>{% endif %}
+    <div class="card__head"><div class="ans-head"><h2 class="card__title">답</h2>
+      {% if v.current %}<span class="ans-meta"><b>{{ v.current.version }}번째 버전</b> · {{ v.current.created_at|when }} {{ "AI가 씀" if v.current.source == "ai" else "저장" }}{% if v.last_draft %} · AI 초안 {{ v.last_draft.created_at|when }}{% if v.last_draft.version != v.current.version %} ({{ v.last_draft.version }}번째){% endif %}{% else %} · AI 초안 아직 안 씀{% endif %}</span>{% endif %}</div>
+      {% if v.q.char_limit %}{% set over = v.counts.with_spaces - v.q.char_limit %}<span class="fit-slot" id="fit-slot"{% if over <= 0 and not busy("fit:" ~ jk) %} hidden{% endif %}>{% if busy("fit:" ~ jk) %}<span class="btn btn--white btn--sm is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>줄이는 중</span>{% else %}<button class="btn btn--warn btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit"><span id="fit-over">{{ "{:,}".format(over if over > 0 else 0) }}자 넘음</span> · 글자 수 맞추기</button>{% endif %}</span>{% endif %}
       <span class="counter" id="counter" data-limit="{{ v.q.char_limit or '' }}">
         <span><strong id="c-with">{{ "{:,}".format(v.counts.with_spaces) }}</strong>{% if v.q.char_limit %} / {{ "{:,}".format(v.q.char_limit) }}자{% else %}자{% endif %}</span>
         <small>공백 빼고 <span id="c-no">{{ "{:,}".format(v.counts.no_spaces) }}</span>자 · <span id="c-bytes">{{ "{:,}".format(v.counts.bytes) }}</span>바이트</small>
       </span></div>
-    {% if v.violations %}<p class="toast toast--warn">{% for x in v.violations %}규칙 「{{ x.rule }}」: 「{{ x.mark }}」가 {{ x.count }}군데 있어요.{% if not loop.last %} {% endif %}{% endfor %}</p>{% endif %}
+    <div class="rulebar{% if v.violations %} is-warn{% endif %}">
+      <span class="rulebar__label">지킬 규칙</span>
+      {% if v.rules %}<ol class="rulebar__list">{% for r in v.rules %}{% set bad = v.violations|selectattr("rule", "equalto", r)|list %}
+        <li{% if bad %} class="is-bad"{% endif %}>{{ r }}{% for x in bad %} <em>「{{ x.mark }}」가 {{ x.count }}군데 있어요</em>{% endfor %}</li>{% endfor %}</ol>
+      {% else %}<span class="muted">아직 없어요. 적어 두면 AI 초안·고친 문장이 지키고, 검토가 어긴 곳을 짚어요.</span>{% endif %}
+      <a class="rulebar__edit" href="/postings/{{ v.posting.id }}#rules">{{ "바꾸기" if v.rules else "적기" }}</a>
+    </div>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="경험 카드를 옆에 두고 써 보세요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
@@ -29,14 +36,13 @@
         {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
         {{ tip("AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 쓰고, 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}</span>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
-    {% if v.rules %}<p class="muted">지킬 규칙: {{ v.rules|join(" / ") }} <a href="/postings/{{ v.posting.id }}#rules">바꾸기</a></p>{% endif %}
   </section>
 
   {% set pv = v.panel %}
   {% if pv %}
   <section class="card panel-sum">
     <div class="panel-sum__row">
-      <div class="panel-sum__text"><small class="muted">15인 심사 · {{ pv.version }}번째 버전</small>
+      <div class="panel-sum__text"><h2 class="card__title">15인 심사 · {{ pv.version }}번째 버전</h2>
         {% if pv.status == "done" and pv.left %}<p>고칠 곳 <strong class="panel-sum__num is-orange">{{ pv.left }}</strong>곳이 남았어요</p>
         {% elif pv.status == "done" %}<p>남은 지적을 모두 정리했어요</p>
         {% elif pv.status == "failed" %}<p>지난 심사가 멈췄어요. 다시 누르면 받은 답은 그대로 쓰고 이어서 해요.</p>
@@ -151,8 +157,8 @@
     <div class="card__head"><h2 class="card__title">버전 <span class="muted small">{{ v.versions|length }}개</span></h2></div>
     <ul class="rows vers" id="vers">
       {% for r in v.versions %}
-      <li class="item ver-row{% if loop.index > 3 %} is-more{% endif %}"{% if loop.index > 3 %} hidden{% endif %}><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.source == "ai" %} · AI 초안{% endif %}</strong>
-        <small>{{ r.created_at[5:16]|replace("-", ".") }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
+      <li class="item ver-row{% if loop.index > 3 %} is-more{% endif %}"{% if loop.index > 3 %} hidden{% endif %}><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.kind %} · {{ r.kind }}{% endif %}</strong>
+        <small>{{ r.created_at|when }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
         {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
         <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
         {% else %}<span class="tag tag--gray">지금</span>{% endif %}
@@ -229,6 +235,8 @@
     document.getElementById("c-no").textContent = fmt(s.replace(/\s/g, "").length);
     document.getElementById("c-bytes").textContent = fmt([...s].reduce((a, c) => a + (c.charCodeAt(0) > 127 ? 2 : 1), 0));
     box.classList.toggle("is-over", limit > 0 && s.length > limit);
+    const slot = document.getElementById("fit-slot"), over = document.getElementById("fit-over");
+    if (slot && over) { slot.hidden = !(limit > 0 && s.length > limit); over.textContent = fmt(Math.max(0, s.length - limit)) + "자 넘음"; }
     document.getElementById("dirty").hidden = t.value === saved;
   };
   t.addEventListener("input", upd);

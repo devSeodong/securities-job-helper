@@ -88,7 +88,7 @@
   <section class="card" id="forms">
     <div class="card__head"><h2 class="card__title">지원서 양식 {{ tip("회사가 준 DOCX·HWPX·HWP 양식을 올리면 칸을 찾아 내 자료로 채운 작성본을 새 파일로 만들어요. HWP는 서식 그대로 HWPX로 바꿔서 채워요.") }}</h2></div>
     {% if p.forms %}<ul class="rows">{% for f in p.forms %}
-      <li><a class="item" href="/forms/{{ f.id }}"><span class="item__body"><strong>{{ f.name }}</strong><small>{{ f.format|upper }} · {{ (f.created_at or "")[:10] }}</small></span><span class="item__chev">›</span></a></li>
+      <li><a class="item" href="/forms/{{ f.id }}"><span class="item__body"><strong>{{ f.name }}</strong><small>{{ f.format|upper }} · {{ f.created_at|local("%Y-%m-%d") }}</small></span><span class="item__chev">›</span></a></li>
     {% endfor %}</ul>{% endif %}
     <form method="post" action="/postings/{{ p.id }}/forms" enctype="multipart/form-data" class="memo">
       <input class="input" type="file" name="file" accept=".docx,.hwpx,.hwp" required>

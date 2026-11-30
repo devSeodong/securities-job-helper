@@ -213,7 +213,8 @@ def essay_plan(request: Request, pid: int):
 
 
 @router.post("/postings/{pid}/essays/{qid}/draft")
-def essay_draft(request: Request, pid: int, qid: int, exp: list[str] = Form([])):
+def essay_draft(request: Request, pid: int, qid: int, exp: list[str] = Form([]), text: str | None = Form(None)):
+    essays.keep_typed(request.app.state.db, pid, qid, text, exp)
     picked = [int(x) for x in exp if str(x).isdigit()]   # 「쓸 경험」에서 체크한 경험
     bg.start_for(request, f"draft:{pid}:{qid}", "AI가 자소서 초안을 쓰고 있어요",
                  lambda conn: _draft_message(draft.write_draft(conn, pid, qid, exp_ids=picked)), hint="보통 30초~1분 걸려요", short="초안 쓰는 중")
@@ -233,9 +234,10 @@ def _draft_message(r: dict) -> str:
 
 
 @router.post("/postings/{pid}/essays/{qid}/fit")
-def essay_fit(request: Request, pid: int, qid: int):
-    """글자 수 제한을 넘은 답을 AI 1번으로 줄여 새 버전으로. 뒤에서 돌린다."""
+def essay_fit(request: Request, pid: int, qid: int, text: str | None = Form(None), exp: list[str] = Form([])):
+    """글자 수 제한을 넘은 답을 AI 1번으로 줄여 새 버전으로. 뒤에서 돌린다. 적고 저장 안 한 글도 먼저 저장."""
     from app.services.postings import fit
+    essays.keep_typed(request.app.state.db, pid, qid, text, exp)
 
     def work(conn):
         r = fit.fit(conn, pid, qid)
@@ -251,7 +253,8 @@ def essay_fit(request: Request, pid: int, qid: int):
 
 
 @router.post("/postings/{pid}/essays/{qid}/review")
-def essay_review(request: Request, pid: int, qid: int):
+def essay_review(request: Request, pid: int, qid: int, text: str | None = Form(None), exp: list[str] = Form([])):
+    essays.keep_typed(request.app.state.db, pid, qid, text, exp)
     def work(conn):
         r = quick.run(conn, pid, qid)
         return "빠른 검토를 마쳤어요." if r["new"] else "글이 그대로라 지난 검토를 보여 드려요."
