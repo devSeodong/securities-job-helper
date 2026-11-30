@@ -77,7 +77,7 @@ _CODEX: dict[str, tuple[float, AiStatus]] = {}
 
 def _codex_status(exe: str, label: str) -> AiStatus:
     """`codex login status` 는 「Logged in using ChatGPT」·「Logged in using an API key - …」·「Not logged in」을 찍는다.
-    API 키 뒷부분은 화면에 옮기지 않는다. 15인 심사가 자리마다 묻지 않게 1분 동안 기억한다."""
+    API 키 뒷부분은 화면에 옮기지 않는다. 모의 심사가 자리마다 묻지 않게 1분 동안 기억한다."""
     import time
     hit = _CODEX.get(exe)
     if hit and time.monotonic() - hit[0] < 60:

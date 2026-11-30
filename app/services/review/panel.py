@@ -1,4 +1,4 @@
-"""F-12·F-13 15인 모의 심사. 네 단계로 진행하고, 모든 단계를 review_events 에 남긴다.
+"""F-12·F-13 모의 심사. 네 단계로 진행하고, 모든 단계를 review_events 에 남긴다.
 
 1. 혼자 읽기: 15석이 각자 답을 읽고 고칠 곳을 최대 3개 낸다(여러 개를 함께 부른다).
    앞부분(공고·문항·답·경험 카드)은 15석이 똑같고 역할 지시만 맨 뒤에 붙는다.
@@ -28,7 +28,7 @@ from app.services.llm.client import _record, cache_key, extract_json
 from app.services.llm import usage
 from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
-from app.services.review.seats import MODELS, Seat, allocate_seats, rebuttal_candidates, seat_counts
+from app.services.review.seats import MODELS, Seat, allocate_seats, clamp, rebuttal_candidates, seat_counts
 
 VERSION = "panel-v3"   # v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
 MAX_PREFIX_CHARS = 5_000   # 공통 앞부분. 역할 지시를 붙여도 한 번에 약 4,000토큰 이하
@@ -216,10 +216,17 @@ def _reusable(conn, a, h):
     return None, False
 
 
-def preview(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider]) -> dict | None:
+SIZE = "panel.size"   # 심사위원 수(2~15), 마지막으로 고른 값
+
+
+def size_of(conn) -> int:
+    return clamp(get_setting(conn, SIZE) or 15)
+
+
+def preview(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider], size: int | None = None) -> dict | None:
     """F-19 보내기 전 미리 보기. 지난 심사를 다시 보여 줄 거면 None(AI 를 안 부르니까)."""
     a = _answer(conn, pid, qid)
-    seats = allocate_seats([m for m in MODELS if m in providers])
+    seats = allocate_seats([m for m in MODELS if m in providers], size or size_of(conn))
     prefix = shared_prefix(conn, a)
     h = hashlib.sha256((VERSION + prefix + _config(seats, providers)).encode("utf-8")).hexdigest()
     if _reusable(conn, a, h)[1]:
@@ -231,10 +238,10 @@ def preview(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, P
             "models": [MODEL_LABEL.get(k, k) for k in MODELS if k in providers]}
 
 
-def start(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider]) -> dict:
-    """심사 한 건을 만든다(진행은 run). 같은 답·같은 자리면 지난 심사를 돌려준다."""
+def start(conn: sqlite3.Connection, pid: int, qid: int, providers: dict[str, Provider], size: int | None = None) -> dict:
+    """심사 한 건을 만든다(진행은 run). 같은 답·같은 자리(사람 수 포함)면 지난 심사를 돌려준다."""
     a = _answer(conn, pid, qid)
-    seats = allocate_seats([m for m in MODELS if m in providers])
+    seats = allocate_seats([m for m in MODELS if m in providers], size or size_of(conn))
     config = _config(seats, providers)
     h = hashlib.sha256((VERSION + shared_prefix(conn, a) + config).encode("utf-8")).hexdigest()
     old_id, reuse_old = _reusable(conn, a, h)
@@ -394,17 +401,29 @@ def run(conn: sqlite3.Connection, rid: int, providers: dict[str, Provider], work
         raise
 
 
+def _seats_of(conn, rid: int, providers) -> list[Seat]:
+    """심사를 만들 때 정한 자리(사람 수 포함). 예전 기록엔 없으면 15석."""
+    row = conn.execute("SELECT config_hash FROM reviews WHERE id = ?", (rid,)).fetchone()
+    try:
+        seats = [Seat(no=c[0], role=c[1], model=c[2]) for c in json.loads(row[0])]
+        if seats and all(s.model in providers for s in seats):
+            return seats
+    except (TypeError, ValueError, IndexError, KeyError):
+        pass
+    return allocate_seats([m for m in MODELS if m in providers])
+
+
 def _rounds(conn, r: _Run, a, q, providers) -> None:
     from app.services.postings.draft import _add_gap
 
-    seats = allocate_seats([m for m in MODELS if m in providers])
+    seats = _seats_of(conn, r.rid, providers)
     by_no = {s.no: s for s in seats}
     prefix = shared_prefix(conn, a)
     evidence = a["text"] + "\n" + "\n".join(_cards(conn, a))
     counts = " · ".join(f"{MODEL_LABEL[m]} {n}명" for m, n in seat_counts(seats).items())
 
     # 1. 혼자 읽기 ----------------------------------------------------
-    r.emit(1, "system", f"심사위원 15명이 각자 답을 읽고 있어요. ({counts})")
+    r.emit(1, "system", f"심사위원 {len(seats)}명이 각자 답을 읽고 있어요. ({counts})")
     raised: list[tuple[Seat, dict]] = []
     answered, clean = 0, 0
     for seat, data, err in r.ask_all([(s, providers[s.model], solo_prompt(prefix, s)) for s in seats]):
@@ -571,7 +590,7 @@ def _rounds(conn, r: _Run, a, q, providers) -> None:
 
 def _send_question(conn, q, iid: int, ask: str) -> int | None:
     from app.services.postings.draft import _add_gap
-    gid = _add_gap(conn, q["posting_id"], q, None, "note", "did", ask, "15인 심사에서 나온 질문")
+    gid = _add_gap(conn, q["posting_id"], q, None, "note", "did", ask, "모의 심사에서 나온 질문")
     qq = conn.execute("SELECT id FROM questions WHERE origin = 'essay' AND origin_id = ?", (gid,)).fetchone()
     conn.execute("UPDATE review_issues SET question_id = ? WHERE id = ?", (qq[0] if qq else None, iid))
     conn.commit()

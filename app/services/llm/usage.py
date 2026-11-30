@@ -5,9 +5,9 @@
 
 설정 키
 - budget.monthly_calls   한 달 한도(번). 0 이면 한도 없음
-- budget.quick_only_80   한도 80% 넘으면 15인 심사는 막고 빠른 검토만
+- budget.quick_only_80   한도 80% 넘으면 모의 심사는 막고 빠른 검토만
 - budget.max_tokens      한 번에 보내는 양(토큰). 넘으면 원문 대신 경험 카드만 잘라 보낸다
-- budget.preview         15인 심사 전에 보낼 내용·호출 수를 먼저 보여 준다
+- budget.preview         모의 심사 전에 보낼 내용·호출 수를 먼저 보여 준다
 - llm.reuse              같은 내용이면 지난 AI 답을 다시 쓴다
 """
 
@@ -21,7 +21,7 @@ from app.services.llm.providers import LLMError
 
 DEFAULTS = {"budget.monthly_calls": 300, "budget.quick_only_80": True, "budget.max_tokens": 4000,
             "budget.preview": True, "llm.reuse": True}
-PURPOSE_LABEL = {"review_panel": "15인 심사", "review_quick": "빠른 검토", "essay_draft": "초안", "essay_plan": "경험 나누기",
+PURPOSE_LABEL = {"review_panel": "모의 심사", "review_quick": "빠른 검토", "essay_draft": "초안", "essay_plan": "경험 나누기",
                  "ledger": "경험 장부", "posting": "요건 카드", "form_map": "양식 칸", "job_gaps": "직무별 빈 곳",
                  "exp_category": "경험 분류"}
 TOKEN_CHOICES = (2000, 3000, 4000, 6000, 8000)
@@ -62,11 +62,11 @@ def reuse(conn: sqlite3.Connection) -> bool:
 
 
 def check(conn: sqlite3.Connection, need: int = 1, panel: bool = False) -> None:
-    """한도를 넘길 것 같으면 LLMError. 15인 심사는 80% 규칙도 본다."""
+    """한도를 넘길 것 같으면 LLMError. 모의 심사는 80% 규칙도 본다."""
     m = month(conn)
     if not m["limit"]:
         return
     if panel and setting(conn, "budget.quick_only_80") and m["over80"]:
-        raise LLMError(f"이번 달 AI를 한도의 {m['percent']}% 썼어요. 15인 심사는 쉬고 빠른 검토만 할게요. 설정에서 바꿀 수 있어요.")
+        raise LLMError(f"이번 달 AI를 한도의 {m['percent']}% 썼어요. 모의 심사는 쉬고 빠른 검토만 할게요. 설정에서 바꿀 수 있어요.")
     if m["calls"] + need > m["limit"]:
         raise LLMError(f"이번 달 AI 한도({m['limit']:,}번) 안에서 {need}번을 더 쓸 수 없어요. 설정에서 한도를 올리거나 다음 달에 해 주세요.")

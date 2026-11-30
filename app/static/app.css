@@ -1273,3 +1273,5 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rcard__scores b.is-low { color: var(--t-orange-ink); }
 /* 줄 수 자르기(-webkit-line-clamp)를 받은 칸이라도 .wrap 은 다 보여 준다(자른 칸에 overflow 만 풀면 줄이 겹침) */
 .item__body small.wrap, .item__body .wrap { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+.pcard__size { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--t-gray600); }
+.pcard__size select { width: auto; padding: 4px 8px; font-size: 13px; }

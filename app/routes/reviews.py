@@ -1,4 +1,4 @@
-"""F-12·F-13 15인 모의 심사: T-05a 실시간(SSE 로 review_events 다시 틀기), T-05b 결과."""
+"""F-12·F-13 모의 심사: T-05a 실시간(SSE 로 review_events 다시 틀기), T-05b 결과."""
 
 from __future__ import annotations
 
@@ -27,15 +27,22 @@ def _db_path(conn):
 
 
 @router.post("/postings/{pid}/essays/{qid}/panel")
-def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0),
+def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0), size: int = Form(0),
                 text: str | None = Form(None), exp: list[str] = Form([])):
     conn = request.app.state.db
+    from app.db.settings import set_setting
     from app.services.postings import essays
+    from app.services.review.seats import clamp
     essays.keep_typed(conn, pid, qid, text, exp)
+    if size:   # 고른 심사위원 수는 다음에도 그대로
+        size = clamp(size)
+        set_setting(conn, panel.SIZE, size)
+        conn.commit()
+    size = size or panel.size_of(conn)
     providers = _providers(request)
     try:
         if not confirm and usage.setting(conn, "budget.preview"):
-            pv = panel.preview(conn, pid, qid, providers)
+            pv = panel.preview(conn, pid, qid, providers, size)
             if pv:      # F-19 보내기 전에 보낼 내용과 호출 수를 먼저 보여 준다
                 q = conn.execute("SELECT q.no, p.company FROM essay_questions q JOIN postings p ON p.id = q.posting_id WHERE q.id = ?",
                                  (qid,)).fetchone()
@@ -43,7 +50,7 @@ def start_panel(request: Request, pid: int, qid: int, confirm: int = Form(0),
                 page["headline"] = f"AI를 많아야 {pv['max_calls']}번 불러요"
                 return templates.TemplateResponse(request, "panel_preview.html", {
                     "nav": NAV, "page": page, "pv": pv, "pid": pid, "qid": qid, "no": q["no"], "company": q["company"]})
-        r = panel.start(conn, pid, qid, providers)
+        r = panel.start(conn, pid, qid, providers, size)
     except (ValueError, LLMError) as e:      # 답 없음, 연결된 AI 없음, 이번 달 한도
         request.app.state.flash = str(e)
         return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
@@ -63,7 +70,7 @@ def live_page(request: Request, rid: int):
         return RedirectResponse("/", status_code=303)
     page = dict(nav_page("/"))
     page["headline"] = {"done": "심사를 마쳤어요", "failed": "심사가 멈췄어요", "paused": "심사를 잠시 멈췄어요"}.get(
-        v["status"], "15명이 답을 읽고 있어요")
+        v["status"], f"{len(v['seats'])}명이 답을 읽고 있어요")
     return templates.TemplateResponse(request, "review_live.html", {"nav": NAV, "page": page, "v": v})
 
 
