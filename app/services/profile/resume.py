@@ -238,7 +238,7 @@ def stale(conn: sqlite3.Connection) -> bool:
 
 
 def built(conn: sqlite3.Connection) -> bool:
-    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    from app.services.ledger.prompt import STRUCTURE as LEDGER_VERSION
     return get_setting(conn, "ledger.version") == LEDGER_VERSION
 
 
@@ -261,7 +261,7 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
     이력서 항목만의 AI 는 없다. 장부가 곧 이력서 항목이다."""
     from app.services.ledger import items as ledger_items
     from app.services.ledger import update as ledger
-    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    from app.services.ledger.prompt import STRUCTURE as LEDGER_VERSION
     refresh_auto(conn)
     if not built(conn) and get_setting(conn, "ledger.reset_for") != LEDGER_VERSION:   # 새 방식으로 처음 한 번만 지운다
         ledger_items.reset(conn)
@@ -280,7 +280,7 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
 def rebuild(conn: sqlite3.Connection, provider=None) -> str:
     """처음부터 다시: 판정을 지우고 모든 문단을 다시 읽는다."""
     from app.services.ledger import items as ledger_items
-    from app.services.ledger.prompt import VERSION as LEDGER_VERSION
+    from app.services.ledger.prompt import STRUCTURE as LEDGER_VERSION
     ledger_items.reset(conn)
     set_setting(conn, "ledger.version", "")
     set_setting(conn, "ledger.reset_for", LEDGER_VERSION)
