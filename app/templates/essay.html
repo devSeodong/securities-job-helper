@@ -56,7 +56,7 @@
 
 
   {% set gaps = v.gaps %}
-  {% if gaps or (v.current and v.current.notes and v.current.notes.sentences|selectattr("flags")|list) %}
+  {% if gaps or v.gaps_done or (v.current and v.current.notes and v.current.notes.sentences|selectattr("flags")|list) %}
   <section class="card" id="gaps">
     <div class="card__head"><h2 class="card__title">초안에 필요한 답 {{ tip("여기서 바로 답하면 돼요. 경험과 이어진 답은 그 경험 카드에도 들어가요.") }}</h2>
       {% set gopen = gaps|selectattr("status", "equalto", "open")|list|length %}{% if gopen %}<span class="muted small">{{ gopen }}개 남았어요</span>{% endif %}</div>
@@ -77,6 +77,16 @@
         <span class="tag {{ 'tag--orange' if g.status == 'open' else 'tag--green' if g.status == 'answered' else 'tag--gray' }}">{{ {"open": "답 기다림", "answered": "답함", "unknown": "모름"}[g.status] }}</span></li>
       {% endfor %}
     </ol>
+    {% elif v.gaps_done %}<p class="muted">지금 물어볼 건 없어요.</p>
+    {% endif %}
+    {% if v.gaps_done %}
+    <details class="more">
+      <summary><span>이미 답한 질문 {{ v.gaps_done|length }}개 {{ tip("답은 지워지지 않고 다음 AI 초안에 계속 쓰여요.") }}</span><span class="muted">보기 ›</span></summary>
+      <ol class="rows gaps">{% for g in v.gaps_done %}
+        <li class="item gap-item"><span class="item__body"><span class="wrap">{{ g.ask }}</span>
+          <small>{{ "답: " ~ g.answer if g.status == "answered" and g.answer else "모른다고 했어요" }}</small></span></li>
+      {% endfor %}</ol>
+    </details>
     {% endif %}
     {% set flagged = v.current.notes.sentences|selectattr("flags")|list if v.current and v.current.notes else [] %}
     {% if flagged %}

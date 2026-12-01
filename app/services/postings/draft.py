@@ -351,11 +351,26 @@ def _priority(deadline: str | None) -> int:
     return 10 + max(0, 30 - n)
 
 
+def _used_notes(conn, qid: int) -> set[int]:
+    last = conn.execute("SELECT notes_json FROM essay_answers WHERE essay_question_id = ? AND source = 'ai' "
+                        "ORDER BY version DESC LIMIT 1", (qid,)).fetchone()
+    return set(json.loads(last["notes_json"] or "{}").get("notes", [])) if last else set()
+
+
+def gaps_split(conn, qid: int, gaps: list[dict], version: int) -> tuple[list[dict], list[dict]]:
+    """「초안에 필요한 답」에 보일 것 / 접어 둘 것. 답했거나 「몰라요」 한 질문은 그 답이 들어간 AI 초안이 나왔거나
+    그 뒤로 자소서 버전이 바뀌면 접는다(질문이 끝없이 쌓이지 않게). 답은 지워지지 않고 다음 초안에 계속 쓰인다."""
+    used = _used_notes(conn, qid)
+    show, done = [], []
+    for g in gaps:
+        old = g["status"] != "open" and (g["id"] in used or (g.get("done_version") or 0) < version)
+        (done if old else show).append(g)
+    return show, done
+
+
 def gap_status(conn, qid: int) -> dict:
     """빈 자리 질문 상태. answered_since: 마지막 AI 초안 뒤에 새로 답한 질문 수(다시 쓸 이유)."""
     rows = conn.execute("SELECT id, status FROM essay_gaps WHERE essay_question_id = ?", (qid,)).fetchall()
-    last = conn.execute("SELECT notes_json FROM essay_answers WHERE essay_question_id = ? AND source = 'ai' "
-                        "ORDER BY version DESC LIMIT 1", (qid,)).fetchone()
-    used = set(json.loads(last["notes_json"] or "{}").get("notes", [])) if last else set()
+    used = _used_notes(conn, qid)
     return {"open": sum(r["status"] == "open" for r in rows), "total": len(rows),
             "answered_since": sum(1 for r in rows if r["status"] != "open" and r["id"] not in used)}
