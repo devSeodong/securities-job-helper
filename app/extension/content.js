@@ -26,16 +26,25 @@ S.scan = (base) => {
   const prefix = base + Math.random().toString(36).slice(2, 6) + "_";
 
   const txt = (s) => (s || "").replace(/\s+/g, " ").trim();
+  // 「답변을 선택하세요.」「- 선택 -」 같은 안내 글은 이름표가 아니다(목록 단추·첫 보기 글)
+  const PH = /^[-\s]*(답변|항목|내용|값)?[을를]?\s*(선택|입력)\s*(하세요|해\s*주세요|하십시오)?[.\s-]*$/;
+  const NOTE = /(^|[\s_-])(guide|help|hint|notice|desc\w*|tip|caution|wrapGuide)($|[\s_-])/i;
+  const lab = (s) => { const t = txt(s); return PH.test(t) || /^[-=_.\s]*$/.test(t) ? "" : t; };
   const shown = (el) => {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none";
   };
   // 칸 주변 글에서 이름표 찾기: 표의 왼쪽 칸 → 표 머리글 → 앞 형제 → 부모 글 → placeholder
   const around = (el) => {
+    // 목록 칸의 첫 보기가 안내(「장애정도」「계급을 선택하세요.」)면 그게 이름
+    if (el.tagName === "SELECT" && el.options.length && !el.options[0].value && lab(el.options[0].text)) {
+      const o = lab(txt(el.options[0].text).replace(/\s*[을를]?\s*(선택|입력)\s*(하세요|해\s*주세요|하십시오)?[.\s]*$/, ""));
+      if (o) return o;
+    }
     const cell = el.closest("td,th");
     if (cell) {
       let p = cell.previousElementSibling;
-      while (p) { const t = txt(p.innerText); if (t) return t; p = p.previousElementSibling; }
+      while (p) { const t = lab(bare(p)); if (t) return t; p = p.previousElementSibling; }
       const row = cell.parentElement, table = cell.closest("table");
       if (table && row) {
         const idx = [...row.children].indexOf(cell);
@@ -45,11 +54,15 @@ S.scan = (base) => {
     }
     const fs = el.closest("fieldset");
     let node = el;
-    for (let i = 0; i < 3 && node; i++) {
+    for (let i = 0; i < 4 && node; i++) {
       let p = node.previousElementSibling;
       while (p) {
-        if (!p.matches("input,select,textarea,button")) {
-          const t = txt(p.innerText);
+        // 다른 칸이 든 덩어리(라디오 묶음 …)의 글은 그 칸의 보기라서 이름표로 쓰지 않는다
+        // 안내 글 덩어리(「※ …」, class guide·help·notice …)도 이름표가 아니다
+        if (!p.matches("input,select,textarea,button") && !p.querySelector("input:not([type=hidden]),select,textarea,button")
+            && !NOTE.test(typeof p.className === "string" ? p.className : "")) {
+          const t = lab(p.innerText);
+          if (/^[※*·•]/.test(t) && t.length > 20) { p = p.previousElementSibling; continue; }
           if (t && t.length <= 300) return t;
         }
         p = p.previousElementSibling;
@@ -58,11 +71,24 @@ S.scan = (base) => {
       if (node === fs) break;
     }
     if (fs) { const lg = fs.querySelector("legend"); if (lg && txt(lg.innerText)) return txt(lg.innerText); }
-    return txt(el.getAttribute("placeholder") || el.getAttribute("title") || "");
+    const ph = lab(el.getAttribute("placeholder") || el.getAttribute("title") || "");
+    if (ph) return ph;
+
+    // 이름표가 따로 없고 묶음 제목이 곧 질문인 화면(「장애여부」 제목 아래 비대상·대상)
+    return (section(el).split(" > ").pop() || "");
+  };
+  // 보이는 글(innerText)에서 안에 든 목록·글 칸의 글만 뺀다(숨은 글은 원래 안 들어온다)
+  const bare = (l) => {
+    let t = l.innerText || "";
+    for (const x of l.querySelectorAll("select,textarea")) { const v = x.innerText || ""; if (v) t = t.replace(v, " "); }
+    return t;
   };
   const own = (el) => {
-    if (el.labels && el.labels.length) { const t = txt([...el.labels].map((l) => l.innerText).join(" ")); if (t) return t; }
+    // 칸을 감싼 <label> 은 그 안의 목록 보기 글(「계급을 선택하세요 이병 일병 …」)까지 innerText 에 들어온다 → 칸 글은 빼고 읽는다
+    if (el.labels && el.labels.length) { const t = lab([...el.labels].map(bare).join(" ")); if (t) return t; }
     if (el.getAttribute("aria-label")) return txt(el.getAttribute("aria-label"));
+    // 칸에 단 설명(title="상세 주소")은 둘레의 큰 이름표(「현주소」)보다 그 칸을 정확히 말한다
+    if (el.tagName !== "SELECT" && lab(el.getAttribute("title"))) return lab(el.getAttribute("title"));
     const by = el.getAttribute("aria-labelledby");
     if (by) { const t = txt(by.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || "").join(" ")); if (t) return t; }
     return "";
@@ -110,7 +136,11 @@ S.scan = (base) => {
     // 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸(「학교검색」 「키워드 입력 후 Enter로 검색」)
     const inline = !sbtn && inlineSearch(el);
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
-    if ((type === "radio" || type === "checkbox") && closed(el)) continue;
+    const hid = (type === "radio" || type === "checkbox") && closed(el);
+    // 접힌 목록 안 보기는 하나씩 칸이 아니다. 이름이 같은 보기들은 아래에서 한 칸(목록 단추를 짚음)으로 묶고, 이름 없는 건 버린다
+    if (hid && !(el.name && (type === "radio" || boxes[el.name] >= 3))) continue;
+    // 고른 답을 보여 주려고 사이트가 둔 이름 없는 체크(글도 숨김)는 칸이 아니다
+    if (type === "checkbox" && !el.name && !el.id && !own(el)) continue;
     const many = type === "checkbox" && el.name && boxes[el.name] >= 3;
     if ((type === "radio" || many) && el.name && radios[el.name]) {
       radios[el.name].options.push(own(el) || el.value);
@@ -285,17 +315,19 @@ S.clear = () => {
 S.point = (sjh, msg, step, remember) => {
   unwait();
   const group = els(sjh);
-  const el = group[0];
+  let el = group[0];
   if (!el) return false;
+  // 접힌 목록 안 보기(숨은 체크)는 보이는 목록 단추 쪽을 짚는다
+  const anchor = (() => { let a = el; while (a && a !== document.body && !visible(a)) a = a.parentElement; return a || el; })();
   ensure();
-  el.scrollIntoView({ block: "center", behavior: "smooth" });
-  target = el;
+  anchor.scrollIntoView({ block: "center", behavior: "smooth" });
+  target = anchor;
   ring.style.display = "block";
   bubble.style.display = "block";
   bubble.textContent = msg;
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(place);
-  setTimeout(() => moveCursor(el), 350);
+  setTimeout(() => moveCursor(anchor), 350);
   // 칸을 누르면 말풍선·커서를 치운다(달력·검색 창이 그 자리에 뜬다)
   const hide = () => { bubble.style.display = "none"; cursor.style.left = "-40px"; cursor.style.top = "-40px"; };
   for (const g of group) { g.addEventListener("focus", hide, { once: true }); g.addEventListener("mousedown", hide, { once: true }); }

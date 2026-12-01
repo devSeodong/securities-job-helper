@@ -490,11 +490,95 @@ DROPDOWN_CHECKS = """<!doctype html><html><head><meta charset="utf-8"></head><bo
 </body></html>"""
 
 
-def test_closed_dropdown_choices_are_not_steps(page, tmp_path):
+def test_closed_dropdown_choices_are_one_question(page, tmp_path):
     fields = _open(page, tmp_path, DROPDOWN_CHECKS)
     names = [f["name"] for f in fields]
-    assert "extra[0].item" not in names                      # 접힌 목록 안 보기 7개는 안 읽음
+    assert names.count("extra[0].item") == 1                 # 접힌 목록 안 보기 7개는 한 칸(질문 하나)
+    closed = next(f for f in fields if f["name"] == "extra[0].item")
+    assert closed["label"] == "입사지원을 선택한 이유 2가지를 고르세요" and len(closed["options"]) == 7
     assert names.count("extra[1].item") == 1                 # 펼쳐진 보기 4개는 한 칸
     group = next(f for f in fields if f["name"] == "extra[1].item")
     assert len(group["options"]) == 4
     assert names.count("agree1") == 1                        # 동의 체크는 그대로 하나씩
+
+
+MILITARY = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="subject"><h2>병역사항</h2>
+ <div class="row"><label class="span">병역구분</label>
+  <div class="span"><label><input type="radio" name="military.militaryTypeCode" value="0"><span>비대상</span></label>
+   <label><input type="radio" name="military.militaryTypeCode" value="1"><span>군필</span></label></div></div>
+ <div class="row"><label class="span">계급</label>
+  <label class="span"><select name="military.militaryPositionCode" disabled><option value="">계급을 선택하세요.</option><option>이병</option><option>일병</option></select></label>
+  <label class="span">복무기간</label>
+  <label class="span"><input name="military.militaryStartDate" disabled><input name="military.militaryEndDate" disabled></label></div>
+</div></body></html>"""
+
+
+def test_select_inside_label_is_named_by_its_row_and_off_fields_are_not_asked(client, page, tmp_path):
+    """recruiter.co.kr: 목록 칸을 <label> 이 감싸서 보기 글(「계급을 선택하세요. 이병 일병 …」)이 이름표가 되던 것.
+    꺼진 칸(앞 구분 칸을 골라야 켜짐)인데 넣을 값이 없으면 묻지 않는다."""
+    fields = _open(page, tmp_path, MILITARY)
+    by = {f["name"]: f for f in fields}
+    assert by["military.militaryPositionCode"]["label"] == "계급"
+    assert by["military.militaryStartDate"]["label"] == "복무기간"
+    assert by["military.militaryTypeCode"]["label"] == "병역구분"
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (5, '자차증권', '영업')")
+    db.commit()
+    rows = {r["f"]["name"]: r for r in web.plan(db, 5, web.fields_from(fields), use_ai=False)}
+    for n in ("military.militaryPositionCode", "military.militaryStartDate", "military.militaryEndDate"):
+        assert rows[n]["status"] == "none", n
+    assert rows["military.militaryTypeCode"]["status"] in ("ask", "ready")
+    # 서약 예/아니오는 전에 고른 값이 있어도 앱이 넣지 않는다
+    web.remember(db, "본인은 해외여행에 결격사유가 없음을 서약합니다.", "예")
+    pledge = web.fields_from([{"sjh": "p", "label": "본인은 해외여행에 결격사유가 없음을 서약합니다.", "type": "select-one",
+                               "tag": "select", "options": ["답변을 선택하세요.", "예", "아니오"]}])
+    assert web.plan(db, 5, pledge, use_ai=False)[0]["status"] == "ask"
+
+
+QUESTIONS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="subject"><h2>지원분야</h2>
+ <div class="row"><label class="span">직무</label>
+  <label class="span"><select name="applySector[0].depth0"><option value="">----------</option><option>영업</option></select></label></div></div>
+<div class="subject"><h2>추가질문</h2>
+ <div class="row">
+  <div class="span">입사지원을 선택한 가장 주요한 이유 2가지를 선택하여 주세요</div>
+  <div class="span"><button type="button">답변을 선택하세요.</button>
+   <div class="dropdown-menu" style="display:none">
+""" + "".join(f'<label class="checkbox"><input type="checkbox" name="additionalInfo[0].selectedItem" value="{i}"><span>이유{i}</span></label>' for i in range(7)) + """
+   </div></div>
+  <div class="span">""" + "".join(f'<label class="selectedCheckbox"><input type="checkbox"><span style="display:none">이유{i}</span></label>' for i in range(6)) + """</div>
+ </div>
+ <div class="row">
+  <div class="span">근무를 희망하는 지역을 선택하여 주시기 바랍니다.</div>
+  <label class="span"><select name="additionalInfo[1].selectedItem"><option value="">답변을 선택하세요.</option><option>서울</option><option>대전</option></select></label>
+ </div></div>
+<div class="subject"><h2>주소</h2>
+ <div class="wrapGuide"><div class="guide">현재 실제로 거주하는 주소를 입력하여 주세요</div></div>
+ <div class="row"><label class="span">현주소</label>
+  <div class="span"><div class="row"><div class="span"><button type="button">우편번호</button><input type="hidden" name="currentAddress.zipCode"></div></div>
+   <div class="row"><div class="span"><input name="currentAddress.detailAddress" title="상세 주소"></div></div></div></div></div>
+<div class="subject"><h2>장애여부</h2>
+ <div class="wrapGuide"><div class="guide hasTitle">취업보호 법령에 의거 우대합니다.</div></div>
+ <div class="row">
+  <div class="span"><label><input type="radio" name="handicap.handicapYn" value="N"><span>비대상</span></label>
+   <label><input type="radio" name="handicap.handicapYn" value="Y"><span>대상</span></label></div>
+  <label class="span"><select name="handicap.handicapGradeCode" disabled><option value="">장애정도</option><option>심한 장애인</option></select></label>
+ </div></div>
+</body></html>"""
+
+
+def test_recruiter_question_rows_are_named_by_the_question(page, tmp_path):
+    """recruiter.co.kr 추가질문·장애여부: 질문 문장이 이름표, 「답변을 선택하세요」·「-----」 같은 안내 글은 이름표가 아니다.
+    고른 답을 보여 주는 이름 없는 체크(글 숨김)는 칸이 아니고, 접힌 목록의 보기는 질문 한 칸이다."""
+    fields = _open(page, tmp_path, QUESTIONS)
+    by = {f["name"]: f for f in fields}
+    assert len(fields) == 6, [f["label"] for f in fields]
+    assert by["currentAddress.detailAddress"]["label"] == "상세 주소"
+    assert by["applySector[0].depth0"]["label"] == "직무"
+    assert by["additionalInfo[0].selectedItem"]["label"].startswith("입사지원을 선택한 가장 주요한 이유")
+    assert by["additionalInfo[1].selectedItem"]["label"].startswith("근무를 희망하는 지역")
+    assert by["handicap.handicapYn"]["label"] == "장애여부"
+    assert by["handicap.handicapGradeCode"]["label"] == "장애정도"
+    # 숨은 보기 묶음을 짚으면 보이는 목록 단추 쪽을 짚는다
+    assert page.evaluate("(s) => window.__sjh.point(s, '골라 주세요', 0, false)", by["additionalInfo[0].selectedItem"]["sjh"])
