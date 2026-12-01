@@ -54,6 +54,16 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                 if not twin.get(c) and x.get(c):
                     twin[c] = x[c]
         out[sec] = keep
+    exp_ids = {x["_exp"] for rows in out.values() for x in rows if x["_exp"]}
+    if exp_ids:   # 경험 카드에서 온 줄은 그 카드 이야기도 들고 있다(지원서 「교육내용」「활동내용」 같은 주관식 칸을 채울 때 씀)
+        q = ",".join("?" * len(exp_ids))
+        story = {r["id"]: {c: (r[c] or "").strip() for c in ("situation", "role", "action", "result", "metrics", "extra")}
+                 for r in conn.execute(f"SELECT id, situation, role, action, result, metrics, extra FROM experiences WHERE id IN ({q})",
+                                       tuple(exp_ids))}
+        for rows in out.values():
+            for x in rows:
+                if x["_exp"] in story:
+                    x["_story"] = story[x["_exp"]]
     return out
 
 
@@ -359,6 +369,16 @@ FAMILY: dict[str, list[tuple[str, dict[str, str]]]] = {
         ("AI 활용능력", {"모델/도구명": "프로그램명", "숙련도": "수준", "활용성과": "활용내용"}),
         ("협업도구", {"숙련도": "수준"}),
     ],
+    "교육이수": [
+        ("국비교육", {}),
+        ("부트캠프", {"운영기관": "교육기관", "커리큘럼": "교육내용"}),
+        ("직업교육(NCS)", {"기관명": "교육기관"}),
+        ("직업훈련", {"훈련과정명": "과정명", "훈련기관": "교육기관", "시간": "교육시간"}),
+        ("직무 전문교육", {"시간": "교육시간"}),
+        ("사내교육", {"교육명": "과정명", "회사명": "교육기관"}),
+        ("온라인 강의", {"강의명": "과정명", "플랫폼": "교육기관", "시간": "교육시간"}),
+        ("수료증", {"발급기관": "교육기관", "수료일": "종료일"}),
+    ],
     "수상": [
         ("교내수상", {"학교명": "수여기관", "수상등급": "수상등급"}),
         ("교외수상", {"주최기관": "수여기관"}),
@@ -366,7 +386,7 @@ FAMILY: dict[str, list[tuple[str, dict[str, str]]]] = {
         ("해커톤 수상", {"대회명": "상훈명", "주최기관": "수여기관", "등급": "수상등급", "기여내용": "내용"}),
     ],
 }
-_NAME_COL = {"컴퓨터활용": "프로그램명", "수상": "상훈명"}
+_NAME_COL = {"컴퓨터활용": "프로그램명", "수상": "상훈명", "교육이수": "과정명"}
 
 
 # 날짜 칸이 있는 반복 묶음은 지원서에 최근 것부터 넣는다(장부에 쌓인 순서는 읽은 자료 순서라 뒤섞여 보인다)
@@ -418,7 +438,7 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
                 if to in row and v and not row[to]:
                     row[to] = v
             if any(row.get(c) for c in cols(sec)):
-                add(row | {"_source": x.get("_source"), "_from": other, "_exp": x.get("_exp")})
+                add(row | {"_source": x.get("_source"), "_from": other, "_exp": x.get("_exp"), "_story": x.get("_story")})
     if sec in SORT_DATE:
         out.sort(key=lambda r: _when(sec, r) or "0", reverse=True)   # 날짜 없는 줄은 맨 뒤(파이썬 정렬은 안정이라 나머지 순서는 그대로)
     return out
@@ -470,9 +490,26 @@ def _derived(sec: str, col: str, row: dict) -> str | None:
         return row.get("점수") or None   # OPIc·TOEIC Speaking 은 점수 칸에 등급(IH)을 적어 둔 경우
     if sec == "컴퓨터활용" and col == "구분":
         return _sw_kind(row.get("프로그램명") or "", row.get("_from") or "")
+    if (story := row.get("_story")) and (parts := _story_for(col)):
+        # 지원서의 주관식 설명 칸(교육내용·활동내용·본인역할 …)이 장부 줄엔 비어 있어도 이어진 경험 카드 이야기로 채운다
+        text = "\n".join(story[p] for p in parts if story.get(p))
+        if text:
+            return text
     if col in ORG_ROLES:   # 주최·주관·수여기관은 같은 곳인 경우가 많고 자료엔 하나만 적혀 있기 쉽다
         return next((row[c] for c in ORG_ROLES[col] if row.get(c)), None)
     return None
+
+
+# 설명 칸 → 경험 카드의 어느 칸으로 채우는지. 이름·날짜·기관 같은 짧은 칸은 넣지 않는다
+_STORY_COLS = (
+    (r"^(본인)?역할$|^담당역할$|^기여내용$", ("role",)),
+    (r"성과|결과|수상사유", ("result", "metrics")),
+    (r"내용$|^담당업무$|^주요업무$|^업무내용$|^커리큘럼$|^활동$|^설명$|^상세", ("situation", "action", "result")),
+)
+
+
+def _story_for(col: str) -> tuple[str, ...] | None:
+    return next((parts for rx, parts in _STORY_COLS if re.search(rx, col)), None)
 
 
 # 기관 칸끼리 서로 대신하는 순서(같은 줄 안에서만). 교육기관·소속기관·수행기관처럼 뜻이 다른 칸은 넣지 않는다
