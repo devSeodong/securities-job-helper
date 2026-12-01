@@ -23,7 +23,10 @@ DEFAULTS = {"budget.monthly_calls": 300, "budget.quick_only_80": True, "budget.m
             "budget.preview": True, "llm.reuse": True, "llm.light": True}
 PURPOSE_LABEL = {"review_panel": "모의 심사", "review_quick": "빠른 검토", "essay_draft": "초안", "essay_plan": "경험 나누기",
                  "ledger": "경험 장부", "posting": "요건 카드", "form_map": "양식 칸", "job_gaps": "직무별 빈 곳",
-                 "exp_category": "경험 분류"}
+                 "exp_category": "경험 분류", "exp_digest": "한눈에 요약", "review_panel_fix": "심사 고친 문장",
+                 "essay_fit": "글자 수 맞추기", "ledger_story": "경험 정리", "ledger_audit": "장부 점검",
+                 "ledger_recheck": "장부 다시 보기", "ledger_describe": "설명 칸 채우기", "web_choose": "보기 고르기",
+                 "web_issuer": "발급기관", "resume_custom": "새 이력서 칸", "forms": "양식 칸"}
 TOKEN_CHOICES = (2000, 3000, 4000, 6000, 8000)
 CHARS_PER_TOKEN = 1.5      # 한국어 대략
 
