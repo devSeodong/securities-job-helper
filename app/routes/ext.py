@@ -229,6 +229,27 @@ async def posting(request: Request):
     url, title, text = (str(body.get(k) or "") for k in ("url", "title", "text"))
     if not url.startswith(("http://", "https://")):
         return JSONResponse({"ok": False, "msg": "공고 화면이 아니에요. 공고를 연 다음 다시 눌러 주세요."}, status_code=400)
+    # 지원서 안쪽 화면(자소서 문항 칸이 있는 화면)이면 새 공고로 만들지 않고, 저장해 둔 그 공고에 문항을 더한다.
+    # 자소서 문항은 대개 「지원하기」를 누른 뒤에만 보여서 공고 화면만 읽어서는 못 가져온다
+    fields = web.fields_from(body.get("fields") or [])
+    if web.essays_from(fields):
+        pid = body.get("pid") if isinstance(body.get("pid"), int) and store.detail(conn, body.get("pid")) else None
+        pid = pid or _match(conn, url) or (body.get("last") if isinstance(body.get("last"), int)
+                                           and store.detail(conn, body.get("last")) else None)
+        if not pid:
+            return {"ok": False, "pick": True,
+                    "msg": "자소서 문항이 있는 지원서 화면이에요. 새 공고로 만들지 않을게요. 어느 공고의 지원서인지 골라 주세요."}
+        n = web.import_essays(conn, pid, fields)
+        if host := _host(url):   # 다음부터 이 지원 사이트는 이 공고로
+            hosts = get_setting(conn, HOSTS) or {}
+            hosts[host] = pid
+            set_setting(conn, HOSTS, hosts)
+            set_setting(conn, f"apply.url.{pid}", url)
+            conn.commit()
+        name = _label(dict(store.detail(conn, pid)))
+        msg = (f"지원서 화면이라 새 공고로 만들지 않고 「{name}」에 자소서 문항 {n}개를 더했어요." if n
+               else f"「{name}」에 이 화면의 자소서 문항이 이미 다 있어요.")
+        return {"ok": True, "pid": pid, "essays": n, "msg": msg, "open": f"/postings/{pid}"}
     parts = _ocr_page_images(conn, url, body.get("images") or [])
     full = "\n".join(x for x in (title, text.strip()) if x)
     if parts:
@@ -254,4 +275,6 @@ async def posting(request: Request):
             pid, msg = store.add_posting(conn, url=url, ocr=_ocr(conn))
     except FetchError as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    if not conn.execute("SELECT 1 FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone():
+        msg += " 자소서 문항은 아직 없어요. 「지원하기」를 눌러 문항이 보이는 화면에서 이 버튼을 한 번 더 누르면 이 공고에 문항을 더해요."
     return {"ok": True, "pid": pid, "msg": msg, "open": f"/postings/{pid}"}
