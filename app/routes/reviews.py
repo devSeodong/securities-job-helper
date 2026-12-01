@@ -158,6 +158,46 @@ def issue_question(request: Request, rid: int, iid: int):
     return RedirectResponse(f"/reviews/{rid}#issue-{iid}", status_code=303)
 
 
+@router.post("/reviews/{rid}/issues/{iid}/answer")
+def issue_answer(request: Request, rid: int, iid: int, text: str = Form("")):
+    """「알려 주고 고치기」: 답을 장부에 넣고 그 사실로 고친 문장을 받는다."""
+    conn = request.app.state.db
+    try:
+        ok = panel.answer_issue(conn, rid, iid, text, _providers(request))
+        quoted = conn.execute("SELECT quote FROM review_issues WHERE id = ?", (iid,)).fetchone()
+        request.app.state.flash = ("알려 준 내용으로 고친 문장을 만들었어요. 보고 넣어 주세요." if ok
+                                   else "알려 준 내용은 경험에 넣었어요. 고치려면 조금 더 알려 주세요." if quoted and quoted[0]
+                                   else "알려 준 내용은 경험에 넣었어요. 다음 초안과 검토에 써요.")
+    except (KeyError, StopIteration):
+        pass
+    except (ValueError, LLMError) as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/reviews/{rid}#issue-{iid}", status_code=303)
+
+
+@router.post("/reviews/{rid}/issues/{iid}/refix")
+def issue_refix(request: Request, rid: int, iid: int):
+    """반박이 엇갈려 고친 문장이 없는 지적: 그래도 고친 문장을 받아 본다."""
+    conn = request.app.state.db
+    try:
+        ok = panel.refix(conn, rid, iid, _providers(request))
+        request.app.state.flash = None if ok else "고치려면 알려 줄 내용이 더 필요해요."
+    except (KeyError, StopIteration):
+        pass
+    except (ValueError, LLMError) as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/reviews/{rid}#issue-{iid}", status_code=303)
+
+
+@router.post("/reviews/{rid}/issues/{iid}/unknown")
+def issue_unknown(request: Request, rid: int, iid: int):
+    try:
+        panel.unknown_issue(request.app.state.db, rid, iid)
+    except KeyError:
+        pass
+    return RedirectResponse(f"/reviews/{rid}", status_code=303)
+
+
 @router.post("/reviews/{rid}/issues/{iid}/dismiss")
 def issue_dismiss(request: Request, rid: int, iid: int):
     panel.dismiss(request.app.state.db, rid, iid)

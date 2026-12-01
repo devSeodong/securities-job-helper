@@ -60,7 +60,7 @@ def test_result_page_shows_length_after_fix(client, two):
     panel.run(db, r["id"], two)
     i = next(x for x in panel.view(db, r["id"])["left"] if x["suggestion_after"])
     page = client.get(f"/reviews/{r['id']}?issue={i['id']}").text
-    assert 'id="fix-len"' in page and 'data-limit="50"' in page
+    assert 'class="muted small fix-len"' in page and 'data-limit="50"' in page
 
 
 def test_fit_button_follows_typing_and_saves_typed_text(client):

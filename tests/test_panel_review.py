@@ -204,9 +204,9 @@ def test_panel_pages(client, two):
     # 남은 지적: 고친 문장을 손봐서 넣거나, 지금 문장 그대로 두기
     left = panel.view(db, rid)["left"][0]
     page = client.get(f"/reviews/{rid}?issue={left['id']}").text
-    assert "넘어가기" in page
+    assert "그대로 둘래요" in page
     if left["suggestion_before"] and left["suggestion_before"] in cur:
-        assert "지금 문장 그대로 둘래요" in page and 'name="text"' in page
+        assert "그대로 둘래요" in page and 'name="text"' in page
         client.post(f"/reviews/{rid}/issues/{left['id']}/apply", data={"text": "제가 **직접** 고친 문장입니다."})
         cur2 = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
         assert "제가 직접 고친 문장입니다." in cur2 and left["suggestion_after"] not in cur2
@@ -227,15 +227,14 @@ def test_send_question_and_dismiss(client, two):
     panel.run(db, r["id"], two)
     partly = next(i for i in panel.view(db, r["id"])["left"] if i["status"] == "partly")
     assert partly["question_id"] is None            # 일부 풀린 지적은 바로 보내지 않는다
-    db.execute("UPDATE review_issues SET need_info = '몇 곳을 비교했나요?' WHERE id = ?", (partly["id"],))
+    db.execute("UPDATE review_issues SET need_info = '몇 곳을 비교했나요?', suggestion_after = NULL WHERE id = ?", (partly["id"],))
     db.commit()
-    assert "질문 보내기" in client.get(f"/reviews/{r['id']}").text
-    client.post(f"/reviews/{r['id']}/issues/{partly['id']}/question")
+    page = client.get(f"/reviews/{r['id']}").text                  # 결과 화면에서 바로 알려 주고 고친다
+    assert "몇 곳을 비교했나요?" in page and f'action="/reviews/{r["id"]}/issues/{partly["id"]}/answer"' in page
+    assert "/questions?q=" not in page
+    client.post(f"/reviews/{r['id']}/issues/{partly['id']}/question")     # 「답변할 질문」으로 보내기(예전 버튼)도 그대로 된다
     qid2 = db.execute("SELECT question_id FROM review_issues WHERE id = ?", (partly["id"],)).fetchone()[0]
     assert db.execute("SELECT text FROM questions WHERE id = ?", (qid2,)).fetchone()[0] == "몇 곳을 비교했나요?"
-    page = client.get(f"/reviews/{r['id']}").text                  # 결과 화면에서 바로 답하고 그 지적으로 돌아온다
-    assert f'action="/questions/{qid2}/answer"' in page and f"/reviews/{r['id']}#issue-{partly['id']}" in page
-    assert "/questions?q=" not in page
     client.post(f"/reviews/{r['id']}/issues/{partly['id']}/dismiss")
     v = panel.view(db, r["id"])
     assert partly["id"] not in [i["id"] for i in v["left"]] and v["skipped"][0]["id"] == partly["id"]
@@ -288,7 +287,7 @@ def test_fix_can_be_edited_or_kept(client, two):
     rid = r["id"]
     i = next(x for x in panel.view(db, rid)["left"] if x["suggestion_after"])
     page = client.get(f"/reviews/{rid}?issue={i['id']}").text
-    assert "지금 문장 그대로 둘래요" in page and 'name="text"' in page
+    assert "그대로 둘래요" in page and 'name="text"' in page
     client.post(f"/reviews/{rid}/issues/{i['id']}/apply", data={"text": "제가 **직접** 고친 문장입니다."})
     cur = db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0]
     assert "제가 직접 고친 문장입니다." in cur and i["suggestion_after"] not in cur      # 손본 대로, 마크다운은 빼고
@@ -297,6 +296,48 @@ def test_fix_can_be_edited_or_kept(client, two):
         client.post(f"/reviews/{rid}/issues/{rest[0]['id']}/dismiss")                    # 그대로 두기
         assert rest[0]["id"] not in [x["id"] for x in panel.view(db, rid)["left"]]
         assert db.execute("SELECT text FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1", (qid,)).fetchone()[0] == cur
+
+
+def test_answer_then_fix_or_unknown(client, two):
+    """고친 문장이 없는 지적: 「알려 주고 고치기」는 답을 장부(질문)에 넣고 그 사실로 고친 문장을 받는다.
+    「몰라요」는 질문을 닫고 지적을 그대로 둔다. 반박이 엇갈린 지적은 「고친 문장 받기」."""
+    client.app.state.llm_providers = two
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    r = panel.start(db, pid, qid, two)
+    panel.run(db, r["id"], two)
+    rid = r["id"]
+    left = panel.view(db, rid)["left"]
+    a, b = left[0], left[1]
+    db.execute("UPDATE review_issues SET suggestion_after = NULL, need_info = '보고서를 몇 명이 봤나요?' WHERE id IN (?, ?)", (a["id"], b["id"]))
+    db.commit()
+    page = client.get(f"/reviews/{rid}").text
+    assert "이걸 알려 주시면 고쳐 드려요" in page and "알려 주고 고치기" in page and "몰라요" in page
+
+    n = {m: len(p.prompts) for m, p in two.items()}
+    client.post(f"/reviews/{rid}/issues/{a['id']}/answer", data={"text": "교수님과 동아리원 20명"})
+    i = db.execute("SELECT * FROM review_issues WHERE id = ?", (a["id"],)).fetchone()
+    assert i["suggestion_after"] and i["question_id"]
+    q = db.execute("SELECT status, answer FROM questions WHERE id = ?", (i["question_id"],)).fetchone()
+    assert q["status"] == "answered" and "20명" in q["answer"]          # 답은 장부 쪽 질문에도 남는다
+    sent = [x for m, p in two.items() for x in p.prompts[n[m]:]]
+    assert len(sent) == 1 and "교수님과 동아리원 20명" in sent[0]        # AI 1번, 알려 준 사실을 근거로
+    assert "이 문장으로 바꾸기" in client.get(f"/reviews/{rid}").text
+
+    client.post(f"/reviews/{rid}/issues/{b['id']}/unknown")
+    assert b["id"] not in [x["id"] for x in panel.view(db, rid)["left"]]
+    qb = db.execute("SELECT question_id FROM review_issues WHERE id = ?", (b["id"],)).fetchone()[0]
+    if qb:
+        assert db.execute("SELECT status FROM questions WHERE id = ?", (qb,)).fetchone()[0] == "unknown"
+
+    rest = panel.view(db, rid)["left"]
+    c = next((x for x in rest if x["id"] != a["id"]), None)
+    if c:
+        db.execute("UPDATE review_issues SET suggestion_after = NULL, need_info = NULL WHERE id = ?", (c["id"],))
+        db.commit()
+        assert "고친 문장 받기" in client.get(f"/reviews/{rid}").text
+        client.post(f"/reviews/{rid}/issues/{c['id']}/refix")
+        assert db.execute("SELECT suggestion_after FROM review_issues WHERE id = ?", (c["id"],)).fetchone()[0]
 
 
 def test_editor_left_count_follows_fixes(client, two):

@@ -383,7 +383,7 @@ a.btn { text-decoration: none; }
 .stat-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
 .card.stat-card { padding: 20px 24px; margin: 0; }
 .stat-card .stat__value { display: block; font-size: 28px; }
-.result { display: grid; grid-template-columns: 1fr 440px; gap: 20px; align-items: start; }
+.result { display: grid; grid-template-columns: 1fr 360px; gap: 20px; align-items: start; }
 .result > div { display: flex; flex-direction: column; gap: 20px; }
 .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
 .finding { background: var(--t-gray50); border-radius: 18px; padding: 18px 20px; border: 1px solid transparent; }
@@ -1275,3 +1275,11 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .item__body small.wrap, .item__body .wrap { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
 .pcard__size { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--t-gray600); }
 .pcard__size select { width: auto; padding: 4px 8px; font-size: 13px; }
+
+/* 모의 심사 결과: 지적마다 할 일 하나(고친 문장 넣기 · 알려 주고 고치기 · 그대로 두기) */
+.finding__who { margin-left: auto; white-space: nowrap; }
+.fixbox { display: block; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--t-gray200); }
+.fixbox .label { display: block; margin: 0 0 8px; }
+.fixbox__q { display: block; margin: 0 0 10px; font-weight: 600; }
+.fixbox__btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.fixbox__btns form { margin: 0; }

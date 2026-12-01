@@ -16,11 +16,29 @@
     <div class="card__head"><h2 class="card__title">고칠 곳 {{ rv.issues|length }}개</h2></div>
     {% if not rv.issues %}<p class="muted">짚은 곳이 없어요.</p>{% endif %}
     <ul class="rows">{% for i in rv.issues %}
-      <li class="item issue"><span class="item__body">
+      <li class="item issue" id="issue-{{ i.id }}"><span class="item__body">
         <span><span class="tag {{ 'tag--red' if i.severity == 'high' else 'tag--orange' if i.severity == 'mid' else 'tag--gray' }}">{{ i.title }}</span> <span class="wrap">{{ i.detail|md }}</span></span>
         {% if i.suggestion_before %}<small class="wrap">「{{ i.suggestion_before }}」</small>{% endif %}
         {% if i.suggestion_after %}<small class="wrap issue__fix">→ {{ i.suggestion_after }}</small>{% endif %}
-        {% if i.ask %}{% set ask_outer = False %}{% set ask_next = "/postings/" ~ v.posting.id ~ "/essays/" ~ v.q.id ~ "/review" %}{% include "_ask_inline.html" %}{% endif %}
+        {% if i.ask and not i.suggestion_after and i.status != "resolved" %}
+        {% set back = "/postings/" ~ v.posting.id ~ "/essays/" ~ v.q.id ~ "/review" %}
+        <span class="fixbox">
+          <span class="label is-orange">{{ "이걸 알려 주시면 고쳐 드려요" if i.suggestion_before else "이걸 알려 주시면 다음 초안과 검토에 써요" }}</span>
+          <span class="fixbox__q">{{ i.ask.text }}</span>
+          {% if i.ask.status in ("open", "later") %}
+          <form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/answer">
+            <textarea class="input textarea" name="text" rows="2" placeholder="아는 만큼만 적어 주세요" aria-label="알려 줄 내용" required></textarea>
+            <span class="fixbox__btns"><button class="btn btn--primary btn--sm">{{ "알려 주고 고치기" if i.suggestion_before else "알려 주기" }} {{ tip("알려 준 내용은 경험에도 저장돼서 다음 자소서에도 쓰여요.") }}</button>
+              <button class="btn btn--ghost btn--sm" formaction="/questions/{{ i.question_id }}/skip" formnovalidate name="how" value="unknown">몰라요</button>
+              <input type="hidden" name="next" value="{{ back }}#issue-{{ i.id }}"></span>
+          </form>
+          {% elif i.ask.status == "answered" %}
+          <small class="muted">알려 준 내용: {{ i.ask.answer }}</small>
+          {% if i.suggestion_before %}<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/answer" class="fixbox__btns">
+            <input type="hidden" name="text" value="{{ i.ask.answer }}"><button class="btn btn--primary btn--sm">이 내용으로 고치기</button></form>{% endif %}
+          {% else %}<small class="muted">모른다고 했어요</small>{% endif %}
+        </span>
+        {% endif %}
       </span>
       {% if i.suggestion_after and i.status != "resolved" %}<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/issues/{{ i.id }}/apply"><button class="btn btn--weak btn--sm">이렇게 고치기</button></form>
       {% elif i.status == "resolved" %}<span class="tag tag--green">고침</span>{% endif %}</li>

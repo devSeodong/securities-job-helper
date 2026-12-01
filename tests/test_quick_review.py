@@ -106,7 +106,10 @@ def test_review_question_answered_in_place(client, monkeypatch):
     ask = client.app.state.db.execute("SELECT question_id FROM review_issues WHERE question_id IS NOT NULL").fetchone()[0]
     back = f"/postings/{pid}/essays/{qid}/review"
     page = client.get(back).text
-    assert "보고서를 몇 명이 봤나요?" in page and f'action="/questions/{ask}/answer"' in page and "/questions?q=" not in page
-    r = client.post(f"/questions/{ask}/answer", data={"text": "30명이 봤어요", "next": back}, follow_redirects=False)
-    assert r.headers["location"] == back
-    assert "답: 30명이 봤어요" in client.get(back).text
+    iid = client.app.state.db.execute("SELECT id FROM review_issues WHERE question_id = ?", (ask,)).fetchone()[0]
+    assert "보고서를 몇 명이 봤나요?" in page and f'action="/postings/{pid}/essays/{qid}/issues/{iid}/answer"' in page
+    assert "/questions?q=" not in page and f'formaction="/questions/{ask}/skip"' in page     # 몰라요
+    r = client.post(f"/postings/{pid}/essays/{qid}/issues/{iid}/answer", data={"text": "30명이 봤어요"}, follow_redirects=False)
+    assert r.headers["location"] == f"{back}#issue-{iid}"
+    assert client.app.state.db.execute("SELECT status FROM questions WHERE id = ?", (ask,)).fetchone()[0] == "answered"
+    assert "알려 준 내용: 30명이 봤어요" in client.get(back).text
