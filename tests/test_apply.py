@@ -129,7 +129,7 @@ def test_scan_plan_fill(client, tmp_path, page, monkeypatch):
     e1 = next(x for x in j["rows"] if x["kind"] == "essay" and "동기" in x["label"])
     assert e1["status"] == "ready" and e1["key"] == "essay.11"
     certs = [x for x in j["rows"] if x["section"].split(" > ")[-1] == "자격증"]
-    assert [c["value"] for c in certs[:6]] == ["투자자산운용사", "금융투자협회", "2024-05", "SQLD", "한국데이터산업진흥원", "2025-12-12"]
+    assert [c["value"] for c in certs[:6]] == ["SQLD", "한국데이터산업진흥원", "2025-12-12", "투자자산운용사", "금융투자협회", "2024-05"]   # 최근 취득부터
 
     res = _fill(page, j["rows"], {rows["희망 근무지"]["sjh"]: "서울"})
     # 비밀번호·체크·파일 칸은 값을 줘도 화면 스크립트가 넣지 않는다
@@ -139,7 +139,7 @@ def test_scan_plan_fill(client, tmp_path, page, monkeypatch):
     v = _values(page)
     assert v["nm"] == FAKE_NAME and v["em"] == FAKE_EMAIL and v["bd"] == "1999-01-05"
     assert v["loc"] == "S" and v["done"] == "그대로"
-    assert v["c2"] == "SQLD" and v["d1"] == "2024-05"
+    assert v["c2"] == "투자자산운용사" and v["d1"] == "2025-12-12"   # 최근 취득부터
     assert v["e1"].startswith("증권사의 IB") and v["e2"] == ""
     assert v["agree"] == "false" and v["cap"] == "" and v["pw"] == ""     # 동의·보안 문자·비밀번호는 안 건드림
 
@@ -861,3 +861,33 @@ def test_more_rows_and_public_issuer(client):
     assert by["r"]["status"] == "ask"
     assert web.more_rows(db, rows) == [{"prefix": "license", "sjh": "r", "add": 1, "section": "자격증"}]
     assert not any("010" in p for p in llm.prompts)
+
+
+def test_certificates_merge_aliases_sort_recent_first_and_lang_exam_columns(client):
+    """같은 자격을 다른 이름으로 쓴 줄(SQLD · SQL개발자 (SQLD))은 하나로, 자격증은 최근 취득부터,
+    한 줄에 여럿 적은 프로그램은 나눠 넣는다. 어학 응시일·등급(IH → Intermediate High)·등록번호 칸도 장부에서."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (11, '카타증권', '영업')")
+    from app.services.ledger import items as ledger_items
+    ledger_items.add(db, "자격증", {"자격증명": "SQLD", "취득일": "2025-12-12"})
+    ledger_items.add(db, "자격증", {"자격증명": "정보처리기사", "취득일": "2023-06-01"})
+    ledger_items.add(db, "자격증", {"자격증명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원"})
+    ledger_items.add(db, "자격증", {"자격증명": "ADsP", "취득일": "2024-03-01"})
+    ledger_items.add(db, "공인외국어시험", {"시험명": "OPIc", "언어": "영어", "점수": "IH", "취득일": "2025-01-10", "등록번호": "X1"})
+    ledger_items.add(db, "데이터베이스", {"DBMS명": "MariaDB / MySQL / Oracle"})
+    db.commit()
+    from app.services.profile import resume
+    items = resume.items(db)
+    assert [r["자격증명"] for r in resume.rows_of(items, "자격증")] == ["SQLD", "ADsP", "정보처리기사"]
+    assert resume.rows_of(items, "자격증")[0]["발급기관"] == "한국데이터산업진흥원"
+    assert [r["프로그램명"] for r in resume.rows_of(items, "컴퓨터활용")] == ["MariaDB", "MySQL", "Oracle"]
+    raw = [{"sjh": f"o{i}", "label": "발급기관", "type": "text", "tag": "input", "name": f"license[{i}].organization",
+            "section": "자격증"} for i in range(3)]
+    raw += [{"sjh": "rn", "label": "등록번호", "type": "text", "tag": "input", "name": "languageExam[0].registNumber", "section": "공인외국어시험"},
+            {"sjh": "ed", "label": "응시일", "type": "text", "tag": "input", "name": "languageExam[0].examDate", "section": "공인외국어시험"},
+            {"sjh": "gr", "label": "등급", "type": "select-one", "tag": "select", "name": "languageExam[0].gradeCode",
+             "options": ["등급선택", "Advanced Low", "Intermediate High", "Intermediate Mid 3"], "section": "공인외국어시험"}]
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 11, web.fields_from(raw), use_ai=False)}
+    assert rows["o0"]["value"] == "한국데이터산업진흥원" and rows["o1"]["status"] != "ready"
+    assert (rows["rn"]["value"], rows["gr"]["value"]) == ("X1", "Intermediate High")
+    assert rows["ed"]["value"].startswith("2025")

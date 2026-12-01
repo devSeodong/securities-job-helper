@@ -162,9 +162,18 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
-    if f.options and (lv := _level(f.options, value)):
+    if f.options and (lv := _level(f.options, value) or _initials(f.options, value)):
         return lv
     return value
+
+
+def _initials(options: list[str], value: str) -> str | None:
+    """줄임말 값(OPIc 「IH」「IM2」·「AL」)을 낱말 첫 글자가 같은 보기(Intermediate High·Intermediate Mid 2·Advanced Low)로."""
+    v = re.sub(r"\s", "", value).upper()
+    if not re.fullmatch(r"[A-Z]{1,3}\d?", v):
+        return None
+    hits = [o for o in options if "".join(w[0] for w in re.findall(r"[A-Za-z]+|\d+", o)).upper() == v]
+    return hits[0] if len(hits) == 1 else None
 
 
 # 수준 목록(특급·고급·중급·초급·입문 / 상·중·하)에 장부의 다른 말(상·능숙·보통·기초 …)을 맞춘다
@@ -254,8 +263,12 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         key = known.get(f.sjh)
+        rk = resume.r_key(key) if key and key.startswith(("cert.", "lang.")) else None
         if key and key.startswith("r."):
             v = resume.value(res_items, key)
+        elif rk and resume.rows_of(res_items, resume._split_key(rk)[0]):
+            # 자격·어학 칸은 이름 칸(검색)과 발급기관·등록번호 칸이 같은 줄을 보게 장부 줄 하나(최근 것부터)로 읽는다
+            v = resume.value(res_items, rk)
         else:
             v = value_of(conn, key, prof) if key else None
             if not v and (rk := resume.r_key(key)):   # 기본 정보에 없으면 이력서 항목(전에 지원서에 적은 값 포함)에서
