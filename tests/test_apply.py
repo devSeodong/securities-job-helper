@@ -463,6 +463,23 @@ def test_degree_first_then_inline_school_pick(page, tmp_path):
     assert page.evaluate("() => document.querySelector('[name=\"college[0].graduationTypeCode\"][value=\"01\"]').checked")
 
 
+def test_inline_pick_ignores_highlighted_query_in_longer_names(page, tmp_path):
+    """recruiter 학교검색: 결과마다 검색어를 굵게 칠해서(「<b>가나대학교</b> 문화대학원」) 굵은 글만 보면 다 같아 보인다.
+    줄 글이 이름과 똑같은 하나를 고른다."""
+    html = DEGREE_GATED.replace(
+        "`<li><button type=\"button\" class=\"ellipsis\" title=\"${n}\"><strong>${n}</strong> <em>(본교·서울)</em></button></li>`",
+        "`<li><button type=\"button\"><b>가나대학교</b>${n.slice(5)}</button></li>`").replace(
+        "['가나대학교', '가나대학교 세종캠퍼스', '다라대학교']", "['가나대학교', '가나대학교 문화대학원', '가나대학교 뷰티대학원']").replace(
+        "box.value = a.title", "box.value = a.innerText")
+    assert "<b>가나대학교</b>" in html
+    fields = _open(page, tmp_path, html)
+    by = {f["name"]: f for f in fields}
+    school = next(f for f in fields if f["type"] == "search")["sjh"]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _degree_items(by, school))
+    assert res[school] == "ok", res
+    assert page.evaluate("() => document.querySelector('input[type=search]').value") == "가나대학교"
+
+
 def test_stops_at_gated_field_and_leaves_the_rest_for_later(page, tmp_path):
     """학위를 모르면(동생이 골라야 함) 꺼진 학교 칸에서 멈춘다: 뒤 칸(경력까지)을 먼저 훑지 않고 「later」로 돌려준다.
     화면도 아래로 내려가지 않는다."""

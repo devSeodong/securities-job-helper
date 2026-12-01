@@ -372,12 +372,12 @@ const answered = (c) => {
 const controller = (el) => {
   const all = [...document.querySelectorAll("input[type=radio], select, input, textarea")];
   const at = all.indexOf(el);
-  for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) {
-    const c = all[i];
-    if (c.disabled || !visible(c)) continue;
-    if (((c.type || "").toLowerCase() === "radio" || c.tagName === "SELECT") && !answered(c)) return c;
-  }
-  return null;
+  const back = [];
+  for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) if (!all[i].disabled && visible(all[i])) back.push(all[i]);
+  // 학교를 검색해 골라야 켜지는 칸(만점기준 …)이 많다: 앞에 아직 안 고른 검색 칸이 있으면 그게 먼저
+  const search = back.find((c) => c.getAttribute("data-sjh-search") && !(c.value || "").trim());
+  if (search) return search;
+  return back.find((c) => ((c.type || "").toLowerCase() === "radio" || c.tagName === "SELECT") && !answered(c)) || null;
 };
 const offBtn = (b) => !!b && (b.disabled || b.getAttribute("aria-disabled") === "true" || /(^|[\s_-])disabled?($|[\s_-])/i.test(b.className || ""));
 
@@ -489,14 +489,16 @@ S.pick = async (sjh, query) => {
       const cells = row.tagName === "TR" ? [...row.cells].map((x) => nq(x.innerText)) : [nq(row.innerText)];
       if (!cells.some((x) => x.includes(q))) continue;
       seen.add(row);
-      out.push({ row, exact: cells.some((x) => x === q) || [...row.querySelectorAll("[title], strong, b, span")].some((x) => nq(x.title) === q || nq(x.innerText) === q) });
+      // full: 줄 글(또는 칸 하나)이 이름과 똑같음. part: 줄 안 굵은 글·title 만 같음(검색어를 굵게 칠한 「성신여자대학교 문화산업예술대학원」도 여기 든다)
+      out.push({ row, full: cells.some((x) => x === q) || [row, ...row.querySelectorAll("[title]")].some((x) => nq(x.title) === q),
+                 exact: [...row.querySelectorAll("strong, b, span, em, mark")].some((x) => nq(x.innerText) === q) });
     }
     return out.length ? out : null;
   };
   const found = await until(cands, 5000);
   if (!found) return "none";
-  const exact = found.filter((x) => x.exact);
-  const one = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  const full = found.filter((x) => x.full), exact = found.filter((x) => x.exact);
+  const one = full.length === 1 ? full[0] : !full.length && exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
   if (!one) return "many";
   const hit = [...one.row.querySelectorAll("a, button, input[type=button], [onclick]")].find((b) => /선택|확인/.test(btnText(b)))
     || one.row.querySelector("a, button, [onclick]") || one.row;
@@ -535,14 +537,16 @@ S.pickInline = async (sjh, query) => {
       const cells = row.tagName === "TR" ? [...row.cells].map((x) => nq(x.innerText)) : [nq(row.innerText)];
       if (!cells.some((x) => x.includes(q))) continue;
       seen.add(row);
-      out.push({ row, exact: cells.some((x) => x === q) || [...row.querySelectorAll("[title], strong, b, span")].some((x) => nq(x.title) === q || nq(x.innerText) === q) });
+      // full: 줄 글(또는 칸 하나)이 이름과 똑같음. part: 줄 안 굵은 글·title 만 같음(검색어를 굵게 칠한 「성신여자대학교 문화산업예술대학원」도 여기 든다)
+      out.push({ row, full: cells.some((x) => x === q) || [row, ...row.querySelectorAll("[title]")].some((x) => nq(x.title) === q),
+                 exact: [...row.querySelectorAll("strong, b, span, em, mark")].some((x) => nq(x.innerText) === q) });
     }
     return out.length ? out : null;
   };
   const found = await until(cands, 5000);
   if (!found) return "none";
-  const exact = found.filter((x) => x.exact);
-  const one = exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  const full = found.filter((x) => x.full), exact = found.filter((x) => x.exact);
+  const one = full.length === 1 ? full[0] : !full.length && exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
   if (!one) return "many";
   const hit = [...one.row.querySelectorAll("a, button, [onclick]")].find((b) => /선택|확인/.test(btnText(b))) || one.row.querySelector("a, button, [onclick]") || one.row;
   hit.click();
