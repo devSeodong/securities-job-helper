@@ -436,7 +436,7 @@ def _sw_kind(name: str, src: str) -> str | None:
     for kind, rx in _SW_KINDS:
         if re.search(rx, name, re.I):
             return kind
-    return "기타" if name.strip() else None
+    return None   # 목록에 없는 이름: 지원서 화면에서 보기 목록을 보고 AI 가 고른다(web.choose_options)
 
 
 def key_label(key: str) -> str:

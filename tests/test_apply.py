@@ -759,3 +759,46 @@ def test_computer_skill_rows_come_from_nearby_ledger_groups(client):
            {"sjh": "f", "label": "수여기관", "type": "text", "tag": "input", "name": "award[0].organization", "section": "수상경력"}]
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 8, web.fields_from(raw), use_ai=False)}
     assert [rows[k]["value"] for k in "abcdef"] == ["OA", "Excel", "고급", "언어", "데이터 공모전", "가나재단"], rows
+
+
+class ChooseLLM:
+    name = "claude"
+    model = "fake"
+
+    def __init__(self):
+        self.prompts = []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        if "map" in prompt and "pick" not in prompt:
+            return Reply(text=json.dumps({"map": {}}))
+        picks = {}
+        for ln in prompt.splitlines():
+            if "Tableau →" in ln:
+                picks[ln.split(":")[0]] = "기타"
+            if "능숙함 →" in ln:
+                picks[ln.split(":")[0]] = "고급"
+        return Reply(text=json.dumps({"pick": picks}))
+
+
+def test_unknown_program_kind_and_unmatched_level_are_chosen_by_ai(client):
+    """목록에 없는 프로그램(Tableau)의 구분과 보기에 없는 수준 말(능숙함)은 값·보기 글만 AI 1번에 보내 고른다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (9, '카타증권', '영업')")
+    from app.services.ledger import items as ledger_items
+    ledger_items.add(db, "컴퓨터활용", {"프로그램명": "Tableau", "수준": "능숙함"})
+    db.commit()
+    raw = [{"sjh": "a", "label": "컴퓨터활용", "type": "select-one", "tag": "select", "name": "softwareSkill[0].softwareCategoryCodeSn",
+            "options": ["활용능력 구분", "OA", "언어", "그래픽", "공학용", "기타"], "section": "컴퓨터활용능력"},
+           {"sjh": "c", "label": "활용수준", "type": "select-one", "tag": "select", "name": "softwareSkill[0].softwareLevelCodeSn",
+            "options": ["활용수준 선택", "특급", "고급", "중급", "초급", "입문"], "section": "컴퓨터활용능력"}]
+    llm = ChooseLLM()
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 9, web.fields_from(raw), provider=llm)}
+    assert rows["a"]["value"] == "기타" and rows["c"]["value"] == "고급", rows
+    choose = [p for p in llm.prompts if "pick" in p]
+    assert len(choose) == 1 and "Tableau" in choose[0]
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 9, web.fields_from(raw), use_ai=False)}
+    assert rows["a"]["status"] == "ask"                      # AI 없이는 모르는 프로그램 구분을 지어내지 않는다

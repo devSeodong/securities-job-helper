@@ -290,7 +290,65 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             if v and (rk := key if (key or "").startswith("r.") else resume.r_key(key)):
                 row["hint"] = resume.row_words(res_items, rk)   # 결과가 여럿(OPIc(영어)·OPIc(일본어))일 때 가릴 같은 줄 값
         rows.append(row)
+    if use_ai:
+        choose_options(conn, rows, res_items, provider)
     return rows
+
+
+CHOOSE_VERSION = "1"
+CHOOSE_PROMPT = """지원서의 목록 칸에서 알맞은 보기를 하나씩 고르세요.
+각 줄은 「번호: 값 → 보기들」입니다. 값의 뜻에 가장 맞는 보기 글을 그대로 고르세요. 맞는 게 없으면 고르지 마세요.
+예: 「Tableau → OA | 언어 | 그래픽 | 공학용 | 기타」라면 Tableau 는 데이터 시각화 도구라 보기에 따라 「기타」.
+
+{items}
+
+JSON 으로만 답하세요: {{"pick": {{"1": "보기 글", ...}}}}"""
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s\-.()·,/]", "", s or "").lower()
+
+
+def _option_fits(options: list[str], value: str) -> bool:
+    """확장의 목록 넣기(S.fill)가 이 값으로 보기를 찾을 수 있나: 같거나, 한쪽이 다른 쪽을 품음."""
+    v = _norm(value)
+    return bool(v) and any((o := _norm(x)) and (o == v or (i and (v in o or o in v))) for i, x in enumerate(options))
+
+
+def choose_options(conn: sqlite3.Connection, rows: list[dict], res_items: dict, provider=None) -> None:
+    """목록 칸에 넣을 말이 보기와 안 맞을 때(장부 「능숙함」 ↔ 보기 특급·고급 …), 또는 「구분」 칸을 이름으로 가려야 할 때
+    (컴퓨터활용 구분: 목록에 없는 프로그램 Tableau) 값과 보기 글만 AI 1번에 보내 고른다. 개인 정보 칸은 안 보낸다."""
+    from app.services.llm.client import LLMError, complete_json, pick_provider
+    from app.services.profile import resume
+    ask: list[tuple[dict, str, list[str]]] = []
+    for row in rows:
+        f = row["f"]
+        opts = [o for o in (f.get("options") or [])[1:] if o.strip()][:40]   # 첫 보기는 「선택하세요」 같은 안내
+        if f.get("tag") != "select" or not opts or SENSITIVE_RE.search(f.get("label") or ""):
+            continue
+        key = row.get("key") or ""
+        if row["status"] == "ready" and not _option_fits(f["options"], row["value"]) and len(row["value"]) <= 40:
+            ask.append((row, row["value"], opts))
+        elif row["status"] == "ask" and key.startswith("r.") and key.endswith(".구분"):
+            sec, n, _ = resume._split_key(key)
+            name_col = resume._NAME_COL.get(sec)
+            if name_col and (name := resume.value(res_items, f"r.{sec}.{n}.{name_col}")):
+                ask.append((row, f"{sec} {name}", opts))
+    if not ask:
+        return
+    prompt = CHOOSE_PROMPT.format(items="\n".join(f"{i}: {v} → {' | '.join(o)}" for i, (_, v, o) in enumerate(ask, 1)))
+    try:
+        data = complete_json(conn, provider or pick_provider(conn, "forms"), "web_choose", CHOOSE_VERSION, prompt)
+    except LLMError:
+        return
+    picks = (data or {}).get("pick") if isinstance(data, dict) else None
+    for k, v in (picks or {}).items() if isinstance(picks, dict) else []:
+        try:
+            row, _, opts = ask[int(str(k).strip()) - 1]
+        except (ValueError, IndexError):
+            continue
+        if isinstance(v, str) and v.strip() in opts:
+            row.update(value=v.strip(), status="ready", why="보기 중에서 AI 가 골랐어요")
 
 
 def _not_in_history(res_items: dict, key: str | None) -> str:
