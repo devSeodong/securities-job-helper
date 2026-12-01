@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --blue: #3182f6; --blue-weak: #e8f3ff; --orange: #ff8a00; --orange-weak: #fff3e0;
   --grey-50: #f9fafb; --grey-100: #f2f4f6; --grey-200: #e5e8eb; --grey-500: #8b95a1; --grey-700: #4e5968; --grey-900: #191f28;
