@@ -54,7 +54,8 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                 if not twin.get(c) and x.get(c):
                     twin[c] = x[c]
         out[sec] = keep
-    exp_ids = {x["_exp"] for rows in out.values() for x in rows if x["_exp"]}
+    guess = _story_guess(conn, out)
+    exp_ids = {x["_exp"] or guess.get(x["_id"]) for rows in out.values() for x in rows} - {None}
     if exp_ids:   # 경험 카드에서 온 줄은 그 카드 이야기도 들고 있다(지원서 「교육내용」「활동내용」 같은 주관식 칸을 채울 때 씀)
         q = ",".join("?" * len(exp_ids))
         story = {r["id"]: {c: (r[c] or "").strip() for c in ("situation", "role", "action", "result", "metrics", "extra")}
@@ -62,9 +63,43 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                                        tuple(exp_ids))}
         for rows in out.values():
             for x in rows:
-                if x["_exp"] in story:
-                    x["_story"] = story[x["_exp"]]
+                if (e := x["_exp"] or guess.get(x["_id"])) in story:
+                    x["_story"] = story[e]
     return out
+
+
+_GENERIC = {"수상", "우수상", "최우수상", "대상", "장려상", "과정", "교육", "이수", "수료", "프로젝트", "및", "개발", "활동", "참여",
+            "the", "and", "of", "to", "ai", "x", "기", "반"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]+|[가-힣]+|\d+", (text or "").lower()) if len(w) >= 2 and w not in _GENERIC}
+
+
+def _story_guess(conn: sqlite3.Connection, out: dict[str, list[dict]]) -> dict[int, int]:
+    """경험 카드와 이어지지 않은 줄(장부 점검이 카드에서 만든 수상·교육 줄 …)이 어느 카드 이야기인지 짐작한다(화면·지원서용, 저장 안 함).
+    ① 줄의 근거 문단이 그 카드의 근거 문단과 겹치면 그 카드 ② 아니면 줄의 짧은 값(이름·대회명·기관)과 카드 제목의 낱말이
+    둘 이상 겹치고 그런 카드가 하나뿐일 때만."""
+    loose = {x["_id"]: x for rows in out.values() for x in rows if not x["_exp"] and x["_source"] != "hidden"}
+    if not loose:
+        return {}
+    got: dict[int, int] = {}
+    best: dict[int, tuple[int, int]] = {}
+    for r in conn.execute("SELECT s.item_id, es.experience_id, COUNT(*) n FROM item_sources s "
+                          "JOIN experience_sources es ON es.text_hash = s.text_hash "
+                          "JOIN experiences e ON e.id = es.experience_id AND e.status != 'removed' GROUP BY 1, 2"):
+        if r["item_id"] in loose and r["n"] > best.get(r["item_id"], (0, 0))[0]:
+            best[r["item_id"]] = (r["n"], r["experience_id"])
+    got.update({i: e for i, (_, e) in best.items()})
+    titles = [(r["id"], _words(r["title"])) for r in conn.execute("SELECT id, title FROM experiences WHERE status != 'removed'")]
+    for i, x in loose.items():
+        if i in got:
+            continue
+        mine = _words(" ".join(str(v) for c, v in x.items() if not c.startswith("_") and isinstance(v, str) and len(v) <= 60))
+        hits = sorted(((len(mine & w), e) for e, w in titles), reverse=True)
+        if hits and hits[0][0] >= 2 and (len(hits) == 1 or hits[1][0] < hits[0][0]):
+            got[i] = hits[0][1]
+    return got
 
 
 def _aliases(name: str) -> set[str]:
@@ -545,7 +580,7 @@ def _story_for(col: str) -> tuple[str, ...] | None:
 ORG_ROLES = {
     "주최기관": ("주관기관", "수여기관", "운영기관"),
     "주관기관": ("주최기관", "운영기관", "수여기관"),
-    "수여기관": ("주최기관", "주관기관"),
+    "수여기관": ("주최기관", "주관기관", "대회명"),   # 영화제·대회가 주는 상은 그 대회가 주는 곳
     "운영기관": ("주관기관", "주최기관"),
     "발급기관": ("시행기관", "수여기관"),
     "시행기관": ("발급기관",),

@@ -925,3 +925,13 @@ def test_description_textareas_fill_from_experience_story(client):
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 12, fields, use_ai=False)}
     assert rows["n"]["value"] == "가나 SW 아카데미" and rows["o"]["value"] == "가나전자"
     assert "Java·Spring" in rows["c"]["value"] and rows["c"]["status"] == "ready"
+
+
+def test_period_fits_year_options():
+    """사용기간 보기가 「N년」뿐이면 장부의 기간(2022-02 ~ 2022-07)·「2년 6개월」을 연수로 맞춘다."""
+    opts = ["사용기간 선택", "1년", "2년", "3년", "10년", "10년이상"]
+    f = web.WebField(sjh="p", label="사용기간", type="select-one", tag="select", options=opts)
+    assert web._fit(f, "2022-02 ~ 2022-07") == "1년"
+    assert web._fit(f, "2년 6개월") == "2년"
+    assert web._fit(f, "2010.01 ~ 2024.01") == "10년이상"
+    assert web._fit(f, "3년") == "3년"

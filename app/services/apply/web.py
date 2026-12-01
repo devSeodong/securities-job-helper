@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from app.db.settings import get_setting, set_setting
 from app.services.forms import mapping
@@ -167,9 +167,30 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
-    if f.options and (lv := _level(f.options, value) or _initials(f.options, value)):
+    if f.options and (lv := _level(f.options, value) or _initials(f.options, value) or _years(f.options, value)):
         return lv
     return value
+
+
+def _years(options: list[str], value: str) -> str | None:
+    """사용기간 보기가 「1년·2년 …·10년이상」인데 장부엔 기간(2022-02 ~ 2022-07)·「2년 6개월」로 적혀 있을 때."""
+    yrs = {int(m[1]): o for o in options if (m := re.match(r"^\s*(\d+)\s*년\s*$", o))}
+    if not yrs or value.strip() in options:
+        return None
+    if m := re.search(r"(\d{4})\D{1,3}(\d{1,2})\D*?~\s*(?:(\d{4})\D{1,3}(\d{1,2})|(현재|재직|진행))", value):
+        today = date.today()
+        y2, m2 = (int(m[3]), int(m[4])) if m[3] else (today.year, today.month)
+        months = (y2 - int(m[1])) * 12 + m2 - int(m[2]) + 1
+    elif m := re.search(r"(\d+)\s*년(?:\s*(\d+)\s*개월)?|(\d+)\s*개월", value):
+        months = int(m[1]) * 12 + int(m[2] or 0) if m[1] else int(m[3])
+    else:
+        return None
+    n = max(1, months // 12)
+    if n in yrs:
+        return yrs[n]
+    if n > max(yrs):
+        return next((o for o in options if re.search(rf"{max(yrs)}\s*년\s*이상|이상", o)), yrs[max(yrs)])
+    return None
 
 
 def _initials(options: list[str], value: str) -> str | None:
