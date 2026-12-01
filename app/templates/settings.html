@@ -68,6 +68,7 @@
     </span>
   </form>
   {{ toggle("budget.quick_only_80", budget["budget.quick_only_80"], "한도 80% 넘으면 빠른 검토만", "모의 심사는 한 번에 많이 불러서 쉬어요") }}
+  {{ toggle("llm.light", budget["llm.light"], "쉬운 일은 가벼운 AI로", "칸 짝 맞추기·한눈에 요약·공고 요건은 Claude Haiku·Gemini Flash로 해요. 장부·자소서·검토는 그대로예요") }}
   {{ toggle("llm.reuse", budget["llm.reuse"], "같은 내용이면 결과 다시 쓰기", "공고·답변·근거가 같으면 AI를 다시 부르지 않아요") }}
   {{ toggle("budget.preview", budget["budget.preview"], "보내기 전에 미리 보기", "모의 심사 전에 보낼 내용과 호출 수를 먼저 보여 줘요") }}
 </section>

@@ -47,7 +47,7 @@ def settings_page(request: Request):
 # F-21 공고 모으기 설정(수집기 F-07·F-08 이 이 값대로 돈다)
 COLLECT_DEFAULTS = {"collect.jobs": ["리서치", "IB", "리스크"]}
 COLLECT_JOBS = ["리서치", "IB", "리스크", "WM", "S&T", "디지털", "IT", "경영지원"]
-TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse"}
+TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse", "llm.light"}
 
 
 def notion_state(conn, data_dir=None) -> dict:

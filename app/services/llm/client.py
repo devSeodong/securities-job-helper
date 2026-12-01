@@ -24,8 +24,22 @@ def cache_key(provider: Provider, version: str, prompt: str) -> str:
     return h.hexdigest()
 
 
+# 칸 이름 짝 맞추기·보기 고르기·요약·공고 요건 뽑기처럼 답이 정해진 쉬운 일은 가벼운 모델로 돌려 구독 한도를 아낀다.
+# 장부 정리·자소서 초안·검토·심사처럼 판단이 필요한 일은 기본(큰) 모델 그대로.
+LIGHT_PURPOSES = {"forms", "digest", "posting"}
+# CLI 가 받는 모델 별칭. ChatGPT(Codex)는 구독 로그인에서 쓸 수 있는 작은 모델 이름이 자주 바뀌어 기본값을 두지 않는다
+# (설정 llm.light.gpt 로 넣을 수 있음). 가벼운 모델이 답하지 못하면 기본 모델로 한 번 더 부른다.
+LIGHT_MODELS = {"claude": "haiku", "gemini": "flash"}
+
+
+def light_on(conn: sqlite3.Connection) -> bool:
+    from app.services.llm import usage
+    return bool(usage.setting(conn, "llm.light"))
+
+
 def pick_provider(conn: sqlite3.Connection, purpose: str) -> Provider:
-    """설정에서 고른 공급자, 없으면 연결된 것 중 Claude → Gemini → ChatGPT 순서."""
+    """설정에서 고른 공급자, 없으면 연결된 것 중 Claude → Gemini → ChatGPT 순서.
+    쉬운 일(LIGHT_PURPOSES)은 그 공급자의 가벼운 모델로, 실패하면 기본 모델로 돌아간다(`heavy`)."""
     chosen = get_setting(conn, f"llm.{purpose}") or get_setting(conn, "llm.default")
     order = [chosen] if chosen else ["claude", "gemini", "gpt"]
     reasons = []
@@ -36,6 +50,11 @@ def pick_provider(conn: sqlite3.Connection, purpose: str) -> Provider:
         p = cls(get_setting(conn, f"llm.model.{name}", "") or "")
         ok, why = p.available()
         if ok:
+            light = get_setting(conn, f"llm.light.{name}", LIGHT_MODELS.get(name, "")) if purpose in LIGHT_PURPOSES and light_on(conn) else ""
+            if light and light != getattr(p, "_model_flag", ""):
+                lp = cls(light)
+                lp.heavy = p
+                return lp
             return p
         reasons.append(why)
     raise LLMError(" ".join(r for r in reasons if r) or "연결된 AI가 없어요. 설정에서 Claude·Gemini·ChatGPT 중 하나를 연결해 주세요.")
@@ -71,12 +90,12 @@ def complete_json(conn: sqlite3.Connection, provider: Provider, purpose: str, ve
     usage.check(conn)
     if conn.in_transaction:   # AI 를 기다리는 몇 분 동안 쓰기 잠금을 쥐면 다른 화면이 「database is locked」로 죽는다
         conn.commit()
-    reply = provider.run(prompt)
+    provider, reply = _run(provider, prompt)
     _record(conn, purpose, provider, reply, key)
     try:
         data = extract_json(reply.text)
     except ValueError:
-        reply = provider.run(prompt + "\n\n앞의 답이 JSON 형식이 아니었어요. 설명 없이 JSON 하나만 다시 보내 주세요.")
+        provider, reply = _run(provider, prompt + "\n\n앞의 답이 JSON 형식이 아니었어요. 설명 없이 JSON 하나만 다시 보내 주세요.")
         _record(conn, purpose, provider, reply, key)
         try:
             data = extract_json(reply.text)
@@ -88,6 +107,17 @@ def complete_json(conn: sqlite3.Connection, provider: Provider, purpose: str, ve
     )
     conn.commit()
     return data
+
+
+def _run(provider: Provider, prompt: str) -> tuple[Provider, Reply]:
+    """가벼운 모델이 답하지 못하면(그 CLI·요금제에 없는 모델 등) 기본 모델로 한 번 더."""
+    try:
+        return provider, provider.run(prompt)
+    except LLMError:
+        heavy = getattr(provider, "heavy", None)
+        if heavy is None:
+            raise
+        return heavy, heavy.run(prompt)
 
 
 def _record(conn, purpose: str, provider: Provider, reply: Reply, key: str) -> None:

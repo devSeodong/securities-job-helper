@@ -20,7 +20,7 @@ from app.db.settings import get_setting
 from app.services.llm.providers import LLMError
 
 DEFAULTS = {"budget.monthly_calls": 300, "budget.quick_only_80": True, "budget.max_tokens": 4000,
-            "budget.preview": True, "llm.reuse": True}
+            "budget.preview": True, "llm.reuse": True, "llm.light": True}
 PURPOSE_LABEL = {"review_panel": "모의 심사", "review_quick": "빠른 검토", "essay_draft": "초안", "essay_plan": "경험 나누기",
                  "ledger": "경험 장부", "posting": "요건 카드", "form_map": "양식 칸", "job_gaps": "직무별 빈 곳",
                  "exp_category": "경험 분류"}
