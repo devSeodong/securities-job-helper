@@ -1045,13 +1045,14 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 
 /* 분류 거르기: 밑줄 탭 */
 .xfilter { gap: 22px; border-bottom: 1px solid var(--t-line); margin-top: 24px; }
-.xfilter__item { background: transparent; border-radius: 0; padding: 10px 0; color: var(--t-gray500); font-weight: 400; font-size: 15px; }
+.xfilter__item { background: transparent; border-radius: 0; padding: 10px 0; color: var(--t-gray600); font-weight: 500; font-size: 15px; }
 .xfilter__item b { font-size: 11px; font-weight: 400; vertical-align: super; color: inherit; }
 .xfilter__item:hover { background: transparent; color: var(--t-gray900); }
 .xfilter__item.is-on { background: transparent; color: var(--t-gray900); font-weight: 700; box-shadow: inset 0 -2px 0 var(--t-gray900); }
 .xfilter__item.is-on b { color: inherit; opacity: 1; }
 .xfilter .cdot { display: none; }
-.catnote { background: transparent; border: 1px solid var(--t-line); border-radius: 6px; }
+.catnote { background: var(--t-gray50); border: 0; border-radius: 8px; margin: 20px 0 8px; padding: 14px 18px; color: var(--t-gray700); }
+.xsum + .catnote, .xfilter + .catnote { margin-top: 20px; }
 
 /* 장부 표 */
 .ltable { width: 100%; border-collapse: collapse; }
