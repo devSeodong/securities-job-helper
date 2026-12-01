@@ -378,3 +378,62 @@ def test_org_columns_stand_in_for_each_other(db):
     assert resume.value(items, f"r.수상.{m}.수여기관") == "다라대학교"   # 적힌 값은 그대로
     assert resume.value(items, "r.공인외국어시험.1.발급기관") in (None, "사아평가원")
     assert resume.value(items, "r.교육이수.1.주관기관") is None
+
+
+def test_typed_values_go_to_the_row_the_form_showed(db):
+    """지원서 n번째 컴퓨터활용 줄에 적은 수준은 그 줄(가까운 묶음 OA 활용능력의 Excel 줄)의 숙련도로 간다.
+    이름 없는 줄을 새로 만들지 않고, 예전에 그렇게 생긴 줄은 지원서 칸에 넣지 않는다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    ledger_items.add(db, "OA 활용능력", {"프로그램명": "Excel", "숙련도": "중급"})
+    ledger_items.add(db, "프로그래밍 언어", {"언어명": "Java"})
+    db.execute("INSERT INTO resume_items(section, pos, data_json, source) VALUES ('컴퓨터활용', 1, '{\"수준\": \"초급\"}', 'user')")
+    db.commit()
+    items = resume.items(db)
+    assert [r["프로그램명"] for r in resume.rows_of(items, "컴퓨터활용")] == ["Excel", "Java"]   # 이름 없는 옛 줄은 빠짐
+    n_java = [r["프로그램명"] for r in resume.rows_of(items, "컴퓨터활용")].index("Java") + 1
+    assert resume.learn(db, f"r.컴퓨터활용.{n_java}.사용기간", "2년")
+    db.commit()
+    java = next(r for r in resume.items(db)["프로그래밍 언어"] if r["언어명"] == "Java")
+    assert java["사용기간"] == "2년"
+    before = db.execute("SELECT COUNT(*) FROM resume_items WHERE section = '컴퓨터활용'").fetchone()[0]
+    assert resume.learn(db, "r.컴퓨터활용.3.사용기간", "1년") and resume.learn(db, "r.컴퓨터활용.3.프로그램명", "Figma")
+    db.commit()
+    after = db.execute("SELECT COUNT(*) FROM resume_items WHERE section = '컴퓨터활용'").fetchone()[0]
+    assert after == before   # 이름 없던 옛 줄을 채웠고 새 줄을 또 만들지 않았다
+    assert "Figma" in [r["프로그램명"] for r in resume.rows_of(resume.items(db), "컴퓨터활용")]
+
+
+def test_typed_split_name_and_row_index(client, db):
+    """한 줄에 여럿 적은 이름을 나눠 넣은 칸을 고치면 그 조각만 바뀌고, 처음 보는 칸은 칸 name 의 번호 줄에 넣는다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    ledger_items.add(db, "데이터베이스", {"DBMS명": "MariaDB / MySQL / Oracle"})
+    db.commit()
+    rows = resume.rows_of(resume.items(db), "컴퓨터활용")
+    n = [r["프로그램명"] for r in rows].index("MySQL") + 1
+    assert resume.learn(db, f"r.컴퓨터활용.{n}.프로그램명", "MySQL 8")
+    db.commit()
+    assert resume.items(db)["데이터베이스"][0]["DBMS명"] == "MariaDB / MySQL 8 / Oracle"
+    from app.routes.ext import ORIGIN
+    h = {"X-SJH": "1", "Origin": ORIGIN}
+    db.execute("INSERT INTO postings(id, company, title) VALUES (9, '자차증권', '리테일')")
+    db.commit()
+    for i in range(3):
+        resume.learn(db, f"r.교육이수.{i + 1}.과정명", f"과정{i}")
+    db.commit()
+    client.post("/ext/typed", json={"pid": 9, "label": "교육 형태", "name": "education[2].eduType", "section": "교육이수",
+                                    "value": "줌수업", "nth": 1}, headers=h)
+    got = {r["과정명"]: r.get("교육 형태") for r in resume.rows_of(resume.items(db), "교육이수")}
+    assert got["과정2"] == "줌수업" and not got["과정0"]
+
+
+def test_new_column_names_do_not_pile_up(db):
+    """AI 가 같은 뜻 칸을 띄어쓰기만 다르게 지어도(교육형태 · 교육 형태) 새 칸을 또 만들지 않고, 이미 더한 칸은 다음 프롬프트에 보여 준다."""
+    from app.services.profile import custom, resume
+    a = _PlaceLLM({"skip": False, "section": "교육이수", "col": "", "new": "교육 형태"})
+    b = _PlaceLLM({"skip": False, "section": "교육이수", "col": "", "new": "교육형태"})
+    assert custom.place(db, "교육방식", "기타", provider=a) == ("교육이수", "교육 형태")
+    assert custom.place(db, "수업 방법", "기타", provider=b) == ("교육이수", "교육 형태")
+    assert [c for c in resume.cols("교육이수") if "형태" in c] == ["교육 형태"]
+    assert "교육이수: 교육 형태" in b.prompts[0]

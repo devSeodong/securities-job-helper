@@ -146,7 +146,9 @@ async def typed(request: Request):
         return {"ok": True, "kept": False}
     # 이력서 항목 표의 그 칸에 넣는다(앱이 맞춘 칸 → 칸 name → 제목+이름표). 어디에도 안 맞으면 이름표로만 기억
     from app.services.profile import resume
-    nth = body.get("nth") if isinstance(body.get("nth"), int) else 1
+    # 몇 번째 줄인지: 칸 name 의 번호(softwareSkill[2] → 3)가 먼저, 없으면 화면에서 센 같은 이름표 순번
+    m = web.ROW_NAME_RE.match(str(body.get("name") or ""))
+    nth = int(m.group(2)) + 1 if m else body.get("nth") if isinstance(body.get("nth"), int) and body.get("nth") > 0 else 1
     key = resume.r_key(str(body.get("key") or "")) or resume.key_for(
         str(body.get("name") or ""), label, str(body.get("section") or ""), nth)
     placed = resume.learn(conn, key, value)

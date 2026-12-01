@@ -35,3 +35,14 @@ def _no_render(monkeypatch):
     """공고 읽기의 「화면 없는 크롬으로 그려 보기」는 테스트에서 끈다(필요한 테스트만 켠다)."""
     from app.services.postings import fetch
     monkeypatch.setattr(fetch, "RENDER", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ai(monkeypatch):
+    """테스트 PC 에 깔린 진짜 CLI(claude 등)를 부르지 않는다. AI 가 필요한 테스트는 가짜 공급자를 직접 넘기거나 모듈의 pick_provider 를 바꾼다."""
+    from app.services.llm import client
+    from app.services.llm.client import LLMError
+
+    def none(conn, purpose):
+        raise LLMError("테스트에선 진짜 AI 를 부르지 않아요")
+    monkeypatch.setattr(client, "pick_provider", none)

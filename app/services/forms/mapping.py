@@ -182,6 +182,10 @@ def value_for(conn: sqlite3.Connection, key: str, prof: dict | None = None) -> s
         resume.refresh_auto(conn)
         return resume.value(resume.items(conn), key)
     if key.startswith(("cert.", "lang.")):
+        # 웹 지원서와 같은 줄 순서(장부 줄, 최근 것부터)로 읽는다. 장부 줄이 없을 때만 기본 정보 목록
+        rk = resume.r_key(key)
+        if rk and resume.rows_of(resume.items(conn), resume._split_key(rk)[0]):
+            return resume.value(resume.items(conn), rk)
         kind, n, col = key.split(".")
         items = prof.get(kind, [])
         if int(n) > len(items):

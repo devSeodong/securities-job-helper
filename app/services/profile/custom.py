@@ -16,7 +16,7 @@ from app.services.profile import resume_catalog as cat
 
 COLS = "resume.custom_cols"     # {묶음: [새 칸, …]}
 ALIASES = "resume.custom_alias"  # {묶음: {norm(이름표): 칸}}
-VERSION = "1"
+VERSION = "2"
 
 PROMPT = """너는 이력서 항목 표준표를 관리한다. 지원서에서 표준표에 안 맞는 칸 하나를 만났다.
 이 칸을 표준표 어디에 둘지 정해라. 값은 모른다. 이름표와 그 칸이 있던 지원서 묶음 제목만 안다.
@@ -27,6 +27,9 @@ PROMPT = """너는 이력서 항목 표준표를 관리한다. 지원서에서 �
 
 [표준표] (# 대분류 | 방식, 그 아래 「묶음: 칸·칸·…」)
 {catalog}
+
+[지원서에서 이미 더한 칸] (표준표 칸과 똑같이 본다. 같은 뜻이면 새로 만들지 말고 이 칸을 col 로 적는다)
+{custom}
 
 규칙
 - 이 사람에 관한 사실(이력·자격·조건·인적 사항)이 아니면 skip: 동의·서약·확인, 이 회사·이 공고만 묻는 것(지원 경로, 추천 사원, 지원 동기 같은 글).
@@ -92,7 +95,8 @@ def place(conn: sqlite3.Connection, label: str, heading: str, provider=None) -> 
         return guess, c
     try:
         data = complete_json(conn, provider or pick_provider(conn, "forms"), "resume_custom", VERSION,
-                             PROMPT.format(heading=heading or "(없음)", label=label, catalog=cat.CATALOG_TEXT.strip()))
+                             PROMPT.format(heading=heading or "(없음)", label=label, catalog=cat.CATALOG_TEXT.strip(),
+                                           custom="\n".join(f"{k}: {'·'.join(v)}" for k, v in added(conn).items()) or "(없음)"))
     except LLMError:
         data = None
     if isinstance(data, dict):

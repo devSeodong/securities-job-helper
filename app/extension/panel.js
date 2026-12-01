@@ -191,7 +191,7 @@ function remember(sjh, value) {
   const r = st.rows.find((x) => x.sjh === sjh);
   if (!r || !value || r.kind === "essay" || typed.get(sjh) === value) return;
   typed.set(sjh, value);
-  api("/ext/typed", { pid: st.pid, label: r.label, name: r.name, section: r.section, key: r.key, value, kind: r.kind, type: r.type })
+  api("/ext/typed", { pid: st.pid, label: r.label, name: r.name, section: r.section, key: r.key, nth: r.row_no || 0, value, kind: r.kind, type: r.type })
     .then((j) => { if (j && j.key) say(`「${r.label}」 값을 이력서 항목에 넣어 뒀어요. 다음 지원서에선 앱이 채워요.`); })
     .catch(() => {});
 }
