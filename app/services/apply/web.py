@@ -162,7 +162,27 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
+    if f.options and (lv := _level(f.options, value)):
+        return lv
     return value
+
+
+# 수준 목록(특급·고급·중급·초급·입문 / 상·중·하)에 장부의 다른 말(상·능숙·보통·기초 …)을 맞춘다
+LEVELS = (r"^(상|상급|고급|능숙|우수|매우\s*잘함|advanced|high|fluent)$", r"^(중|중급|보통|중상|중하|intermediate|mid(dle)?)$",
+          r"^(하|하급|초급|기초|미흡|beginner|low|basic)$")
+
+
+def _level(options: list[str], value: str) -> str | None:
+    v = re.sub(r"\s", "", value).lower()
+    flat = [re.sub(r"\s", "", o).lower() for o in options]
+    if not v or any(v == o or (len(o) > 1 and (v in o or o in v)) for o in flat):
+        return None   # 그대로 맞는 보기가 있음
+    for rx in LEVELS:
+        if re.match(rx, v, re.I):
+            for o, fo in zip(options, flat):
+                if re.match(rx, fo, re.I):
+                    return o
+    return None
 
 
 # 채용 솔루션 지원서는 칸 name 이 「highschool.entranceDate」「college[0].score」처럼 뜻을 담고 있다. 이름표보다 확실하다
@@ -285,7 +305,7 @@ def _not_in_history(res_items: dict, key: str | None) -> str:
     meta = resume.SECTIONS.get(sec)
     if not meta or meta.how != "ai":
         return ""
-    have = len([x for x in res_items.get(sec, []) if x.get("_source") != "hidden"])
+    have = len(resume.rows_of(res_items, sec))
     if n <= have:
         return ""
     return f"내 이력에 {sec}이 없어요" if not have else f"내 이력의 {sec}은 {have}개예요"

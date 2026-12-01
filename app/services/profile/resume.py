@@ -325,9 +325,56 @@ def _split_key(key: str) -> tuple[str, int, str]:
     return sec, int(n), col
 
 
+# 지원서의 큰 칸 하나(컴퓨터활용·수상)에 장부의 가까운 묶음 줄도 같이 보인다: 장부는 Excel 을 「OA 활용능력」,
+# Python 을 「프로그래밍 언어」, 공모전 수상을 「공모전 수상」에 두지만 지원서엔 「컴퓨터활용」「수상경력」 칸 하나뿐이다.
+# 묶음 → [(가까운 묶음, {그 묶음 칸: 이 묶음 칸})]. 이름이 같은 칸은 그대로 옮긴다
+FAMILY: dict[str, list[tuple[str, dict[str, str]]]] = {
+    "컴퓨터활용": [
+        ("OA 활용능력", {"숙련도": "수준", "활용업무": "활용내용"}),
+        ("프로그래밍 언어", {"언어명": "프로그램명", "숙련도": "수준", "활용프로젝트": "활용내용"}),
+        ("데이터베이스", {"DBMS명": "프로그램명", "숙련도": "수준", "구축/운영경험": "활용내용"}),
+        ("데이터 분석능력", {"분석도구": "프로그램명", "숙련도": "수준", "활용경험": "활용내용"}),
+        ("디자인 도구", {"숙련도": "수준", "제작경험": "활용내용"}),
+        ("개발도구", {"도구명": "프로그램명", "숙련도": "수준"}),
+        ("기술스택", {"기술명": "프로그램명", "숙련도": "수준", "활용경험": "활용내용"}),
+        ("AI 활용능력", {"모델/도구명": "프로그램명", "숙련도": "수준", "활용성과": "활용내용"}),
+        ("협업도구", {"숙련도": "수준"}),
+    ],
+    "수상": [
+        ("교내수상", {"학교명": "수여기관", "수상등급": "수상등급"}),
+        ("교외수상", {"주최기관": "수여기관"}),
+        ("공모전 수상", {"공모전명": "상훈명", "주최기관": "수여기관", "등급": "수상등급", "기여내용": "내용"}),
+        ("해커톤 수상", {"대회명": "상훈명", "주최기관": "수여기관", "등급": "수상등급", "기여내용": "내용"}),
+    ],
+}
+_NAME_COL = {"컴퓨터활용": "프로그램명", "수상": "상훈명"}
+
+
+def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
+    """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 컴퓨터활용·수상은 가까운 묶음 줄을 뒤에 붙인다(이름이 같으면 한 번)."""
+    out = [x for x in all_items.get(sec, []) if x.get("_source") != "hidden"]
+    name = _NAME_COL.get(sec)
+    seen = {re.sub(r"\s", "", (x.get(name) or "")).lower() for x in out} if name else set()
+    for other, ren in FAMILY.get(sec, []):
+        for x in all_items.get(other, []):
+            if x.get("_source") == "hidden":
+                continue
+            row = {c: "" for c in cols(sec)}
+            for c, v in x.items():
+                to = ren.get(c, c)
+                if to in row and v and not row[to]:
+                    row[to] = v
+            k = re.sub(r"\s", "", row.get(name) or "").lower()
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            out.append(row | {"_source": x.get("_source"), "_from": other})
+    return out
+
+
 def value(all_items: dict[str, list[dict]], key: str) -> str | None:
     sec, n, col = _split_key(key)
-    rows = [x for x in all_items.get(sec, []) if x.get("_source") != "hidden"]
+    rows = rows_of(all_items, sec)
     if n > len(rows):
         return None
     row = rows[n - 1]
@@ -342,7 +389,7 @@ def row_words(all_items: dict[str, list[dict]], key: str) -> list[str]:
         sec, n, col = _split_key(key)
     except (ValueError, KeyError):
         return []
-    rows = [x for x in all_items.get(sec, []) if x.get("_source") != "hidden"]
+    rows = rows_of(all_items, sec)
     if n > len(rows):
         return []
     out = []
@@ -365,7 +412,31 @@ def _derived(sec: str, col: str, row: dict) -> str | None:
             return "학사"
         if re.search(r"전문대학|폴리텍|기능대학", name):
             return "전문학사"
+    if sec == "컴퓨터활용" and col == "구분":
+        return _sw_kind(row.get("프로그램명") or "", row.get("_from") or "")
     return None
+
+
+# 컴퓨터활용 「구분」(OA·언어·그래픽·공학용·기타): 지원서는 이걸 먼저 골라야 프로그램명 칸이 켜지는 곳이 많다
+_SW_KINDS = (
+    ("OA", r"excel|엑셀|word\b|워드|power\s*point|파워\s*포인트|ppt|한글|hwp|한컴|outlook|access|office|오피스|스프레드\s*시트|spreadsheet|google\s*(docs|sheets)"),
+    ("언어", r"python|파이썬|java|자바|sql|c\+\+|c#|\bc\b|\br\b|javascript|typescript|vba|kotlin|swift|go\b|matlab 언어|html|css|php|ruby|scala"),
+    ("그래픽", r"photoshop|포토샵|illustrator|일러스트|figma|피그마|premiere|프리미어|after\s*effects|애프터\s*이펙트|indesign|인디자인|sketch|canva|캔바|lightroom|blender"),
+    ("공학용", r"cad|캐드|matlab|매트랩|solidworks|catia|ansys|labview|spss|sas\b|stata|minitab|arcgis"),
+)
+
+
+def _sw_kind(name: str, src: str) -> str | None:
+    if src in ("프로그래밍 언어", "데이터베이스"):
+        return "언어"
+    if src == "디자인 도구":
+        return "그래픽"
+    if src == "OA 활용능력":
+        return "OA"
+    for kind, rx in _SW_KINDS:
+        if re.search(rx, name, re.I):
+            return kind
+    return "기타" if name.strip() else None
 
 
 def key_label(key: str) -> str:
