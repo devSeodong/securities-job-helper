@@ -907,6 +907,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rform__btns { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .rrow__del { padding-bottom: 10px; }
 .chip--weak { background: var(--t-gray100); color: var(--t-gray700); }
+.chip--warn { background: var(--t-orange-weak); color: var(--t-orange-ink); }
 .rjump { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 20px; }
 .rjump__item { padding: 6px 10px; border-radius: 999px; background: var(--t-white); font-size: 13px; color: var(--t-gray700); text-decoration: none; }
 .rjump__item b { color: var(--t-blue); margin-left: 2px; }
@@ -1283,3 +1284,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .fixbox__q { display: block; margin: 0 0 10px; font-weight: 600; }
 .fixbox__btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .fixbox__btns form { margin: 0; }
+/* 경험 상세: 이력서에 들어간 곳(한 경험, 여러 줄) */
+.faces { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.faces li { font-size: 15px; }
+.faces a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--t-gray300, #ccc); }
+.faces b { font-weight: 600; margin-right: 4px; }

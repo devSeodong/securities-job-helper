@@ -1,6 +1,9 @@
 """중심 장부의 줄(resume_items). 장부 AI 가 문단을 읽고 이력서 표준표 줄을 바로 쓴다.
 
-- 경험인 줄은 이야기(experiences)를 exp_id 로 잇는다. 이야기가 없는 줄(학력·자격·어학·병역 …)은 칸만.
+- 경험 하나는 이야기(experiences) 하나와 이력서 줄 여러 개를 가진다(v4 「한 경험, 두 얼굴」). 줄의 exp_id 가 그 경험이고,
+  main=1 은 경험의 대표 줄(분류·이야기 줄)이다. 해커톤에서 상을 받았으면 「해커톤 참가」(대표)·「수상」·「프로젝트」 줄이 모두 같은 경험.
+- 이야기가 될 수 있는 묶음(STORY_GROUPS·STORY_SECTIONS)의 줄인데 경험이 없거나, 경험인데 줄이 없으면 한쪽에만 있는 것(누락)으로 센다.
+- 이야기가 없는 줄(학력·자격·어학·병역·인적사항 …)은 칸만.
 - 앱이 옮긴 줄(auto)은 화면을 열 때마다 새로 쓰이므로 고치지 않고, 같은 줄로 보이는 AI 줄(같은 「…명」)을 둔다.
   화면(resume.items)이 둘을 한 줄로 합친다.
 - 동생이 고친 줄(user)은 빈 칸만 채운다. 지운 줄(hidden)은 건드리지 않는다.
@@ -14,6 +17,12 @@ import sqlite3
 from app.services.profile.resume_catalog import SECTIONS
 
 EXTRA = "추가 경험"
+# 이야기가 될 수 있는 줄: 이 대분류의 줄과 아래 묶음은 경험(이야기)에 묶여 있어야 한다
+STORY_GROUPS = {"경력사항", "프로젝트·수행과제", "사회경험·교내외 활동", "수상경력", "교육이수·훈련", "연구실적·논문·지식재산권",
+                "포트폴리오·외부활동 실적", "업무성과·경력기술", "추가 경험"}
+STORY_SECTIONS = {"외국어 활용경험", "해외경험", "해외유학", "어학연수", "교환학생", "해외봉사"}
+# 경력사항 안이라도 회사 속성만 적는 묶음은 이야기 없이 둔다
+NOT_STORY = {"회사정보", "근무정보", "연봉정보"}
 SUMMARY_ROWS = 400   # 장부 요약에 넣는 칸 줄 수 상한
 
 # 묶음의 대분류 → 「내 경험」 분류. 분류 AI 를 따로 부르지 않는다.
@@ -34,6 +43,13 @@ SECTION_CATEGORY = {
 }
 
 
+def storyable(section: str | None) -> bool:
+    """이 묶음의 줄은 경험(이야기)에 묶여 있어야 하는지."""
+    if not section or section not in SECTIONS or section in NOT_STORY:
+        return False
+    return section in STORY_SECTIONS or SECTIONS[section].group in STORY_GROUPS
+
+
 def category_of(section: str | None) -> str | None:
     if not section or section not in SECTIONS or section == EXTRA:   # 추가 경험은 아직 묶음을 모르는 것
         return None
@@ -49,26 +65,28 @@ def key(section: str, data: dict) -> str:
     return _key(section, data)
 
 
-def summary_rows(conn: sqlite3.Connection) -> list[dict]:
-    """장부 요약의 R 줄: 이야기 없는 줄(숨긴 줄 빼고)."""
+def summary_rows(conn: sqlite3.Connection, linked: bool = False) -> list[dict]:
+    """장부 요약의 R 줄(숨긴 줄 빼고). linked=False 면 경험에 안 묶인 줄만(예전 화면·점검용), True 면 모든 줄과 그 경험."""
     out = []
-    for r in conn.execute("SELECT id, section, data_json FROM resume_items WHERE exp_id IS NULL AND source != 'hidden' "
+    where = "source != 'hidden'" + ("" if linked else " AND exp_id IS NULL")
+    for r in conn.execute(f"SELECT id, section, data_json, exp_id, main FROM resume_items WHERE {where} "
                           "ORDER BY section, pos, id LIMIT ?", (SUMMARY_ROWS,)):
         if r["section"] in SECTIONS:
-            out.append({"id": r["id"], "section": r["section"], "data": json.loads(r["data_json"] or "{}")})
+            out.append({"id": r["id"], "section": r["section"], "data": json.loads(r["data_json"] or "{}"),
+                        "exp": r["exp_id"], "main": bool(r["main"])})
     return out
 
 
 def section_of(conn: sqlite3.Connection, exp_id: int) -> str | None:
-    r = conn.execute("SELECT section FROM resume_items WHERE exp_id = ? AND source != 'hidden' ORDER BY id LIMIT 1",
+    r = conn.execute("SELECT section FROM resume_items WHERE exp_id = ? AND source != 'hidden' ORDER BY main DESC, id LIMIT 1",
                      (exp_id,)).fetchone()
     return r[0] if r else None
 
 
-def _insert(conn, section: str, data: dict, exp_id: int | None) -> int:
+def _insert(conn, section: str, data: dict, exp_id: int | None, main: bool = False) -> int:
     pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM resume_items WHERE section = ?", (section,)).fetchone()[0]
-    return conn.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES (?, ?, ?, 'ai', ?)",
-                        (section, pos, json.dumps(data, ensure_ascii=False), exp_id)).lastrowid
+    return conn.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id, main) VALUES (?, ?, ?, 'ai', ?, ?)",
+                        (section, pos, json.dumps(data, ensure_ascii=False), exp_id, int(main))).lastrowid
 
 
 def fill(conn: sqlite3.Connection, item_id: int, fields: dict) -> int:
@@ -93,8 +111,9 @@ def fill(conn: sqlite3.Connection, item_id: int, fields: dict) -> int:
     return item_id
 
 
-def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None = None) -> int | None:
-    """새 줄. 같은 묶음에 같은 줄(같은 「…명」)이 이미 있으면 그 줄의 빈 칸을 채운다."""
+def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None = None, main: bool = False) -> int | None:
+    """새 줄. 같은 묶음에 같은 줄(같은 「…명」)이 이미 있으면 그 줄의 빈 칸을 채운다.
+    exp_id 를 주면 그 경험의 줄로 묶는다(안 묶인 같은 줄이면 묶고, 다른 경험에 묶인 같은 이름 줄은 다른 줄로 본다)."""
     if section not in SECTIONS:
         return None
     data = clean(section, fields)
@@ -105,20 +124,41 @@ def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None
         k = key(section, data)
         for r in conn.execute("SELECT id, data_json, exp_id, source FROM resume_items WHERE section = ? AND source != 'hidden'",
                               (section,)):
-            if (r["exp_id"] or None) == exp_id and key(section, json.loads(r["data_json"] or "{}")) == k:
-                return fill(conn, r["id"], data)
-    return _insert(conn, section, data, exp_id)
+            if r["exp_id"] not in (None, exp_id) or key(section, json.loads(r["data_json"] or "{}")) != k:
+                continue
+            got = fill(conn, r["id"], data)
+            if exp_id:
+                link_exp(conn, got, exp_id, main)
+            return got
+    if exp_id and not main:   # 경험의 첫 줄이면 대표 줄
+        main = not conn.execute("SELECT 1 FROM resume_items WHERE exp_id = ? AND main = 1", (exp_id,)).fetchone()
+    return _insert(conn, section, data, exp_id, main)
+
+
+def link_exp(conn: sqlite3.Connection, item_id: int | None, exp_id: int, main: bool = False) -> bool:
+    """줄을 경험에 묶는다. 다른 경험에 묶인 줄·지운 줄은 그대로. 경험에 대표 줄이 없으면 이 줄을 대표로."""
+    if not item_id:
+        return False
+    r = conn.execute("SELECT exp_id, source FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    if r is None or r["exp_id"] not in (None, exp_id):
+        return False
+    has_main = conn.execute("SELECT 1 FROM resume_items WHERE exp_id = ? AND main = 1 AND id != ?", (exp_id, item_id)).fetchone()
+    conn.execute("UPDATE resume_items SET exp_id = ?, main = CASE WHEN ? THEN 1 ELSE main END WHERE id = ?",
+                 (exp_id, int(main or not has_main), item_id))
+    if main and has_main:   # 대표는 하나
+        conn.execute("UPDATE resume_items SET main = 0 WHERE exp_id = ? AND id != ?", (exp_id, item_id))
+    return True
 
 
 def for_story(conn: sqlite3.Connection, exp_id: int, section: str | None, fields: dict) -> int | None:
     """경험 카드의 줄. 없으면 만들고(묶음을 모르면 추가 경험), 있으면 빈 칸만 채운다."""
-    r = conn.execute("SELECT id, source FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (exp_id,)).fetchone()
+    r = conn.execute("SELECT id, source FROM resume_items WHERE exp_id = ? ORDER BY main DESC, id LIMIT 1", (exp_id,)).fetchone()
     if r is not None:
         return r["id"] if r["source"] == "hidden" else fill(conn, r["id"], fields)
     if not section or section not in SECTIONS:
         section = EXTRA
         fields = story_fields(conn, exp_id) | {k: v for k, v in fields.items() if v}
-    return add(conn, section, fields, exp_id)
+    return add(conn, section, fields, exp_id, main=True)
 
 
 def story_fields(conn: sqlite3.Connection, exp_id: int) -> dict:
@@ -161,18 +201,19 @@ def reset(conn: sqlite3.Connection) -> None:
     """모든 문단을 새로 읽게 판정을 지운다. 경험 카드·동생이 고친 줄은 그대로, AI 가 만든 칸 줄만 다시 만든다."""
     conn.execute("DELETE FROM para_verdicts")
     conn.execute("DELETE FROM item_sources")
-    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND exp_id IS NULL")
-    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND exp_id IS NOT NULL AND id NOT IN "
-                 "(SELECT MIN(id) FROM resume_items WHERE exp_id IS NOT NULL GROUP BY exp_id)")   # 카드마다 줄 하나
+    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND main = 0")   # 대표 줄(경험 카드의 줄)만 남긴다
     conn.commit()
 
 
 def dedupe(conn: sqlite3.Connection) -> int:
-    """같은 묶음에 같은 줄(같은 「…명」, 대소문자·띄어쓰기 무시)인 칸 줄(AI 가 쓴 것, 이야기 없음)을 하나로 합친다.
+    """같은 묶음에 같은 줄(같은 「…명」, 대소문자·띄어쓰기 무시)인 AI 줄(경험의 대표 줄 빼고)을 하나로 합친다.
     빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다."""
-    rows = conn.execute("SELECT id, section, data_json FROM resume_items WHERE source = 'ai' AND exp_id IS NULL "
+    rows = conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND main = 0 "
                         "ORDER BY id").fetchall()
-    first: dict[str, tuple[int, str, dict]] = {}
+    first: dict[str, list[int]] = {}
+    secs: dict[int, str] = {}
+    datas: dict[int, dict] = {}
+    exps: dict[int, int | None] = {}
     gone = 0
     for r in rows:
         if r["section"] not in SECTIONS:
@@ -181,13 +222,19 @@ def dedupe(conn: sqlite3.Connection) -> int:
         k = key(r["section"], data)
         if k.endswith(":"):   # 값이 없는 줄은 묶지 않는다
             continue
-        if k not in first:
-            first[k] = (r["id"], r["section"], data)
+        # 다른 두 경험에 묶인 같은 이름 줄(같은 대회에 두 번 나감 …)은 합치지 않는다. 한쪽만 묶였으면 합치고 묶는다
+        hit = next((k2 for k2 in first.get(k, []) if not (exps.get(k2) and r["exp_id"] and exps[k2] != r["exp_id"])), None)
+        if hit is None:
+            first.setdefault(k, []).append(r["id"])
+            secs[r["id"]], datas[r["id"]], exps[r["id"]] = r["section"], data, r["exp_id"]
             continue
-        keep, sec, kd = first[k]
+        keep, sec, kd = hit, secs[hit], datas[hit]
+        if r["exp_id"] and not exps[keep]:
+            conn.execute("UPDATE resume_items SET exp_id = ? WHERE id = ?", (r["exp_id"], keep))
+            exps[keep] = r["exp_id"]
         merged = clean(sec, {c: kd.get(c) or data.get(c) for c in SECTIONS[sec].cols})
         conn.execute("UPDATE resume_items SET data_json = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), keep))
-        first[k] = (keep, sec, merged)
+        datas[keep] = merged
         conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) SELECT ?, text_hash FROM item_sources "
                      "WHERE item_id = ?", (keep, r["id"]))
         conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
@@ -195,3 +242,47 @@ def dedupe(conn: sqlite3.Connection) -> int:
         conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
         gone += 1
     return gone
+
+
+def relink(conn: sqlite3.Connection) -> int:
+    """경험에 안 묶인, 이야기가 될 수 있는 줄을 근거 문단이 겹치는 경험에 묶는다(AI 없음).
+    겹치는 문단이 가장 많은 경험 하나가 분명할 때만. 묶은 줄 수."""
+    n = 0
+    for r in conn.execute("SELECT id, section FROM resume_items WHERE exp_id IS NULL AND source != 'hidden'").fetchall():
+        if not storyable(r["section"]):
+            continue
+        hits = conn.execute(
+            """SELECT es.experience_id AS e, COUNT(*) AS n FROM item_sources s
+                 JOIN experience_sources es ON es.text_hash = s.text_hash
+                 JOIN experiences x ON x.id = es.experience_id AND x.status != 'removed'
+                WHERE s.item_id = ? GROUP BY es.experience_id ORDER BY n DESC""", (r["id"],)).fetchall()
+        if hits and (len(hits) == 1 or hits[0]["n"] > hits[1]["n"]):
+            n += link_exp(conn, r["id"], hits[0]["e"])
+    return n
+
+
+def one_sided(conn: sqlite3.Connection) -> dict:
+    """한쪽에만 있는 것: 이야기가 될 수 있는데 경험이 없는 줄, 이력서 줄이 대표 줄(추가 경험 포함)뿐인데
+    이야기에 상·수료·자격이 나오는 경험. 화면 숫자와 점검이 쓴다(AI 없음)."""
+    rows = [dict(r) | {"data": json.loads(r["data_json"] or "{}")} for r in conn.execute(
+        "SELECT id, section, data_json FROM resume_items WHERE exp_id IS NULL AND source != 'hidden' ORDER BY section, id")
+        if storyable(r["section"])]
+    exps = []
+    for e in conn.execute("SELECT id, title, result, metrics, action FROM experiences WHERE status != 'removed'").fetchall():
+        text = " ".join(str(e[k] or "") for k in ("title", "result", "metrics", "action"))
+        secs = {x[0] for x in conn.execute("SELECT section FROM resume_items WHERE exp_id = ? AND source != 'hidden'", (e["id"],))}
+        need = [sec for sec, words in FACE_WORDS if any(w in text for w in words) and not secs & FACE_SECTIONS[sec]]
+        if need:
+            exps.append({"id": e["id"], "title": e["title"], "need": need})
+    return {"rows": rows, "exps": exps, "count": len(rows) + len(exps)}
+
+
+# 이야기에 이 낱말이 나오면 그 묶음(또는 가까운 묶음) 줄도 있어야 한다
+FACE_WORDS = [
+    ("수상", ("수상", "최우수상", "우수상", "장려상", "입상", "금상", "은상", "동상")),
+    ("교육이수", ("수료", "이수")),
+]
+FACE_SECTIONS = {
+    "수상": {s for s, x in SECTIONS.items() if x.group == "수상경력"},
+    "교육이수": {s for s, x in SECTIONS.items() if x.group == "교육이수·훈련"} | {"교육 프로젝트"},
+}

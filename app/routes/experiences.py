@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
@@ -189,8 +191,17 @@ def detail(request: Request, exp_id: int):
     if dg:
         for x in dg["data"].get("numbers", []):
             numbers.append(x | ({"cmp": digest.compare(x["before"], x["after"])} if x.get("before") else {}))
+    from app.services.ledger import items as ledger_items
+    faces = []
+    for r in conn.execute("SELECT id, section, data_json, main FROM resume_items WHERE exp_id = ? AND source != 'hidden' "
+                          "ORDER BY main DESC, id", (exp_id,)):
+        data = json.loads(r["data_json"] or "{}")
+        faces.append({"id": r["id"], "section": r["section"], "main": bool(r["main"]),
+                      "name": next((v for v in data.values() if v), "")})
+    need = next((x["need"] for x in ledger_items.one_sided(conn)["exps"] if x["id"] == exp_id), [])
     flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(request, "experience.html", {
+        "faces": faces, "need": need,
         "nav": NAV, "page": nav_page("/experiences"), "e": e, "categories": category.CATEGORIES,
         "dg": dg, "star": star, "numbers": numbers, "files": files_list, "message": flash,
         "num_bits": [] if numbers else digest.number_bits(" ".join(filter(None, [e.get("metrics"), e.get("result")]))),

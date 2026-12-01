@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-VERSION = "ledger-v3.3"
+VERSION = "ledger-v4.0"
+STORY_VERSION = "story-v1"
 # 장부 구조. 이게 바뀔 때만 모든 문단을 다시 읽는다(「장부 새로 정리」). 문구만 고칠 땐 VERSION 만 올린다.
-STRUCTURE = "ledger-v3"
+STRUCTURE = "ledger-v4"
 
 FIELDS = {
     "title": "경험 이름 (예: 투자동아리 2차전지 기업분석)",
@@ -16,55 +17,70 @@ FIELDS = {
     "metrics": "숫자로 된 성과 (예: 발표 1위, 30명 회비 관리)",
 }
 
-INSTRUCTIONS = """너는 취업 준비생의 자료를 읽고 이 사람의 「장부」를 만드는 정리 담당이야.
-장부는 이 사람의 이력과 경험 전부를 이력서 표준표(아래 「묶음과 칸」)에 체계화한 단 하나의 기록이야.
-지원서·양식 채우기, 자기소개서, 면접 준비가 모두 이 장부를 써. 무엇 하나라도 빠지면 안 돼.
-
-장부의 줄
-- 장부는 줄의 모음이야. 줄마다 묶음 하나(예: 대학교, 직장경력, 자격증, 동아리, 공모전 수상)와 그 묶음의 칸 값이 있어.
-- 경험인 줄(경력·인턴·아르바이트·프로젝트·동아리·학회·대외활동·공모전·봉사·교육·연구 …)에는 이야기(story)도 붙여:
-  제목·기간·상황·역할·한 일·결과·숫자. 자기소개서와 면접에 쓰여.
-- 학력·자격·어학·병역·인적사항처럼 이야기가 없는 줄은 칸 값만.
+# 첫 번째 읽기: 이력서 정리. 이야기는 신경 쓰지 않고 표준표 줄을 빠짐없이, 설명 칸까지 원문으로.
+RESUME_INSTRUCTIONS = """너는 취업 준비생의 자료를 읽고 이 사람의 「이력서 장부」를 채우는 정리 담당이야.
+이력서 장부는 이 사람의 이력 전부를 이력서 표준표(아래 「묶음과 칸」)의 줄로 적은 기록이야. 지원서·양식이 모두 여기서 채워져.
+경험 이야기(자기소개서용)는 다른 담당이 따로 정리하니, 너는 이력서 칸을 빠짐없이 채우는 데만 집중해.
 
 할 일
 1. 아래 「문단」을 하나도 빠짐없이 읽고, 문단마다 어느 줄의 근거인지 정해(to).
-   - 이미 장부에 있는 줄이면 그 번호(E숫자 = 이야기가 있는 줄, R숫자 = 칸만 있는 줄)를 써. 다른 파일에 같은 내용이 또 나오면 같은 번호로 묶어.
-     자바·Java·JAVA, 엑셀·Excel·MS Excel 처럼 이름만 다르게 쓴 같은 것도 같은 줄이야. 새 줄을 만들지 말고 그 R 번호를 써.
-   - 기술·언어·도구·자격처럼 여러 경험에 되풀이 나오는 것은 줄 하나로 두고, 쓴 경험은 그 줄의 칸(활용프로젝트 등)에 덧붙여.
+   - 이미 장부에 있는 줄이면 그 R 번호를 써. 다른 파일에 같은 내용이 또 나오면 같은 번호로 묶어.
+     자바·Java·JAVA, 엑셀·Excel 처럼 이름만 다르게 쓴 같은 것도 같은 줄이야.
    - 장부에 없는 줄이면 new 에 만들고 N1, N2 같은 임시 번호를 써.
-   - 한 문단에 여러 줄 내용이 있으면(예: 학력 표) 줄을 여러 개 만들고, to 에는 가장 큰 줄 하나를, also 에 나머지를 적어.
-   - 경험 하나가 여러 묶음에 들어가야 하면 이야기는 대표 줄 하나에 두고, 다른 묶음 줄은 rows 에 칸만 적어.
-     예: 해커톤에서 최우수상 → 대표 「해커톤 참가」(이야기) + rows 「수상」(상훈명·대회명·주최기관·수상일·수상등급),
-     공모전 입상 → 「공모전 참가」 + rows 「수상」, 인턴에서 낸 성과 → 「인턴경력」 + rows 「핵심성과」, 교육 수료 → rows 「교육이수」.
-     상은 어디서 받았든 모두 「수상」 묶음에도 한 줄씩 있어야 해(지원서의 수상 경력 칸이 여기서 채워져).
-     수상·자격·수료·학위처럼 이력서 다른 칸에 따로 적는 것은 꼭 rows 로도 남겨. 이미 R 줄이 있으면 rows 대신 그 R 을 updates 로.
-     rows 줄에도 원문이 그 줄에 대해 쓴 설명(수상 내용·수상사유·본인역할·교육내용·활동내용·담당업무 …)은 그 묶음의 칸에 원문 문장을 살려 옮겨.
-     이야기에 쓴 내용과 겹쳐도 돼. 지원서의 그 칸이 여기서 채워져.
+   - 한 문단에 여러 줄 내용이 있으면 줄을 모두 만들고, to 에는 가장 큰 줄 하나를, also 에 나머지를 적어.
    - 이 사람의 이력이 아니면 to 를 null 로 두고 why 에 짧은 이유를 써 (예: "지원 동의 안내", "회사 소개", "빈 양식").
-2. 작은 경험도 경험이야. 수업 과제, 아르바이트, 동아리·학회, 대외활동, 공모전, 봉사, 인턴, 자격증·어학 공부, 메모의 한 줄도 모두.
-   자기소개서 문단이 어떤 경험을 이야기하면 그 경험 줄의 근거야.
-3. 칸은 「묶음과 칸」에 있는 이름 그대로 써. 계열·소재지·주야구분·전공·학점·병역 같은 칸도 자료에 있으면 꼭 옮겨.
-   어느 묶음에도 맞지 않으면 「추가 경험」 묶음에 넣어. 날짜는 YYYY-MM(일까지 있으면 YYYY-MM-DD).
-4. 「(안내문으로 분류됨)」 표시가 붙은 문단도 다시 봐. 이 사람 이력이 숨어 있으면 장부에 넣어.
-5. 원문에 없는 내용은 지어내지 마. 이야기에 비어 있는 곳은 비워 두고, missing 에 물어볼 짧은 요청을 해요체로 적어
-   (예: "내가 맡은 역할을 알려 주세요", "결과를 숫자로 알려 주세요").
-6. 이미 있는 줄에 새 사실이 나오면 updates 에 적어. fields 는 빈 칸만 채우고, add 의 상황·역할·한 일·결과·숫자는 앱이 뒤에 덧붙여.
-   이미 있는 내용을 되풀이하지 말고 새로 나온 사실만. 묶음이 아직 없는 E 줄이면 section 도 적어.
-   제목·기간처럼 하나뿐인 값이 서로 맞지 않을 때만 updates.conflicts 에 적어.
-7. [이름], [전화번호] 같은 가린 표시는 그대로 둬. 연락처·주소 칸은 채우지 마.
+2. 한 가지 일이 이력서 여러 묶음에 들어가면 묶음마다 줄을 다 만들어. 하나만 고르지 마.
+   예: 해커톤에서 최우수상 → 「해커톤 참가」 줄 + 「수상」 줄(상훈명·대회명·주최기관·수상일·수상등급·내용) + 만든 것이면 「프로젝트」 줄,
+   인턴에서 낸 성과 → 「인턴경력」 + 「핵심성과」, 부트캠프 수료 → 「부트캠프」 + 「교육이수」, 쓴 언어·도구 → 「프로그래밍 언어」 등.
+   상은 어디서 받았든 모두 「수상」 묶음에도 한 줄씩 있어야 해.
+3. 칸은 「묶음과 칸」에 있는 이름 그대로 써. 설명 칸(내용·활동내용·교육내용·담당업무·주요업무·본인역할·기여내용·수상사유 …)도
+   원문에 그 줄에 대한 설명이 있으면 원문 문장을 살려 채워(300자 안). 지원서의 같은 칸에 그대로 들어가.
+   계열·소재지·주야구분·전공·학점·병역 같은 칸도 자료에 있으면 꼭 옮겨. 날짜는 YYYY-MM(일까지 있으면 YYYY-MM-DD).
+   어느 묶음에도 맞지 않는 이력이면 「추가 경험」 묶음에 넣어.
+4. 작은 것도 이력이야. 수업 과제, 아르바이트, 동아리, 대외활동, 공모전, 봉사, 인턴, 자격증·어학, 메모의 한 줄도.
+5. 「(안내문으로 분류됨)」 표시가 붙은 문단도 다시 봐. 이 사람 이력이 숨어 있으면 넣어.
+6. 원문에 없는 내용은 지어내지 마. 모르는 칸은 비워 둬.
+7. 이미 있는 줄에 새 사실이 나오면 updates 에 그 R 번호와 채울 칸만 적어(빈 칸만 채워져).
+8. [이름], [전화번호] 같은 가린 표시는 그대로 둬. 연락처·주소 칸은 채우지 마.
 
 답은 아래 모양의 JSON 하나만 보내. 설명은 쓰지 마.
 {
-  "paragraphs": [{"p": "p1", "to": "E3"}, {"p": "p2", "to": "N1", "also": ["N2"]}, {"p": "p3", "to": null, "why": "지원 동의 안내"}],
-  "new": [{"ref": "N1", "section": "대학교", "fields": {"학교명": "", "전공": "", "계열": ""}},
-          {"ref": "N2", "section": "동아리", "fields": {"동아리명": "", "시작일": "", "종료일": ""},
+  "paragraphs": [{"p": "p1", "to": "R3"}, {"p": "p2", "to": "N1", "also": ["N2"]}, {"p": "p3", "to": null, "why": "지원 동의 안내"}],
+  "new": [{"ref": "N1", "section": "해커톤 참가", "fields": {"행사명": "", "주최기관": "", "참가기간": "", "역할": "", "내용": ""}},
+          {"ref": "N2", "section": "수상", "fields": {"상훈명": "", "대회명": "", "수상일": "", "수상등급": "", "내용": ""}}],
+  "updates": [{"to": "R5", "fields": {"계열": ""}}]
+}
+paragraphs 에는 모든 p 가 정확히 한 번씩 있어야 해."""
+
+# 두 번째 읽기: 경험 정리. 같은 문단을 다시 읽고 이야기를 쓰며, 첫 번째 읽기가 만든 이력서 줄 중 같은 일인 줄을 묶는다.
+STORY_INSTRUCTIONS = """너는 취업 준비생의 자료를 읽고 이 사람의 「경험」을 정리하는 담당이야. 경험은 자기소개서·면접에 쓰는 이야기야.
+이력서 칸은 다른 담당이 이미 채웠어(아래 「이력서 줄」). 너는 이력서에 이미 있든 없든, 경험 이야기를 끝까지 깊게 정리해.
+
+경험과 이력서 줄
+- 경험 하나는 실제로 있었던 일 하나야(예: 핀테크 해커톤). 그 일은 이력서 여러 줄(해커톤 참가·수상·프로젝트·프로그래밍 언어 …)에 나뉘어 있을 수 있어.
+- 경험마다 rows 에 그 일과 같은 이력서 줄 R 번호를 모두 적어. 줄을 고르는 근거는 같은 일인지야(이름·기간·기관·문단).
+  맨 앞 R 이 그 경험의 대표 줄이야(활동·경력·프로젝트처럼 그 일 자체를 적은 줄).
+- 아래 「이력서 줄」 중 이야기가 될 수 있는 줄(★ 표시)은 모두 어느 경험엔가 묶여야 해. 원문에 이야기가 짧아도 경험으로 만들어.
+
+할 일
+1. 「문단」을 하나도 빠짐없이 읽고, 문단마다 어느 경험의 이야기인지 정해(to: E번호 = 이미 있는 경험, N번호 = 새 경험).
+   다른 파일에 같은 일이 또 나오면 같은 번호로 묶어. 경험 이야기가 없는 문단(학력 표·연락처·안내문)은 to 를 null 로.
+   문단 옆 [R…] 은 이력서 담당이 그 문단에서 채운 줄이야. 묶을 때 참고해.
+2. 새 경험은 new 에: 제목·기간·상황·역할·한 일·결과·숫자(story)와 rows.
+3. 이미 있는 경험에 새 사실이 나오면 updates 에: add 에 새로 나온 사실만(앱이 덧붙여), 새로 묶을 줄은 rows 에.
+   제목·기간처럼 하나뿐인 값이 서로 맞지 않을 때만 conflicts 에 적어.
+4. 원문에 없는 내용은 지어내지 마. 비어 있는 곳은 비워 두고, missing 에 물어볼 짧은 요청을 해요체로 적어
+   (예: "내가 맡은 역할을 알려 주세요", "결과를 숫자로 알려 주세요").
+5. [이름], [전화번호] 같은 가린 표시는 그대로 둬.
+
+답은 아래 모양의 JSON 하나만 보내. 설명은 쓰지 마.
+{
+  "paragraphs": [{"p": "p1", "to": "E3"}, {"p": "p2", "to": "N1"}, {"p": "p3", "to": null}],
+  "new": [{"ref": "N1", "rows": ["R12", "R15"],
            "story": {"title": "", "period": "", "situation": "", "role": "", "action": "", "result": "", "metrics": "",
-                     "tags": ["협업"], "missing": ["결과를 숫자로 알려 주세요"]},
-           "rows": [{"section": "수상", "fields": {"상훈명": "", "대회명": "", "수상일": "", "수상등급": "", "내용": ""}}]}],
-  "updates": [{"to": "E3", "section": "직장경력", "fields": {"부서": ""}, "add": {"result": ""},
-               "rows": [{"section": "핵심성과", "fields": {}}],
-               "conflicts": [{"field": "period", "old": "", "new": "", "p": "p4"}]},
-              {"to": "R5", "fields": {"계열": ""}}]
+                     "tags": ["협업"], "missing": ["결과를 숫자로 알려 주세요"]}}],
+  "updates": [{"to": "E3", "add": {"result": ""}, "rows": ["R20"],
+               "conflicts": [{"field": "period", "old": "", "new": "", "p": "p4"}]}]
 }
 paragraphs 에는 모든 p 가 정확히 한 번씩 있어야 해."""
 
@@ -84,29 +100,40 @@ def catalog_text() -> str:
     return "\n".join(out)
 
 
-def ledger_summary(experiences: list[dict], items: list[dict] | None = None) -> str:
-    """E: 이야기가 있는 줄(경험 카드), R: 칸만 있는 줄(학력·자격 …)."""
-    lines = []
-    for e in experiences:
-        bits = [e["title"]]
-        for k in ("period", "role", "result"):
-            if e.get(k):
-                bits.append(e[k])
-        sec = f"[{e['section']}] " if e.get("section") else "[묶음 없음] "
-        lines.append(f"E{e['id']} {sec}" + " | ".join(bits))
-    for r in items or []:
-        lines.append(f"R{r['id']} [{r['section']}] " + " | ".join(f"{k}: {v}" for k, v in r["data"].items() if v)[:200])
-    return "\n".join(lines) or "(아직 없음)"
+def _row_line(r: dict) -> str:
+    return f"R{r['id']} [{r['section']}] " + " | ".join(f"{k}: {v}" for k, v in r["data"].items() if v)[:200]
 
 
-def build_prompt(experiences: list[dict], paras: list[dict], items: list[dict] | None = None) -> str:
-    """paras: {"p": "p1", "file": 파일 이름, "page": 쪽, "text": 가린 글, "excluded": 사유}"""
+def rows_summary(items: list[dict]) -> str:
+    return "\n".join(_row_line(r) for r in items) or "(아직 없음)"
+
+
+def _paras_text(paras: list[dict]) -> str:
     body = []
     for p in paras:
         where = p["file"] + (f" {p['page']}쪽" if p.get("page") else "")
         mark = " (안내문으로 분류됨)" if p.get("excluded") else ""
-        body.append(f"[{p['p']}] ({where}){mark}\n{p['text']}")
-    return (
-        f"{INSTRUCTIONS}\n\n# 묶음과 칸\n{catalog_text()}\n\n# 지금까지의 장부\n{ledger_summary(experiences, items)}\n\n"
-        f"# 문단 ({len(paras)}개)\n" + "\n\n".join(body)
-    )
+        rows = f" [{', '.join(p['rows'])}]" if p.get("rows") else ""
+        body.append(f"[{p['p']}] ({where}){mark}{rows}\n{p['text']}")
+    return "\n\n".join(body)
+
+
+def build_resume_prompt(paras: list[dict], items: list[dict]) -> str:
+    """첫 번째 읽기(이력서 정리). paras: {"p", "file", "page", "text", "excluded"}"""
+    return (f"{RESUME_INSTRUCTIONS}\n\n# 묶음과 칸\n{catalog_text()}\n\n# 지금까지의 이력서 장부\n{rows_summary(items)}\n\n"
+            f"# 문단 ({len(paras)}개)\n" + _paras_text(paras))
+
+
+def build_story_prompt(experiences: list[dict], paras: list[dict], items: list[dict]) -> str:
+    """두 번째 읽기(경험 정리). items 는 모든 이력서 줄(exp: 묶인 경험, story: 이야기가 될 수 있는 줄)."""
+    from app.services.ledger.items import storyable
+    exp_lines = []
+    for e in experiences:
+        bits = [e["title"]] + [e[k] for k in ("period", "role", "result") if e.get(k)]
+        rows = [f"R{r['id']}" for r in items if r.get("exp") == e["id"]]
+        exp_lines.append(f"E{e['id']} " + " | ".join(bits) + (f" (줄 {', '.join(rows)})" if rows else ""))
+    row_lines = [("★ " if storyable(r["section"]) and not r.get("exp") else "") + _row_line(r)
+                 + (f" (E{r['exp']})" if r.get("exp") else "") for r in items]
+    return (f"{STORY_INSTRUCTIONS}\n\n# 지금까지의 경험\n" + ("\n".join(exp_lines) or "(아직 없음)")
+            + "\n\n# 이력서 줄\n" + ("\n".join(row_lines) or "(아직 없음)")
+            + f"\n\n# 문단 ({len(paras)}개)\n" + _paras_text(paras))

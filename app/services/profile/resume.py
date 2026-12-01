@@ -790,7 +790,9 @@ def key_for(name: str, label: str, heading: str, nth: int = 1) -> str | None:
 
 def view(conn: sqlite3.Connection) -> list[dict]:
     """화면용: 대분류 → 묶음(줄 있는 것 / 빈 것)."""
+    from app.services.ledger.items import storyable
     all_items = items(conn)
+    titles = {r[0]: r[1] for r in conn.execute("SELECT id, title FROM experiences WHERE status != 'removed'")}
     out = []
     for g, how in GROUPS:
         secs = []
@@ -798,6 +800,9 @@ def view(conn: sqlite3.Connection) -> list[dict]:
             rows = [x for x in all_items[s.key] if x["_source"] != "hidden"]
             secs.append({"key": s.key, "cols": s.cols, "rows": [{
                 "id": x["_id"], "source": x["_source"],
+                "exp": x["_exp"] if x["_exp"] in titles else None, "exp_title": titles.get(x["_exp"]),
+                # 이야기가 될 줄인데 경험이 없음(한쪽에만 있음). 앱이 옮긴 줄은 장부 줄과 합쳐 보이므로 뺀다
+                "lonely": storyable(s.key) and x["_exp"] not in titles and x["_source"] != "auto",
                 "main": [x[c] for c in s.cols if x.get(c)][:3],
                 "empty": [c for c in s.cols if not x.get(c)],
                 "cells": [{"col": c, "value": x.get(c, "")} for c in s.cols]} for x in rows]})
