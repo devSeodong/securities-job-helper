@@ -45,11 +45,20 @@ def all_items(conn) -> dict | None:
         for r in rows.get(sec, []):
             name = r.get("자격증명") or r.get("자격명") or r.get("면허명") or r.get("면허종류") or next(
                 (r[c] for c in resume.cols(sec) if c.endswith("명") and r.get(c)), "")
-            if r["_source"] == "hidden" or not name or name in {c["name"] for c in certs}:
+            if r["_source"] == "hidden" or not name:
                 continue
-            certs.append({"name": name, "issuer": r.get("발급기관", "") or r.get("시행기관", ""),
-                          "date": r.get("취득일", ""), "no": r.get("등록번호", ""), "grade": r.get("등급", "")}
-                         | ({"user": True} if r["_source"] == "user" else {}))
+            item = {"name": name, "issuer": r.get("발급기관", "") or r.get("시행기관", ""),
+                    "date": r.get("취득일", ""), "no": r.get("등록번호", ""), "grade": r.get("등급", "")}
+            # 같은 자격을 다른 이름·다른 묶음으로 적은 줄(「SQLD」·「SQLD(SQL 개발자)」)은 하나로: 빈 칸은 채우고 이름은 긴 쪽
+            twin = next((c for c in certs if resume._aliases(c["name"]) & resume._aliases(name)), None)
+            if twin is not None:
+                for k, v in item.items():
+                    if v and (not twin.get(k) or (k == "name" and len(v) > len(twin[k]))):
+                        twin[k] = v
+                if r["_source"] == "user":
+                    twin["user"] = True
+                continue
+            certs.append(item | ({"user": True} if r["_source"] == "user" else {}))
     for r in rows.get("공인외국어시험", []):
         test, score = r.get("시험명", ""), r.get("점수", "") or r.get("등급", "")
         if r["_source"] == "hidden" or not test or not score or (test, score) in {(x["test"], x["score"]) for x in langs}:

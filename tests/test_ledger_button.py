@@ -45,3 +45,19 @@ def test_old_structure_waits_for_the_button(db, tmp_path):
     resume.build(db, FakeLLM())                                          # 버튼: 지우고 새 방식으로 모두 읽는다
     assert not resume.needs_rebuild(db) and get_setting(db, "ledger.version") == STRUCTURE
     assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
+
+
+def test_same_cert_under_two_names_is_listed_once(db):
+    import json
+
+    from app.services.profile import credentials
+    for sec, name in (("국가기술자격", "정보처리기사"), ("국가공인민간자격", "SQLD"), ("자격증", "SQLD(SQL 개발자)"),
+                      ("자격증", "ADsP(데이터분석 준전문가)"), ("국가공인민간자격", "ADsP")):
+        if sec not in resume.SECTIONS:
+            sec = "자격증"
+        col = next(c for c in resume.cols(sec) if c.endswith("명"))
+        db.execute("INSERT INTO resume_items (section, data_json, source, exp_id) VALUES (?, ?, 'ai', NULL)",
+                   (sec, json.dumps({col: name, "발급기관": "한국데이터산업진흥원"}, ensure_ascii=False)))
+    db.commit()
+    names = [c["name"] for c in credentials.all_items(db)["certs"]]
+    assert sorted(names) == ["ADsP(데이터분석 준전문가)", "SQLD(SQL 개발자)", "정보처리기사"]
