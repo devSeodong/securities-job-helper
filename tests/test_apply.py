@@ -11,6 +11,7 @@ from app.routes import ext
 from app.services.apply import web
 from app.services.llm.providers import Reply
 from app.services.postings import essays
+from app.services.postings import store
 from tests.fixtures import FAKE_EMAIL, FAKE_NAME, FAKE_PHONE
 
 CONTENT = Path(__file__).resolve().parent.parent / "app" / "extension" / "content.js"
@@ -963,3 +964,25 @@ def test_saving_essay_screen_adds_questions_to_saved_posting(client, tmp_path, p
     j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields}, headers=H).json()
     assert j["pid"] == pid and j["essays"] == 0 and "이미" in j["msg"]
     assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+
+
+def test_same_company_and_title_merges_into_saved_posting(client, monkeypatch):
+    """지원서 화면의 칸을 문항으로 못 알아봐 새 공고가 생겨도, 요건 카드의 회사·공고 이름이 같으면 먼저 저장한 공고에 문항만 더한다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (7, '가나퓨처넷', '2027년 상반기 신입사원 채용(IT서비스 사업운영/지원)')")
+    db.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit) VALUES (7, 1, '지원 동기를 적어 주세요', 700)")
+    db.commit()
+
+    def fake_card(conn, pid, provider=None):
+        conn.execute("UPDATE postings SET company = '가나퓨처넷', title = '2027년 상반기 신입사원 채용 (IT서비스 사업운영 / 지원)' WHERE id = ?", (pid,))
+        for no, t in ((1, "지원 동기를 적어 주세요"), (2, "협업 경험을 적어 주세요")):
+            conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit) VALUES (?, ?, ?, 500)", (pid, no, t))
+        conn.commit()
+        return True
+    monkeypatch.setattr(store, "make_card", fake_card)
+    text = "가나퓨처넷 지원서 작성. 자기소개서 1. 지원 동기를 적어 주세요 (700자) 2. 협업 경험을 적어 주세요 (500자) " * 3
+    j = client.post("/ext/posting", json={"url": "https://apply.gana.example/resume", "text": text}, headers=H).json()
+    assert j["pid"] == 7 and j["essays"] == 1 and "새로 만들지 않고" in j["msg"]
+    assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+    assert [r[0] for r in db.execute("SELECT text FROM essay_questions WHERE posting_id = 7 ORDER BY no")] == \
+        ["지원 동기를 적어 주세요", "협업 경험을 적어 주세요"]

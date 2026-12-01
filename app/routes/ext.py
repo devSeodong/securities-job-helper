@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -219,6 +220,38 @@ def _ocr_page_images(conn, url: str, images: list) -> list[str]:
         return fetch_mod.ocr_images(c, list(dict.fromkeys(urls)), ocr)
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"[\s·・()\[\]/_\-]+", "", s or "").lower()
+
+
+def _twin(conn, pid: int) -> int | None:
+    """회사와 공고 이름이 같은 먼저 저장한 공고."""
+    me = conn.execute("SELECT company, title FROM postings WHERE id = ?", (pid,)).fetchone()
+    if not me or not _norm(me["company"]) or len(_norm(me["title"])) < 4:
+        return None
+    for r in conn.execute("SELECT id, company, title FROM postings WHERE id < ? ORDER BY id", (pid,)):
+        if _norm(r["company"]) == _norm(me["company"]) and _norm(r["title"]) == _norm(me["title"]):
+            return r["id"]
+    return None
+
+
+def _move_essays(conn, src: int, dst: int) -> int:
+    """src 공고의 자소서 문항 중 dst 에 없는 것을 dst 로 옮겨 적는다(source=paste 라 카드를 다시 만들어도 남는다)."""
+    have = {_norm(r[0]) for r in conn.execute("SELECT text FROM essay_questions WHERE posting_id = ?", (dst,))}
+    n = conn.execute("SELECT COALESCE(MAX(no), 0) FROM essay_questions WHERE posting_id = ?", (dst,)).fetchone()[0]
+    added = 0
+    for r in conn.execute("SELECT text, char_limit FROM essay_questions WHERE posting_id = ? ORDER BY no", (src,)).fetchall():
+        if _norm(r["text"]) in have:
+            continue
+        n += 1
+        added += 1
+        have.add(_norm(r["text"]))
+        conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit, source) VALUES (?, ?, ?, ?, 'paste')",
+                     (dst, n, r["text"], r["char_limit"]))
+    conn.commit()
+    return added
+
+
 @router.post("/posting")
 async def posting(request: Request):
     """F-07 보고 있는 공고 저장. 공고 모음 사이트는 약관상 자동 수집을 안 하고, 동생이 연 한 건만 동생이 누를 때.
@@ -255,6 +288,7 @@ async def posting(request: Request):
     full = "\n".join(x for x in (title, text.strip()) if x)
     if parts:
         full = (full + "\n\n" + "\n\n".join(parts)).strip()
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM postings").fetchone()[0]
     try:
         row = conn.execute("SELECT id, body_text FROM postings WHERE canonical_url = ?", (canonical(url),)).fetchone()
         if row and len(full) >= MIN_PASTE:
@@ -276,6 +310,21 @@ async def posting(request: Request):
             pid, msg = store.add_posting(conn, url=url, ocr=_ocr(conn))
     except FetchError as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    if pid > top and (twin := _twin(conn, pid)):
+        # 지원서 화면의 칸을 문항으로 못 알아봤어도, 요건 카드가 같은 회사·같은 공고 이름이면 같은 공고다.
+        # 새로 만든 쪽의 문항을 먼저 저장한 공고로 옮기고 새 공고는 지운다(같은 공고가 둘 쌓이지 않게)
+        n = _move_essays(conn, pid, twin)
+        store.remove(conn, pid)
+        pid = twin
+        if host := _host(url):
+            hosts = get_setting(conn, HOSTS) or {}
+            hosts[host] = pid
+            set_setting(conn, HOSTS, hosts)
+            conn.commit()
+        name = _label(dict(store.detail(conn, pid)))
+        msg = (f"이미 저장한 「{name}」 공고라 새로 만들지 않고 자소서 문항 {n}개를 더했어요." if n
+               else f"이미 저장한 「{name}」 공고예요. 새로 더할 자소서 문항은 없었어요.")
+        return {"ok": True, "pid": pid, "essays": n, "msg": msg, "open": f"/postings/{pid}"}
     if not conn.execute("SELECT 1 FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone():
         msg += " 자소서 문항은 아직 없어요. 「지원하기」를 눌러 문항이 보이는 화면에서 이 버튼을 한 번 더 누르면 이 공고에 문항을 더해요."
     return {"ok": True, "pid": pid, "msg": msg, "open": f"/postings/{pid}"}
