@@ -61,6 +61,13 @@ class FakeLLM:
         return {"back": [ref for ref, text in re.findall(r"^\[(p\d+)\] \([^)]*\) (.*)$", prompt, re.M)
                          if any(w in text for w, _ in RULES)]}
 
+    def _describe(self, prompt: str) -> dict:
+        """줄마다 첫 근거 문단을 첫 채울 칸에 옮긴다."""
+        out = {}
+        for rid, cols, first in re.findall(r"^R(\d+) \[[^\]]*\].*\n채울 칸: ([^\n]+)\n근거:\n- ([^\n]+)", prompt, re.M):
+            out[f"R{rid}"] = {cols.split("·")[0]: first}
+        return out
+
     def available(self):
         return True, None
 
@@ -68,6 +75,8 @@ class FakeLLM:
         self.prompts.append(prompt)
         if prompt.startswith("너는 취업 준비생의 「장부」를 점검"):
             return Reply(text=json.dumps(self._audit(prompt), ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
+        if prompt.startswith("아래는 취업 준비생 장부의 줄"):
+            return Reply(text=json.dumps(self._describe(prompt), ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
         if prompt.startswith("아래는 취업 준비생 자료 중"):
             return Reply(text=json.dumps(self._recheck(prompt), ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
         hidden = self.hide

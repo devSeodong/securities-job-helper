@@ -434,3 +434,22 @@ def test_audit_finds_same_cards_across_call_chunks(db, tmp_path, monkeypatch):
     llm._audit = lambda p: {"rows": [], "same": [["E1", "E2"]]} if p.count("\nE1 [") else {"rows": [], "same": []}
     assert audit.run(db, llm, force=True)["merged"] == 1
     assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 1
+
+
+def test_finish_copies_source_description_into_award_and_course_rows(db, tmp_path):
+    """장부 AI·점검이 수상·교육 줄을 칸만 만들어도, 마무리에서 그 줄의 근거 문단을 보내 설명 칸(내용·교육내용)에 원문을 옮긴다.
+    한 번 물은 줄은 다시 안 묻는다."""
+    from app.services.ledger import audit
+    read_folder(db, _folder(tmp_path, {
+        "a.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요.",
+        "b.txt": "금융 데이터 부트캠프에서 파이썬으로 주가를 분석했어요."}))
+    llm = FakeLLM(rows=False)
+    update_ledger(db, llm)
+    out = audit.finish(db, llm)
+    assert out["rows"] == 2 and out["described"] >= 2
+    assert "백엔드를 맡아" in json.dumps(_rows(db, "수상")[0], ensure_ascii=False)
+    assert "파이썬으로 주가" in _rows(db, "교육이수")[0]["교육내용"]
+    assert audit.describe_calls(db) == 0
+    n = len(llm.prompts)
+    audit.finish(db, llm)
+    assert len(llm.prompts) == n

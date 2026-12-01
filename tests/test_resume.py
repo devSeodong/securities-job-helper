@@ -464,3 +464,25 @@ def test_rows_without_card_link_borrow_story_and_contest_as_issuer(db):
     assert "주연 연기" in v("신인상", "내용") and v("신인상", "수여기관") == "마바 영화제"
     assert "기획서" in v("사아 공모전 장려상", "내용")   # 근거 문단이 겹침
     assert "스프링" in resume.value(items, "r.교육이수.1.교육내용")
+
+
+def test_split_fields_do_not_overwrite_whole_value(db):
+    """전화번호를 세 칸(010 / 1234 / 5678)으로 받는 지원서에서 한 칸씩 적어도 장부의 전체 번호를 조각으로 덮지 않는다.
+    나뉜 이메일·날짜 조각도. 전체 번호를 새로 적으면 바뀌고, 이름을 줄여 고친 건 그대로 받는다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    ledger_items.add(db, "연락처", {"휴대전화": "010-0000-1234", "이메일": "tester@example.com"})
+    ledger_items.add(db, "자격증", {"자격증명": "정보처리기사 필기", "취득일": "2024-06-14"})
+    db.commit()
+    for piece in ("010", "0000", "1234"):
+        assert not resume.learn(db, "r.연락처.1.휴대전화", piece)
+    assert not resume.learn(db, "r.연락처.1.이메일", "tester")
+    assert not resume.learn(db, "r.자격증.1.취득일", "2024")
+    items = resume.items(db)
+    assert resume.value(items, "r.연락처.1.휴대전화") == "010-0000-1234"
+    assert resume.value(items, "r.연락처.1.이메일") == "tester@example.com"
+    assert resume.learn(db, "r.연락처.1.휴대전화", "010-9999-1234")
+    assert resume.learn(db, "r.자격증.1.자격증명", "정보처리기사")
+    items = resume.items(db)
+    assert resume.value(items, "r.연락처.1.휴대전화") == "010-9999-1234"
+    assert not resume.learn(db, "r.연락처.2.비상연락처", "5678")   # 빈 칸이어도 조각은 번호로 두지 않는다

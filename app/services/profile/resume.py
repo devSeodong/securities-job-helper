@@ -194,7 +194,7 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str) -> bool:
         sec, n, col = _split_key(key)
     except ValueError:
         return False
-    if sec not in SECTIONS or col not in cols(sec):
+    if sec not in SECTIONS or col not in cols(sec) or _piece(value, "", col):
         return False
     # 지원서의 n번째 줄은 지원서가 읽은 줄(rows_of: 가까운 묶음 줄 포함·최근 것부터)과 같은 줄이다.
     # 그 줄이 장부에 있으면 그 줄(가까운 묶음 줄이면 그 묶음의 같은 뜻 칸)을 고친다. 묶음 안 순번으로 고르면 엉뚱한 줄·빈 줄이 생긴다
@@ -227,12 +227,35 @@ def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: 
     if (part := row.get("_part")) and part in (data.get(col) or ""):
         # 한 줄에 여럿 적은 이름(「MariaDB / MySQL」)을 나눠 넣은 칸: 그 조각만 바꾼다
         value = data[col].replace(part, value, 1)
-    if data.get(col) == value:
+    if data.get(col) == value or _piece(value, data.get(col) or "", col):
         return False
     data[col] = value
     conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', updated_at = datetime('now') WHERE id = ?",
                  (json.dumps(_clean(src, data), ensure_ascii=False), r["id"]))
     return True
+
+
+_PHONE_COL = re.compile(r"전화|휴대|연락처|팩스")
+
+
+def _piece(value: str, old: str, col: str) -> bool:
+    """세 칸으로 나뉜 전화번호(010 / 1234 / 5678)·나뉜 이메일(아이디 @ 도메인)·나뉜 날짜(연 / 월)처럼
+    지원서가 한 값을 여러 칸으로 받으면 한 칸 값은 조각이다. 조각으로 전체 값을 덮지 않는다."""
+    v, o = re.sub(r"[^0-9A-Za-z]", "", value), re.sub(r"[^0-9A-Za-z]", "", old)
+    if _PHONE_COL.search(col) and len(re.sub(r"\D", "", value)) < 9:
+        return True                       # 전화번호 한 조각(장부가 비어 있어도 조각을 번호로 두지 않는다)
+    if not v or not o or len(v) >= len(o) or v not in o:
+        return False
+    return v.isdigit() or "@" in old      # 이름(정보처리기사 필기 → 정보처리기사)을 줄인 건 조각이 아니다
+
+
+def is_piece(key: str, value: str) -> bool:
+    """그 칸에 넣으면 조각으로 보고 안 받을 값인지(전화번호 한 칸 …)."""
+    try:
+        _sec, _n, col = _split_key(r_key(key) or "")
+    except ValueError:
+        return False
+    return _piece((value or "").strip(), "", col)
 
 
 def delete_item(conn: sqlite3.Connection, item_id: int) -> None:
@@ -369,6 +392,8 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
     msg = f"자료 문단 {s.classified:,}개를 장부에 정리했어요. 새 경험 {s.new_experiences}개, 이력서 줄 {s.items}개를 채웠어요."
     if a["rows"] or a["merged"] or a["back"]:
         msg += f" 점검에서 빠진 줄 {a['rows']}개를 더하고, 같은 경험 카드 {a['merged']}쌍을 합치고, 다시 본 문단 {a['back']}개를 넣었어요."
+    if a.get("described"):
+        msg += f" 수상·교육 같은 줄 {a['described']}개에 원문 설명을 옮겼어요."
     return msg
 
 
