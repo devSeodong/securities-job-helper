@@ -205,6 +205,92 @@ def reset(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+# 경험이 어디 소속·누구 일이었는지(회사·발주처·기관·학교) 고르는 칸 순서. 앞 칸일수록 먼저
+ORG_COLS = ("발주처", "발주기관", "고객사", "대상회사", "회사명", "기업명", "소속회사", "파견회사", "회사/브랜드명", "소속기관", "소속",
+            "기관명", "기관/단체명", "단체명", "수행기관", "실습기관", "활동기관", "주최기관", "주관기관", "운영기관", "교육기관",
+            "훈련기관", "연구기관", "학교명", "소속학교", "파견학교", "학교", "기관")
+
+
+JOB_COLS = ("직무", "담당직무", "담당업무", "부서", "부서명", "직위", "직급", "직책", "전공", "학과", "학위")
+
+
+def _org_value(section: str, data: dict) -> str:
+    cols = SECTIONS[section].cols
+    return next((str(data[c]).strip() for c in ORG_COLS if c in cols and str(data.get(c) or "").strip()), "")[:40]
+
+
+def org_choices(conn: sqlite3.Connection) -> list[dict]:
+    """소속 고르기 목록: 장부의 경력·학교 줄(회사명·학교명이 있는 줄). 직무·전공과 기간을 같이 보여 준다."""
+    out = []
+    for r in conn.execute("SELECT id, section, data_json FROM resume_items WHERE source != 'hidden' ORDER BY section, pos, id"):
+        sec = SECTIONS.get(r["section"])
+        if sec is None or not ({"회사명", "기업명", "학교명"} & set(sec.cols)):
+            continue
+        data = json.loads(r["data_json"] or "{}")
+        org = next((str(data.get(c) or "").strip() for c in ("회사명", "기업명", "학교명") if str(data.get(c) or "").strip()), "")
+        if not org:
+            continue
+        job = next((str(data[c]).strip() for c in JOB_COLS if c in sec.cols and str(data.get(c) or "").strip()), "")
+        when = " ~ ".join(v for v in (str(data.get(c) or "").strip() for c in sec.cols if "시작" in c or "입사" in c or "입학" in c
+                                                                            or "종료" in c or "퇴사" in c or "졸업" in c) if v)[:25]
+        if any(o["org"] == org and o["job"] == job for o in out):
+            continue
+        out.append({"id": r["id"], "org": org[:40], "job": job[:30], "when": when, "section": r["section"]})
+    return out
+
+
+def org_of(conn: sqlite3.Connection) -> dict[int, dict]:
+    """경험 → 소속 {"org", "job", "item", "user"}. 동생이 고른 경력·학교 줄이나 직접 적은 값이 먼저이고,
+    없으면 묶인 이력서 줄의 회사명·발주처·기관명 칸에서 고른다(AI 없음, 대표 줄 → 동생이 고친 줄 → 나머지)."""
+    out: dict[int, dict] = {}
+    items = {r["id"]: r for r in conn.execute("SELECT id, section, data_json FROM resume_items WHERE source != 'hidden'")}
+    for e in conn.execute("SELECT id, org, org_item_id FROM experiences WHERE org_item_id IS NOT NULL OR COALESCE(org, '') != ''"):
+        r = items.get(e["org_item_id"])
+        if r is not None and r["section"] in SECTIONS:
+            data = json.loads(r["data_json"] or "{}")
+            cols = SECTIONS[r["section"]].cols
+            org = next((str(data.get(c) or "").strip() for c in ("회사명", "기업명", "학교명") if str(data.get(c) or "").strip()), "") \
+                or _org_value(r["section"], data)
+            job = next((str(data[c]).strip() for c in JOB_COLS if c in cols and str(data.get(c) or "").strip()), "")
+            if org:
+                out[e["id"]] = {"org": org[:40], "job": job[:30], "item": r["id"], "user": True}
+                continue
+        if (e["org"] or "").strip():
+            out[e["id"]] = {"org": e["org"].strip()[:40], "job": "", "item": None, "user": True}
+    for r in conn.execute("SELECT exp_id, section, data_json FROM resume_items WHERE exp_id IS NOT NULL AND source != 'hidden' "
+                          "ORDER BY exp_id, main DESC, source = 'user' DESC, id"):
+        if r["exp_id"] in out or r["section"] not in SECTIONS:
+            continue
+        data = json.loads(r["data_json"] or "{}")
+        v = _org_value(r["section"], data)
+        if v:
+            out[r["exp_id"]] = {"org": v, "job": "", "item": None, "user": False}
+    return out
+
+
+def set_org(conn: sqlite3.Connection, exp_id: int, item_id: int | None, text: str = "") -> None:
+    """동생이 고른 소속: 장부의 경력·학교 줄(item_id) 또는 직접 적은 이름. 둘 다 비면 앱이 찾은 값으로 돌아간다."""
+    conn.execute("UPDATE experiences SET org_item_id = ?, org = ? WHERE id = ?",
+                 (item_id, (text or "").strip()[:60] or None, exp_id))
+    conn.commit()
+
+
+def hide_nameless(conn: sqlite3.Connection) -> int:
+    """이름 칸(…명)이 있는 묶음인데 이름이 빈 채 지원서에서 들어온 줄(컴퓨터활용 「수준만」「사용기간만」 …)을 숨긴다.
+    어느 프로그램·자격 것인지 알 수 없어 지원서·양식에 쓸 수 없다. 지우지 않고 hidden 으로(이력서 항목에서 안 보임)."""
+    n = 0
+    for r in conn.execute("SELECT id, section, data_json FROM resume_items WHERE source = 'user' AND exp_id IS NULL").fetchall():
+        sec = SECTIONS.get(r["section"])
+        named = [c for c in (sec.cols if sec else []) if c.endswith("명")]
+        if not named:
+            continue
+        data = json.loads(r["data_json"] or "{}")
+        if not any(str(data.get(c) or "").strip() for c in named):
+            conn.execute("UPDATE resume_items SET source = 'hidden' WHERE id = ?", (r["id"],))
+            n += 1
+    return n
+
+
 def dedupe(conn: sqlite3.Connection) -> int:
     """같은 묶음에 같은 줄(같은 「…명」, 대소문자·띄어쓰기 무시)인 AI 줄(경험의 대표 줄 빼고)을 하나로 합친다.
     빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다."""

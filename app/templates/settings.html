@@ -149,6 +149,11 @@
     </label>
     <div><button class="btn btn--primary" type="submit">저장</button></div>
   </form>
+  <details class="setmore">
+    <summary>처음부터 다시 읽기</summary>
+    <p class="muted small">평소엔 왼쪽 아래 「장부 새로 정리」면 충분해요. 장부가 많이 어긋났을 때만 모든 자료 문단을 처음부터 다시 읽어요. 내가 고친 줄과 경험 카드는 그대로 남아요.</p>
+    <form method="post" action="/resume/rebuild" data-confirm="모든 자료 문단을 처음부터 다시 읽어요. AI를 {{ rebuild_calls }}번쯤 불러서 오래 걸려요." data-confirm-ok="다시 읽기"><input type="hidden" name="next" value="/settings"><button class="btn btn--white btn--sm" type="submit">처음부터 다시 읽기 · AI {{ rebuild_calls }}번</button></form>
+  </details>
 </section>
 <section class="card">
   <div class="card__head"><h2 class="card__title">노션 내보내기</h2></div>

@@ -1,8 +1,8 @@
 {# 장부 새로 정리: 버튼은 왼쪽 메뉴 아래 하나, 내 경험·이력서 항목 위엔 안 읽은 자료가 있을 때만 알림 #}
 {% macro ledger_form(st, cls, label) %}
-<form method="post" action="/resume/build" data-confirm="{% if st.rebuild %}장부를 새 방식으로 처음부터 다시 읽어요. {% else %}아직 안 읽은 자료를 AI가 읽어 장부를 채워요. {% endif %}AI를 {{ st.calls }}번쯤 불러요. 내가 고친 줄과 경험 카드는 그대로 남아요." data-confirm-ok="정리하기">
+<form method="post" action="/resume/build" data-confirm="{% if not st.stale %}새로 읽을 자료는 없어요. 바뀐 경험 카드의 요약과 장부 점검만 다시 해요(바뀐 게 없으면 AI를 부르지 않아요).{% else %}{% if st.rebuild %}장부를 새 방식으로 처음부터 다시 읽어요. {% else %}아직 안 읽은 자료를 AI가 읽어 장부를 채워요. {% endif %}AI를 {{ st.calls }}번쯤 불러요.{% endif %} 내가 고친 줄과 경험 카드는 그대로 남아요." data-confirm-ok="정리하기">
   <input type="hidden" name="next" value="{{ request.url.path }}">
-  <button class="{{ cls }}" type="submit">{{ label }}{% if st.calls %} · AI {{ st.calls }}번{% endif %}</button>
+  <button class="{{ cls }}" type="submit">{{ label }}{% if st.calls %} · AI {{ st.calls }}번{% elif not st.stale %} · 새 자료 없음{% endif %}</button>
 </form>
 {% endmacro %}
 {% macro ledger_note(st) %}
@@ -11,7 +11,7 @@
 {% elif st.stale %}
 <div class="catnote catnote--warn">
   <p>{% if st.rebuild %}장부를 새 방식으로 처음부터 다시 정리해야 해요. 이력서 줄과 경험 카드를 서로 묶어 빠진 곳을 찾아요.{% else %}아직 장부에 안 넣은 자료 문단이 {{ "{:,}".format(st.pending) }}개 있어요.{% endif %}</p>
-  {{ ledger_form(st, "btn btn--primary btn--sm", "장부 새로 정리") }}
+  <span class="muted small">왼쪽 아래 「장부 새로 정리」를 눌러 주세요</span>
 </div>
 {% endif %}
 {% endmacro %}

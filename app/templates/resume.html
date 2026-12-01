@@ -19,9 +19,6 @@
     {% endif %}
     <p class="sub">내 이력과 경험을 모두 모은 장부예요. 지원서·양식·자소서가 이 값을 쓰고, 지원서에 직접 적은 값도 여기로 모여요.</p>
   </div>
-  <div class="pagehead__actions">
-    {% if built and not busy("resume") %}<form method="post" action="/resume/rebuild" data-confirm="모든 자료 문단을 처음부터 다시 읽어요. AI를 여러 번 불러요. 내가 고친 줄과 경험 카드는 그대로 남아요." data-confirm-ok="다시 읽기"><button class="btn btn--white" type="submit">처음부터 다시 읽기</button></form>{% endif %}
-  </div>
 </div>
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}

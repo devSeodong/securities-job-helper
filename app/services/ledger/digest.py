@@ -143,13 +143,19 @@ NUM_RE = re.compile(r"(\d[\d,.]*\s*(?:%|초|분|시간|일|건|명|개|회|배|�
                     r"(?:\s*(?:→|->|에서)\s*\d[\d,.]*\s*(?:%|초|분|시간|일|건|명|개|회|배|원|만|억|점|ms))?)")
 
 
-def number_bits(text: str | None, limit: int = 6) -> list[str]:
-    """숫자+단위가 든 짧은 구절(차트 대신 큰 숫자로)."""
-    out = []
-    for m in NUM_RE.finditer(text or ""):
-        s = m.group(1).strip()
-        if s not in out:
-            out.append(s)
+def number_bits(text: str | None, limit: int = 6) -> list[dict]:
+    """숫자+단위가 든 짧은 구절(차트 대신 큰 숫자로). 숫자만 덩그러니 남지 않게 그 숫자가 든 구절을 설명으로 붙인다:
+    「검색 응답 17초 → 7.5초로 줄임」 → {"value": "17초 → 7.5초", "label": "검색 응답 … 줄임"}."""
+    out: list[dict] = []
+    for part in re.split(r"[;\n·•]|,\s|(?<=[다요])\.\s", text or ""):
+        clause = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip(" .,-")
+        for m in NUM_RE.finditer(clause):
+            v = m.group(1).strip()
+            if any(v == o["value"] for o in out):
+                continue
+            after = re.sub(r"^(으로|로|에서|을|를|이|가|의)\s*", "", clause[m.end():].strip())
+            label = (clause[:m.start()].strip() + " … " + after).strip(" …,")
+            out.append({"value": v, "label": label[:40] + ("…" if len(label) > 40 else "")})
     return out[:limit]
 
 

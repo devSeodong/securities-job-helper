@@ -7,14 +7,39 @@
     <h1 class="headline">{{ e.title }}</h1>
     {% if (dg and dg.data.one_line) or e.status == "orphan" %}<p class="sub">{% if dg and dg.data.one_line %}{{ dg.data.one_line }}{% endif %}{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>{% endif %}
   </div>
-  <form class="pagehead__actions catpick" method="post" action="/experiences/{{ e.id }}/category">
+  <div class="pagehead__actions">
+  <form class="catpick orgpick" method="post" action="/experiences/{{ e.id }}/org">
+    <label class="muted small" for="org">소속 {{ tip("이 경험을 한 회사·학교·기관이에요. 내 경력·학교에서 고르면 그 직무도 같이 보여요. 목록에 없으면 직접 적어요.") }}</label>
+    <select id="org" name="pick" class="input input--sm" data-orgpick>
+      <option value=""{% if not org or not org.user %} selected{% endif %}>{% if org and not org.user %}장부에서 찾음: {{ org.org }}{% else %}고르지 않음{% endif %}</option>
+      {% for o in org_choices %}<option value="item:{{ o.id }}"{% if org and org.item == o.id %} selected{% endif %}>{{ o.org }}{% if o.job %} · {{ o.job }}{% endif %}{% if o.when %} ({{ o.when }}){% endif %}</option>{% endfor %}
+      <option value="text"{% if org and org.user and not org.item %} selected{% endif %}>직접 입력…</option>
+    </select>
+    <input class="input input--sm" name="text" placeholder="회사·발주처·기관 이름" value="{{ org.org if org and org.user and not org.item else '' }}"{% if not (org and org.user and not org.item) %} hidden{% endif %} data-orgtext>
+    <button class="btn btn--weak btn--sm" type="submit" hidden data-orgsave>저장</button>
+    {% if org and org.job %}<span class="muted small">직무 {{ org.job }}</span>{% endif %}
+  </form>
+  <form class="catpick" method="post" action="/experiences/{{ e.id }}/category">
     <label class="muted small" for="cat">분류</label>
     <select id="cat" name="category" class="input input--sm" onchange="this.form.submit()">
       {% if not e.category %}<option value="" selected disabled>아직 안 나눔</option>{% endif %}
       {% for c in categories %}<option{% if c == e.category %} selected{% endif %}>{{ c }}</option>{% endfor %}
     </select>
   </form>
+  </div>
 </div>
+<script>
+(() => {
+  const sel = document.querySelector("[data-orgpick]"), txt = document.querySelector("[data-orgtext]"), save = document.querySelector("[data-orgsave]");
+  if (!sel) return;
+  sel.addEventListener("change", () => {
+    const typing = sel.value === "text";
+    txt.hidden = save.hidden = !typing;
+    if (typing) txt.focus(); else sel.form.submit();
+  });
+  txt.addEventListener("input", () => { save.hidden = false; });
+})();
+</script>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 {% for c in e.conflicts %}
@@ -39,8 +64,7 @@
     {% if busy("digest:" ~ e.id) or busy("digest") %}
     <span class="btn btn--weak btn--sm is-busy" data-job="digest:{{ e.id }}" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
     {% elif not dg %}
-    <p class="muted">카드에 같은 내용이 여러 번 쌓여 있으면 AI가 겹친 걸 합쳐 짧은 항목으로 정리해요. AI를 1번 불러요.</p>
-    <form method="post" action="/experiences/{{ e.id }}/digest"><button class="btn btn--primary btn--sm" type="submit">AI로 한눈에 정리</button></form>
+    <p class="muted small">한눈에 요약은 장부를 정리할 때 같이 만들어요.</p>
     {% elif dg.stale %}
     <p class="muted">{{ dg.at }}에 정리한 뒤로 카드가 바뀌었어요.</p>
     <form method="post" action="/experiences/{{ e.id }}/digest"><button class="btn btn--weak btn--sm" type="submit">다시 정리</button></form>
@@ -92,7 +116,7 @@
     <div class="nbox"><span class="num__label">{{ n.label }}</span><b class="num__val">{{ n.value }}</b></div>
     {% endif %}
     {% endfor %}
-    {% for b in num_bits %}<div class="nbox"><b class="num__val">{{ b }}</b></div>{% endfor %}
+    {% for b in num_bits %}<div class="nbox">{% if b.label %}<span class="num__label">{{ b.label }}</span>{% endif %}<b class="num__val">{{ b.value }}</b></div>{% endfor %}
   </div>
 </section>
 {% endif %}
