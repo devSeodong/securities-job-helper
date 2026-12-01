@@ -812,25 +812,26 @@ LICENSE_ROWS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div class="subject"><h2>수상경력</h2><div class="row"><button type="button" class="btn btn-icon btn-add"></button>
  <input name="award[0].awardName" title="상훈명"></div></div>
 <script>
-// 줄마다 「+」. 누르면 그 줄 뒤에 다음 번호 줄이 생긴다(최대 3건)
+// 줄마다 「+」. 누르면 그 줄 뒤에 다음 번호 줄이 생긴다(최대 4건)
 document.getElementById('rows').addEventListener('click', (e) => {
   if (!e.target.classList.contains('btn-add')) return;
   const all = document.querySelectorAll('#rows .row');
-  if (all.length >= 3) return;
+  if (all.length >= 4) return;
   const row = all[all.length - 1].cloneNode(true), n = all.length;
   for (const i of row.querySelectorAll('input')) { i.name = i.name.replace(/\\[\\d+\\]/, '[' + n + ']'); i.value = ''; i.removeAttribute('data-sjh'); }
   document.getElementById('rows').appendChild(row);
+  e.target.style.display = 'none';   // 「+」는 마지막 줄에만 보인다(recruiter)
 });
 </script></body></html>"""
 
 
 def test_plus_button_adds_rows_up_to_what_the_ledger_has(page, tmp_path):
-    """장부 자격증이 5개인데 화면은 1줄: 같은 묶음의 「+」를 눌러 줄을 만든다. 사이트 최대(3건)에서 멈추고, 다른 묶음 「+」는 안 누른다."""
+    """장부 자격증이 5개인데 화면은 1줄: 같은 묶음의 「+」를 눌러 줄을 만든다. 사이트 최대(4건)에서 멈추고. 「+」가 마지막 줄에만 보여도 누를 때마다 다시 찾는다, 다른 묶음 「+」는 안 누른다."""
     fields = _open(page, tmp_path, LICENSE_ROWS)
     org = next(f for f in fields if f["name"] == "license[0].organization")["sjh"]
-    added = page.evaluate("(s) => window.__sjh.addRows(s, 4, 'license')", org)
-    assert added == 2
-    assert page.evaluate("() => document.querySelectorAll('[name^=\"license[\"][name$=\"organization\"]').length") == 3
+    added = page.evaluate("(s) => window.__sjh.addRows(s, 5, 'license')", org)
+    assert added == 3
+    assert page.evaluate("() => document.querySelectorAll('[name^=\"license[\"][name$=\"organization\"]').length") == 4
     assert page.evaluate("() => document.querySelectorAll('[name^=\"award[\"]').length") == 1
 
 

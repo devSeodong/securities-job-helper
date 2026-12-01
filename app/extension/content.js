@@ -616,22 +616,27 @@ const isAdd = (b) => /(^|[\s_-])(btn-?add|add-?btn|add)($|[\s_-])/i.test(typeof 
 S.addRows = async (sjh, n, prefix) => {
   const el = els(sjh)[0];
   if (!el || !prefix || !(n > 0)) return 0;
-  const count = () => new Set([...document.querySelectorAll("[name]")].filter((e) => e.name.startsWith(prefix + "["))
-    .map((e) => (e.name.slice(prefix.length).match(/^\[(\d+)\]/) || [])[1])).size;
-  let box = el.parentElement, found = null;
-  while (box && box !== document.body) {
-    const bs = [...box.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
-    if (bs.length) { found = box; break; }
-    if (box.querySelectorAll(HEADS).length > 1) break;
-    box = box.parentElement;
-  }
-  if (!found) return 0;
+  const mine = () => [...document.querySelectorAll("[name]")].filter((e) => e.name.startsWith(prefix + "["));
+  const count = () => new Set(mine().map((e) => (e.name.slice(prefix.length).match(/^\[(\d+)\]/) || [])[1])).size;
+  const btns = (box) => [...box.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
+  // 지금 마지막 줄에서 위로 올라가며 가장 가까운 추가 버튼. 줄마다 「+」가 있고 마지막 줄 것만 보이는 화면이 많아서 누를 때마다 다시 찾는다
+  const addBtn = () => {
+    const rows = mine().filter((e) => e.type !== "hidden");
+    let box = (rows[rows.length - 1] || el).parentElement;
+    while (box && box !== document.body) {
+      const bs = btns(box);
+      if (bs.length) return bs[bs.length - 1];
+      if (box.querySelectorAll(HEADS).length > 1) return null;
+      box = box.parentElement;
+    }
+    return null;
+  };
   let added = 0;
   for (let i = 0; i < n; i++) {
-    const bs = [...found.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
-    if (!bs.length) break;
+    const b = addBtn();
+    if (!b) break;
     const before = count();
-    bs[bs.length - 1].click();
+    b.click();
     if (!(await until(() => count() > before, 2000))) break;
     added++;
     await sleep(150);
