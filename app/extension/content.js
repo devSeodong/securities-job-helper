@@ -220,6 +220,7 @@ S.fill = (items) => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       el.blur();
+      leave(el);   // 적고 떠난 것처럼: 칸을 떠날 때 뒤 칸을 켜는 화면(상훈명 → 수여기관·수상일자)
       res[it.sjh] = el.value === it.value ? "ok" : "cut";
     } catch (e) { res[it.sjh] = "error"; }
   }
@@ -376,11 +377,18 @@ const answered = (c) => {
   if (c.tagName === "SELECT") return c.selectedIndex > 0 && !!(c.value || "").trim();
   return true;
 };
+// 켜는 앞 칸은 같은 묶음(제목 하나 아래) 안에서만 찾는다: 「수상일자」를 켜는 칸이 위 「컴퓨터활용」 목록일 수는 없다
+const HEADS = "h1,h2,h3,h4,h5,h6,legend";
+const sameBlock = (a, b) => {
+  let p = a.parentElement;
+  while (p && !p.contains(b)) p = p.parentElement;
+  return !!p && p.querySelectorAll(HEADS).length <= 1;
+};
 const controller = (el) => {
   const all = [...document.querySelectorAll("input[type=radio], select, input, textarea")];
   const at = all.indexOf(el);
   const back = [];
-  for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) if (!all[i].disabled && visible(all[i])) back.push(all[i]);
+  for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) if (!all[i].disabled && visible(all[i]) && sameBlock(all[i], el)) back.push(all[i]);
   // 학교를 검색해 골라야 켜지는 칸(만점기준 …)이 많다: 앞에 아직 안 고른 검색 칸이 있으면 그게 먼저
   const search = back.find((c) => c.getAttribute("data-sjh-search") && !(c.value || "").trim());
   if (search) return search;
@@ -473,9 +481,17 @@ const setVal = (el, v) => {
 };
 // 빈 바탕 한 번 누르기: 커서가 있던 칸을 놓고(blur·focusout), 페이지 바탕(body)에 누름 신호만 보낸다.
 // 바탕에는 버튼·링크가 없어서 무엇을 누르거나 내지 않는다. 사이트가 「칸 밖을 누르면」 값을 확인하는 화면이 많다
+// 칸을 놓은 신호(blur·focusout). 패널을 누르고 있으면 페이지 창에 초점이 없어 el.blur() 만으로는 신호가 안 가서 직접 보낸다.
+// 「상훈명」을 적고 칸을 떠나야 수여기관·수상일자가 켜지는 화면 때문
+const leave = (el) => {
+  if (!el || !document.documentElement.contains(el) || document.hasFocus()) return;   // 창에 초점이 있으면 el.blur() 가 이미 보냈다
+  el.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+  el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+};
 const settle = () => {
   const a = document.activeElement;
   if (a && a !== document.body && typeof a.blur === "function") a.blur();
+  if (a && a !== document.body) leave(a);
   const x = 2, y = Math.max(2, window.innerHeight - 2);
   for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
     const E = t.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
