@@ -104,8 +104,13 @@ def fields_from(raw: list[dict]) -> list[WebField]:
         mx = d.get("maxlength")
         d["maxlength"] = mx if isinstance(mx, int) and mx > 0 else None
         out.append(WebField(**d))
+    from app.services.profile import resume
     for f in out:
         _classify(f)
+        # 이력서 묶음 안의 짧은 이름표 긴 글 칸(교육내용·활동내용·본인역할)은 자소서 문항이 아니라 장부 칸이다
+        if f.kind == "essay" and not QUESTION_RE.search(f.label) and len(f.label) < 15 \
+                and (resume.key_by_name(f.name or "") or resume.key_by_label(f.label, f.section)):
+            f.kind = "text"
     _rows(out)
     return out
 
