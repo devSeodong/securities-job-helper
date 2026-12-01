@@ -161,20 +161,39 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str) -> bool:
         return False
     if sec not in SECTIONS or col not in cols(sec):
         return False
-    rows = conn.execute("SELECT id, data_json, source, exp_id FROM resume_items WHERE section = ? AND source != 'hidden' "
-                        "ORDER BY pos, id", (sec,)).fetchall()
-    if n <= len(rows):
-        r = rows[n - 1]
-        data = {c: "" for c in cols(sec)} | json.loads(r["data_json"] or "{}")
-        if data.get(col) == value:
-            return False
-        data[col] = value
-        conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', updated_at = datetime('now') WHERE id = ?",
-                     (json.dumps(_clean(sec, data), ensure_ascii=False), r["id"]))
-        return True
+    # 지원서의 n번째 줄은 지원서가 읽은 줄(rows_of: 가까운 묶음 줄 포함·최근 것부터)과 같은 줄이다.
+    # 그 줄이 장부에 있으면 그 줄(가까운 묶음 줄이면 그 묶음의 같은 뜻 칸)을 고친다. 묶음 안 순번으로 고르면 엉뚱한 줄·빈 줄이 생긴다
+    all_items = items(conn)
+    view = rows_of(all_items, sec)
+    if n <= len(view):
+        return _learn_into(conn, view[n - 1], sec, col, value)
+    name = _name_col(sec) if sec in FAMILY else None
+    # 이름 없이 먼저 적힌 줄(수준만 적고 프로그램명은 아직)은 새 줄을 또 만들지 않고 그 줄을 채운다
+    loose = next((x for x in all_items[sec] if name and x["_source"] != "hidden" and not x.get(name) and not x.get(col)), None)
+    if loose:
+        return _learn_into(conn, loose, sec, col, value)
     pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM resume_items WHERE section = ?", (sec,)).fetchone()[0]
     conn.execute("INSERT INTO resume_items(section, pos, data_json, source) VALUES (?, ?, ?, 'user')",
                  (sec, pos, json.dumps(_clean(sec, {col: value}), ensure_ascii=False)))
+    return True
+
+
+def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: str) -> bool:
+    src = row.get("_from") or sec
+    if src != sec:
+        back = {to: c for c, to in dict(FAMILY.get(sec, [])).get(src, {}).items()}
+        col = back.get(col, col)
+        if col not in cols(src):
+            return False   # 그 묶음엔 없는 칸(OA 활용능력의 「구분」): 이름에서 다시 알 수 있어 남기지 않는다
+    r = conn.execute("SELECT id, data_json FROM resume_items WHERE id = ?", (row.get("_id"),)).fetchone()
+    if not r:
+        return False
+    data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
+    if data.get(col) == value:
+        return False
+    data[col] = value
+    conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', updated_at = datetime('now') WHERE id = ?",
+                 (json.dumps(_clean(src, data), ensure_ascii=False), r["id"]))
     return True
 
 
@@ -411,6 +430,10 @@ def _split_names(sec: str, row: dict) -> list[dict]:
     return [row] if len(parts) < 2 else [row | {name: p} for p in parts]
 
 
+def _name_col(sec: str) -> str | None:
+    return _NAME_COL.get(sec) or next((c for c in cols(sec) if c.endswith("명")), None)
+
+
 def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
     """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 컴퓨터활용·수상은 가까운 묶음 줄을 뒤에 붙이고(같은 것은 한 번),
     날짜가 있는 묶음은 최근 것부터."""
@@ -425,8 +448,10 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
             for c in cols(sec):
                 if not twin.get(c) and r.get(c):
                     twin[c] = r[c]
+    name = _name_col(sec) if sec in FAMILY else None
     for x in all_items.get(sec, []):
-        if x.get("_source") != "hidden":
+        # 이름 칸이 빈 줄(지원서에서 수준·사용기간만 적혀 생긴 줄)은 지원서 칸에 넣지 않는다: 어느 것의 수준인지 모른다
+        if x.get("_source") != "hidden" and (not name or x.get(name)):
             add(x)
     for other, ren in FAMILY.get(sec, []):
         for x in all_items.get(other, []):
@@ -438,7 +463,8 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
                 if to in row and v and not row[to]:
                     row[to] = v
             if any(row.get(c) for c in cols(sec)):
-                add(row | {"_source": x.get("_source"), "_from": other, "_exp": x.get("_exp"), "_story": x.get("_story")})
+                add(row | {"_id": x.get("_id"), "_source": x.get("_source"), "_from": other, "_exp": x.get("_exp"),
+                           "_story": x.get("_story")})
     if sec in SORT_DATE:
         out.sort(key=lambda r: _when(sec, r) or "0", reverse=True)   # 날짜 없는 줄은 맨 뒤(파이썬 정렬은 안정이라 나머지 순서는 그대로)
     return out
