@@ -40,10 +40,13 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
         d = {c: "" for c in cols(r["section"])} | json.loads(r["data_json"] or "{}")
         out[r["section"]].append(d | {"_id": r["id"], "_source": r["source"], "_exp": r["exp_id"]})
     for sec, rows in out.items():   # 원문에서 AI 가 찾은 줄(_exp 없음)은 같은 줄(학교명·자격명이 같은 것)의 빈 칸만 채운다
-        base = {_key(sec, x): x for x in rows if x["_source"] in ("auto", "user")}
         keep = []
         for x in rows:
-            twin = base.get(_key(sec, x)) if x["_source"] == "ai" else None
+            twin = None
+            if x["_source"] in ("ai", "auto") and not x["_exp"]:
+                # 같은 자격을 다른 이름으로 쓴 줄(「SQLD」·「SQL개발자 (SQLD)」)도 같은 줄로 본다. 앱이 옮긴 줄끼리·AI 줄은 앞 줄에 합친다
+                twin = next((k for k in keep if k["_source"] != "hidden" and (x["_source"] == "ai" or k["_source"] in ("auto", "user"))
+                             and same_row(sec, k, x)), None)
             if twin is None:
                 keep.append(x)
                 continue
@@ -52,6 +55,22 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                     twin[c] = x[c]
         out[sec] = keep
     return out
+
+
+def _aliases(name: str) -> set[str]:
+    """이름의 다른 이름들: 전체, 괄호 밖, 괄호 안(「SQL개발자 (SQLD)」 → sql개발자sqld · sql개발자 · sqld). 띄어쓰기·대소문자 무시."""
+    n = (name or "").lower()
+    out = {re.sub(r"[^0-9a-z가-힣]", "", n), re.sub(r"[^0-9a-z가-힣]", "", re.sub(r"\([^)]*\)", "", n))}
+    out |= {re.sub(r"[^0-9a-z가-힣]", "", m) for m in re.findall(r"\(([^)]*)\)", n)}
+    return {a for a in out if len(a) >= 3}
+
+
+def same_row(section: str, a: dict, b: dict) -> bool:
+    """같은 묶음의 두 줄이 같은 것인가: 「…명」 칸(없으면 첫 값)의 다른 이름이 하나라도 같다."""
+    if _key(section, a) == _key(section, b):
+        return not _key(section, a).endswith(":")
+    name = lambda d: next((str(d.get(c)) for c in cols(section) if c.endswith("명") and d.get(c)), "")
+    return bool(_aliases(name(a)) & _aliases(name(b)))
 
 
 def _clean(section: str, data: dict) -> dict:
@@ -350,11 +369,45 @@ FAMILY: dict[str, list[tuple[str, dict[str, str]]]] = {
 _NAME_COL = {"컴퓨터활용": "프로그램명", "수상": "상훈명"}
 
 
-def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
-    """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 컴퓨터활용·수상은 가까운 묶음 줄을 뒤에 붙인다(이름이 같으면 한 번)."""
-    out = [x for x in all_items.get(sec, []) if x.get("_source") != "hidden"]
+# 날짜 칸이 있는 반복 묶음은 지원서에 최근 것부터 넣는다(장부에 쌓인 순서는 읽은 자료 순서라 뒤섞여 보인다)
+SORT_DATE = {"자격증": "취득일", "공인외국어시험": ("응시일", "취득일"), "수상": "수상일", "교육이수": "종료일",
+             "봉사활동": "종료일", "해외경험": "출국일"}
+
+
+def _when(sec: str, row: dict) -> str:
+    cs = SORT_DATE.get(sec)
+    for c in (cs,) if isinstance(cs, str) else cs or ():
+        if m := re.search(r"(\d{4})\D{0,3}(\d{1,2})?(?:\D{0,3}(\d{1,2}))?", str(row.get(c) or "")):
+            return f"{m[1]}{int(m[2] or 0):02d}{int(m[3] or 0):02d}"
+    return ""
+
+
+def _split_names(sec: str, row: dict) -> list[dict]:
+    """한 줄에 여러 프로그램을 적은 컴퓨터활용 줄(「MariaDB / MySQL / Oracle」)은 지원서 한 칸에 하나씩 넣게 나눈다."""
     name = _NAME_COL.get(sec)
-    seen = {re.sub(r"\s", "", (x.get(name) or "")).lower() for x in out} if name else set()
+    if sec != "컴퓨터활용" or not name:
+        return [row]
+    parts = [p.strip() for p in re.split(r"\s*[/,·]\s*|\s+및\s+", row.get(name) or "") if p.strip()]
+    return [row] if len(parts) < 2 else [row | {name: p} for p in parts]
+
+
+def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
+    """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 컴퓨터활용·수상은 가까운 묶음 줄을 뒤에 붙이고(같은 것은 한 번),
+    날짜가 있는 묶음은 최근 것부터."""
+    out: list[dict] = []
+    def add(row: dict) -> None:
+        for r in _split_names(sec, row):
+            # 같은 줄(다른 이름으로 쓴 것, 또는 같은 경험 카드에서 온 「공모전 수상」 줄)이면 빈 칸만 채운다
+            twin = next((k for k in out if same_row(sec, k, r) or (r.get("_from") and r.get("_exp") and k.get("_exp") == r.get("_exp"))), None)
+            if twin is None:
+                out.append(dict(r))
+                continue
+            for c in cols(sec):
+                if not twin.get(c) and r.get(c):
+                    twin[c] = r[c]
+    for x in all_items.get(sec, []):
+        if x.get("_source") != "hidden":
+            add(x)
     for other, ren in FAMILY.get(sec, []):
         for x in all_items.get(other, []):
             if x.get("_source") == "hidden":
@@ -364,11 +417,10 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
                 to = ren.get(c, c)
                 if to in row and v and not row[to]:
                     row[to] = v
-            k = re.sub(r"\s", "", row.get(name) or "").lower()
-            if not k or k in seen:
-                continue
-            seen.add(k)
-            out.append(row | {"_source": x.get("_source"), "_from": other})
+            if any(row.get(c) for c in cols(sec)):
+                add(row | {"_source": x.get("_source"), "_from": other, "_exp": x.get("_exp")})
+    if sec in SORT_DATE:
+        out.sort(key=lambda r: _when(sec, r) or "0", reverse=True)   # 날짜 없는 줄은 맨 뒤(파이썬 정렬은 안정이라 나머지 순서는 그대로)
     return out
 
 
@@ -412,6 +464,10 @@ def _derived(sec: str, col: str, row: dict) -> str | None:
             return "학사"
         if re.search(r"전문대학|폴리텍|기능대학", name):
             return "전문학사"
+    if sec == "공인외국어시험" and col in ("응시일", "취득일"):   # 어학 성적은 응시일과 발표(취득)일 중 하나만 적힌 경우가 많다
+        return row.get("취득일" if col == "응시일" else "응시일") or None
+    if sec == "공인외국어시험" and col == "등급" and not re.fullmatch(r"[\d.,\s점]+", row.get("점수") or "0"):
+        return row.get("점수") or None   # OPIc·TOEIC Speaking 은 점수 칸에 등급(IH)을 적어 둔 경우
     if sec == "컴퓨터활용" and col == "구분":
         return _sw_kind(row.get("프로그램명") or "", row.get("_from") or "")
     return None
@@ -484,8 +540,9 @@ NAME_COLS: dict[str, list[tuple[str, str]]] = {
              (r"comment|content|desc|detail", "수행내용")],
     "외국어활용능력": [(r"language|lang", "언어"), (r"speak|convers", "회화수준"), (r"writ|composit", "작문수준"),
                 (r"read", "독해수준"), (r"listen|hear", "듣기수준")],
-    "공인외국어시험": [(r"(exam|test)(name|code|kind)?$|kind", "시험명"), (r"score|grade|level", "점수"),
-                (r"acquir|date", "취득일"), (r"regist|number|no$", "등록번호"), (r"language|lang", "언어")],
+    "공인외국어시험": [(r"(exam|test)(name|code|kind)?$|kind", "시험명"), (r"grade|level|class", "등급"), (r"score", "점수"),
+                (r"(exam|test|take)\w*date", "응시일"), (r"acquir|date", "취득일"), (r"regist|number|no$", "등록번호"),
+                (r"language|lang", "언어")],
     "해외경험": [(r"purpose|reason", "목적"), (r"country|nation", "국가"), (r"city", "도시"),
              (r"depart|start|from", "출국일"), (r"return|end|to$", "입국일"), (r"comment|content|desc", "내용")],
     "자격증": [(r"organ|issu|agency|instit", "발급기관"), (r"regist|number|no$", "등록번호"),
