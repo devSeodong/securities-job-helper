@@ -39,6 +39,7 @@ class WebField:
     ph: str = ""              # 칸 안 안내 글
     fmt: str = ""             # 달력 칸 날짜 모양(YM·YMD)
     search: str = ""          # 검색 창으로 고르는 칸이면 그 버튼 글(학교검색 …)
+    off: bool = False         # 꺼진 칸(disabled). 앞 구분 칸을 골라야 켜진다
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
@@ -97,6 +98,7 @@ def fields_from(raw: list[dict]) -> list[WebField]:
         if ph and mapping._lookup(mapping.RULES, ph) and not mapping._lookup(mapping.RULES, d["label"]):
             d["label"] = ph
         d["type"] = str(d.get("type") or "text").lower()
+        d["off"] = bool(d.get("off"))
         d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
         d["options"] = [str(o) for o in (d.get("options") or [])][:200]
         mx = d.get("maxlength")
@@ -221,6 +223,11 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             row.update(status="filled", why="이미 적혀 있어요")
             rows.append(row)
             continue
+        if f.kind != "essay" and PLEDGE_RE.search(f.label or ""):
+            # 서약·동의(「…없음을 서약합니다」 예/아니오)는 본인이 읽고 고른다. 전에 고른 값이 있어도 넣지 않는다
+            row.update(status="ask", why="내용을 읽고 직접 골라 주세요")
+            rows.append(row)
+            continue
         key = known.get(f.sjh)
         if key and key.startswith("r."):
             v = resume.value(res_items, key)
@@ -233,6 +240,11 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             row.update(key=key, key_label=labels.get(key, key))
         if not v and not mine and (gone := _not_in_history(res_items, key)):
             row.update(status="none", why=gone)   # 대학원·경력 3 처럼 장부에 그 줄이 없는 묶음: 채우지도 묻지도 않는다
+            rows.append(row)
+            continue
+        if not v and not mine and f.off and f.kind != "essay":
+            # 꺼진 칸(앞 구분 칸을 골라야 켜짐)인데 넣을 값도 없으면 묻지 않는다. 켜지면 화면을 다시 읽어 그때 본다
+            row.update(status="none", why="꺼진 칸이에요. 켜지면 다시 볼게요")
             rows.append(row)
             continue
         if v:
@@ -282,6 +294,7 @@ def remember(conn, label: str, value: str) -> None:
     set_setting(conn, ANSWERS, answers)
 
 
+PLEDGE_RE = re.compile(r"서약|동의\s*(합니다|하십니까|여부)|사실과\s*(다름|다를)|확인\s*하였|허위", re.I)
 CONSENT_RE = re.compile(r"동의|약관|개인\s*정보|수집|이용|제3자|privacy|agree", re.I)
 CONTACT_KEYS = ("name", "phone", "email", "birth")
 
