@@ -357,3 +357,24 @@ def test_new_column_without_ai_only_under_known_heading(db, monkeypatch):
     assert custom.place(db, "수료 형태", "교육이수") == ("교육이수", "수료 형태")
     assert "수료 형태" in resume.cols("교육이수")
     assert custom.place(db, "좋아하는 색", "") is None
+
+
+def test_org_columns_stand_in_for_each_other(db):
+    """주최·주관·수여기관 중 하나만 적혀 있으면 빈 기관 칸은 그 값으로 채운다(같은 줄 안에서만, 교육기관 같은 다른 뜻 칸은 안 씀)."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    ledger_items.add(db, "수상", {"상훈명": "청년 SW 아카데미 우수상", "주관기관": "가나전자", "수상일": "2026-05"})
+    ledger_items.add(db, "수상", {"상훈명": "교내 경진대회 대상", "수여기관": "다라대학교", "주관기관": "마바학과"})
+    ledger_items.add(db, "공인외국어시험", {"시험명": "OPIc", "시행기관": "사아평가원"})
+    ledger_items.add(db, "교육이수", {"과정명": "데이터 과정", "교육기관": "자차아카데미"})
+    db.commit()
+    items = resume.items(db)
+    names = [r["상훈명"] for r in resume.rows_of(items, "수상")]
+    n = names.index("청년 SW 아카데미 우수상") + 1
+    assert resume.value(items, f"r.수상.{n}.수여기관") == "가나전자"
+    assert resume.value(items, f"r.수상.{n}.주최기관") == "가나전자"
+    m = names.index("교내 경진대회 대상") + 1
+    assert resume.value(items, f"r.수상.{m}.주최기관") == "마바학과"   # 주최는 주관 먼저
+    assert resume.value(items, f"r.수상.{m}.수여기관") == "다라대학교"   # 적힌 값은 그대로
+    assert resume.value(items, "r.공인외국어시험.1.발급기관") in (None, "사아평가원")
+    assert resume.value(items, "r.교육이수.1.주관기관") is None

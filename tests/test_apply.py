@@ -902,3 +902,26 @@ def test_starred_labels_are_required(page, tmp_path):
 </body></html>"""
     by = {f["name"]: f for f in _open(page, tmp_path, html)}
     assert by["a"]["required"] and by["b"]["required"] and not by["c"]["required"]
+
+
+def test_description_textareas_fill_from_experience_story(client):
+    """「교육내용」「본인역할」처럼 이력서 묶음 안의 짧은 이름표 긴 글 칸은 자소서 문항이 아니라 장부 칸이고,
+    장부 줄에 그 칸이 비어 있으면 이어진 경험 카드 이야기로 채운다. 부트캠프 같은 가까운 교육 묶음 줄도 교육이수 칸에 들어간다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (12, '카타증권', '영업')")
+    db.execute("INSERT INTO experiences(id, title, situation, role, action, result) VALUES "
+               "(70, '가나 SW 아카데미', '비전공자 대상 1년 과정', '교육생', 'Java·Spring 으로 웹 서비스 3개 개발', '우수 수료')")
+    from app.services.ledger import items as ledger_items
+    ledger_items.add(db, "부트캠프", {"과정명": "가나 SW 아카데미", "운영기관": "가나전자", "종료일": "2026-06"}, exp_id=70)
+    db.commit()
+    raw = [{"sjh": "n", "label": "교육명", "type": "text", "tag": "input", "name": "education[0].name", "section": "교육이수"},
+           {"sjh": "o", "label": "교육기관", "type": "text", "tag": "input", "name": "education[0].organization", "section": "교육이수"},
+           {"sjh": "c", "label": "교육내용", "type": "textarea", "tag": "textarea", "name": "education[0].content",
+            "maxlength": 1000, "section": "교육이수"},
+           {"sjh": "q", "label": "지원 동기를 작성해 주세요", "type": "textarea", "tag": "textarea", "maxlength": 1000, "section": "자기소개서"}]
+    fields = web.fields_from(raw)
+    kinds = {f.sjh: f.kind for f in fields}
+    assert kinds["c"] == "text" and kinds["q"] == "essay"
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 12, fields, use_ai=False)}
+    assert rows["n"]["value"] == "가나 SW 아카데미" and rows["o"]["value"] == "가나전자"
+    assert "Java·Spring" in rows["c"]["value"] and rows["c"]["status"] == "ready"
