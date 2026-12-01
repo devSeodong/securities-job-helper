@@ -660,3 +660,46 @@ document.addEventListener('click', (e) => {
     res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
     assert set(res.values()) == {"ok"}, res
     assert page.evaluate("() => document.getElementsByName('college[0].perfectScore')[0].value") == "4.5"
+
+
+EXAM_SEARCH = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="subject"><h2>공인외국어시험 <span class="guide">24.12.06 이후 점수만 인정</span></h2>
+<div class="row"><label class="title">시험</label>
+<div class="search"><label><input type="search" class="text" placeholder='키워드 입력 후 "Enter"로 검색'><span class="label">시험검색</span></label>
+  <div class="searchResult"></div></div></div></div>
+<script>
+const box = document.querySelector('input[type=search]'), out = document.querySelector('.searchResult');
+box.addEventListener('keyup', (e) => {
+  if (e.keyCode !== 13) return;
+  out.innerHTML = '<ul>' + ['OPIc(러시아어)', 'OPIc(영어)', 'OPIc(영어) - 2년이상 직접등록', 'OPIc(일본어)', 'OPIc(일본어) - 2년이상 직접등록']
+    .filter((n) => n.includes(box.value))
+    .map((n) => `<li><button type="button" title="${n}"><strong>${box.value}</strong>${n.slice(box.value.length)}</button></li>`).join('') + '</ul>';
+  for (const a of out.querySelectorAll('button')) a.addEventListener('click', () => { box.value = a.title; out.innerHTML = ''; });
+});
+</script></body></html>"""
+
+
+def test_exam_search_picks_the_row_with_the_ledger_language(page, tmp_path):
+    """시험검색 「OPIc」: 결과가 언어별로 여럿이다. 장부 같은 줄의 언어(영어)가 든 줄 중 기본 항목(OPIc(영어))을 고른다.
+    가릴 값이 없으면 고르지 않고 묻는다. 제목 옆 안내 글은 묶음 이름에 안 든다."""
+    fields = _open(page, tmp_path, EXAM_SEARCH)
+    exam = next(f for f in fields if f["type"] == "search")
+    assert exam["section"] == "공인외국어시험", exam
+    res = page.evaluate("(s) => window.__sjh.fillSteps([{sjh: s, value: 'OPIc'}], true)", exam["sjh"])
+    assert res[exam["sjh"]] == "many"
+    res = page.evaluate("(s) => window.__sjh.fillSteps([{sjh: s, value: 'OPIc', hint: ['영어', 'IH']}], true)", exam["sjh"])
+    assert res[exam["sjh"]] == "ok", res
+    assert page.evaluate("() => document.querySelector('input[type=search]').value") == "OPIc(영어)"
+
+
+def test_search_field_plan_carries_other_values_of_the_same_row(client):
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (7, '카타증권', '영업')")
+    db.commit()
+    from app.services.ledger import items as ledger_items
+    ledger_items.add(db, "공인외국어시험", {"언어": "영어", "시험명": "OPIc", "등급": "IH"})
+    db.commit()
+    raw = [{"sjh": "x1", "label": "시험", "type": "search", "tag": "input", "name": "", "search": "시험검색",
+            "section": "공인외국어시험"}]
+    row = web.plan(db, 7, web.fields_from(raw), use_ai=False)[0]
+    assert row["value"] == "OPIc" and "영어" in row.get("hint", []), row

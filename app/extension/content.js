@@ -96,6 +96,13 @@ S.scan = (base) => {
   // 칸이 속한 묶음 이름. 「고등학교 > 재학기간」처럼 큰 제목까지 이어 붙인다(고등학교·대학교 칸을 가르려고)
   const H = "h1,h2,h3,h4,h5,h6,legend,caption";
   const level = (h) => (/^H(\d)$/.exec(h.tagName) || [0, 7])[1] * 1;
+  // 제목 옆에 붙은 안내(<span class="guide">24.12.06 이후 점수만 인정</span>)는 묶음 이름이 아니다
+  const head = (h) => {
+    if (![...h.querySelectorAll("*")].some((e) => NOTE.test(e.className || ""))) return txt(h.innerText);
+    const c = h.cloneNode(true);
+    for (const e of [...c.querySelectorAll("*")]) if (NOTE.test(e.className || "")) e.remove();
+    return txt(c.textContent);
+  };
   const section = (el) => {
     const found = [];
     let want = 9, node = el;
@@ -104,7 +111,7 @@ S.scan = (base) => {
       while (p && found.length < 3) {
         const hs = p.matches(H) ? [p] : (p.querySelectorAll ? [...p.querySelectorAll(H)] : []);
         const h = hs[hs.length - 1];   // 그 덩어리 안 마지막 제목이 가장 가깝다
-        if (h && txt(h.innerText) && level(h) < want) { found.unshift(txt(h.innerText).slice(0, 30)); want = level(h); }
+        if (h && head(h) && level(h) < want) { found.unshift(head(h).slice(0, 30)); want = level(h); }
         if (want <= 1) break;
         p = p.previousElementSibling;
       }
@@ -436,9 +443,9 @@ S.fillSteps = async (items, stop) => {
     if (!inView(el)) el.scrollIntoView({ block: "center" });
     await moveCursor(el);
     if (search === "1") {
-      res[it.sjh] = await S.pick(it.sjh, it.value);
+      res[it.sjh] = await S.pick(it.sjh, it.value, it.hint);
       if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
-    } else if (search === "inline") res[it.sjh] = await S.pickInline(it.sjh, it.value);
+    } else if (search === "inline") res[it.sjh] = await S.pickInline(it.sjh, it.value, it.hint);
     else Object.assign(res, S.fill([it]));
     if (res[it.sjh] === "off" && stop) { for (const rest of items.slice(i + 1)) res[rest.sjh] = "later"; break; }
     changed = ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") && res[it.sjh] === "ok";
@@ -478,7 +485,7 @@ const settle = () => {
 S.settle = settle;
 const POP = "[role=dialog],[aria-modal=true],.modal,.popup,.layer,[class*=modal],[class*=popup],[class*=Popup],[class*=layer],[class*=dialog]";
 
-S.pick = async (sjh, query) => {
+S.pick = async (sjh, query, hint) => {
   const el = els(sjh)[0];
   if (!el || !query) return "none";
   const btn = searchBtn(el);
@@ -512,8 +519,7 @@ S.pick = async (sjh, query) => {
   };
   const found = await until(cands, 5000);
   if (!found) return "none";
-  const full = found.filter((x) => x.full), exact = found.filter((x) => x.exact);
-  const one = full.length === 1 ? full[0] : !full.length && exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  const one = choose(found, hint);
   if (!one) return "many";
   const hit = [...one.row.querySelectorAll("a, button, input[type=button], [onclick]")].find((b) => /선택|확인/.test(btnText(b)))
     || one.row.querySelector("a, button, [onclick]") || one.row;
@@ -524,6 +530,24 @@ S.pick = async (sjh, query) => {
   return (el.value || "").trim() ? "ok" : "picked";
 };
 
+// 결과 중 하나 고르기: 이름과 똑같은 줄 → 굵은 글이 똑같은 줄 → 하나뿐인 줄.
+// 그래도 여럿(OPIc(영어)·OPIc(일본어)·OPIc(영어) - 2년이상 직접등록)이면 같은 줄의 다른 값(언어 「영어」)이 든 줄로 좁히고,
+// 남은 줄이 모두 가장 짧은 줄 뒤에 말만 붙인 것이면 그 짧은 줄(기본 항목)을 고른다
+const choose = (found, hint) => {
+  const full = found.filter((x) => x.full), exact = found.filter((x) => x.exact);
+  if (full.length === 1) return full[0];
+  if (!full.length && exact.length === 1) return exact[0];
+  if (found.length === 1) return found[0];
+  let left = full.length ? full : found;
+  const words = (hint || []).map(nq).filter((w) => w.length >= 2);
+  for (const w of words) { const m = left.filter((x) => nq(x.row.innerText).includes(w)); if (m.length) left = m; }
+  if (left.length === 1) return left[0];
+  if (!words.length || left.length === found.length) return null;   // 가릴 값이 없으면 고르지 않고 묻는다
+  const txt = (x) => nq(x.row.title || x.row.innerText);
+  const base = left.reduce((a, b) => (txt(b).length < txt(a).length ? b : a));
+  return left.every((x) => x === base || txt(x).startsWith(txt(base))) ? base : null;
+};
+
 // 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸: 이름을 넣고 검색해서, 이름이 똑같은 결과가 하나면 고른다
 const enter = (box) => {
   for (const t of ["keydown", "keypress", "keyup"]) {
@@ -532,7 +556,7 @@ const enter = (box) => {
     box.dispatchEvent(e);
   }
 };
-S.pickInline = async (sjh, query) => {
+S.pickInline = async (sjh, query, hint) => {
   const el = els(sjh)[0];
   if (!el || !query) return "none";
   if (el.disabled) return "off";
@@ -560,8 +584,7 @@ S.pickInline = async (sjh, query) => {
   };
   const found = await until(cands, 5000);
   if (!found) return "none";
-  const full = found.filter((x) => x.full), exact = found.filter((x) => x.exact);
-  const one = full.length === 1 ? full[0] : !full.length && exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+  const one = choose(found, hint);
   if (!one) return "many";
   const hit = [...one.row.querySelectorAll("a, button, [onclick]")].find((b) => /선택|확인/.test(btnText(b))) || one.row.querySelector("a, button, [onclick]") || one.row;
   hit.click();

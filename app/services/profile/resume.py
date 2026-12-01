@@ -336,6 +336,24 @@ def value(all_items: dict[str, list[dict]], key: str) -> str | None:
     return _derived(sec, col, row)
 
 
+def row_words(all_items: dict[str, list[dict]], key: str) -> list[str]:
+    """그 칸이 든 줄의 다른 짧은 값(언어 「영어」·전공 …). 검색 결과가 여러 개일 때 맞는 걸 가리는 데 쓴다."""
+    try:
+        sec, n, col = _split_key(key)
+    except (ValueError, KeyError):
+        return []
+    rows = [x for x in all_items.get(sec, []) if x.get("_source") != "hidden"]
+    if n > len(rows):
+        return []
+    out = []
+    for c, v in rows[n - 1].items():
+        v = str(v or "").strip()
+        if c.startswith("_") or c == col or not v or len(v) > 12 or not re.search(r"[A-Za-z가-힣]", v):
+            continue
+        out.append(v)
+    return out[:6]
+
+
 def _derived(sec: str, col: str, row: dict) -> str | None:
     """적힌 칸에서 바로 알 수 있는 구분 칸(지원서는 이걸 먼저 골라야 학교 칸이 켜지는 곳이 많다)."""
     if col == "재직/퇴사":

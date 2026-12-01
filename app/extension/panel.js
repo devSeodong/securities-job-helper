@@ -236,7 +236,7 @@ async function fill_rows(rows, stop) {
   const groups = [];
   for (const r of rows) {
     const fid = st.frames[r.sjh], last = groups[groups.length - 1];
-    if (last && last.fid === fid) last.items.push({ sjh: r.sjh, value: r.value }); else groups.push({ fid, items: [{ sjh: r.sjh, value: r.value }] });
+    if (last && last.fid === fid) last.items.push({ sjh: r.sjh, value: r.value, hint: r.hint }); else groups.push({ fid, items: [{ sjh: r.sjh, value: r.value, hint: r.hint }] });
   }
   let ok = 0, miss = 0;
   const picks = [];   // 검색 창에서 못 고른 칸 → 직접 고르게 짚는다

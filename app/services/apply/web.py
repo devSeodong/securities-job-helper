@@ -267,6 +267,8 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             row.update(status="ask", why=why)
         if f.search and row["status"] == "ready":
             row["why"] = f"「{f.search}」 창에서 찾아 골라요"
+            if v and (rk := key if (key or "").startswith("r.") else resume.r_key(key)):
+                row["hint"] = resume.row_words(res_items, rk)   # 결과가 여럿(OPIc(영어)·OPIc(일본어))일 때 가릴 같은 줄 값
         rows.append(row)
     return rows
 
