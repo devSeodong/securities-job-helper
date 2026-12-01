@@ -402,3 +402,27 @@ def test_typed_values_go_to_the_row_the_form_showed(db):
     after = db.execute("SELECT COUNT(*) FROM resume_items WHERE section = '컴퓨터활용'").fetchone()[0]
     assert after == before   # 이름 없던 옛 줄을 채웠고 새 줄을 또 만들지 않았다
     assert "Figma" in [r["프로그램명"] for r in resume.rows_of(resume.items(db), "컴퓨터활용")]
+
+
+def test_typed_split_name_and_row_index(client, db):
+    """한 줄에 여럿 적은 이름을 나눠 넣은 칸을 고치면 그 조각만 바뀌고, 처음 보는 칸은 칸 name 의 번호 줄에 넣는다."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    ledger_items.add(db, "데이터베이스", {"DBMS명": "MariaDB / MySQL / Oracle"})
+    db.commit()
+    rows = resume.rows_of(resume.items(db), "컴퓨터활용")
+    n = [r["프로그램명"] for r in rows].index("MySQL") + 1
+    assert resume.learn(db, f"r.컴퓨터활용.{n}.프로그램명", "MySQL 8")
+    db.commit()
+    assert resume.items(db)["데이터베이스"][0]["DBMS명"] == "MariaDB / MySQL 8 / Oracle"
+    from app.routes.ext import ORIGIN
+    h = {"X-SJH": "1", "Origin": ORIGIN}
+    db.execute("INSERT INTO postings(id, company, title) VALUES (9, '자차증권', '리테일')")
+    db.commit()
+    for i in range(3):
+        resume.learn(db, f"r.교육이수.{i + 1}.과정명", f"과정{i}")
+    db.commit()
+    client.post("/ext/typed", json={"pid": 9, "label": "교육 형태", "name": "education[2].eduType", "section": "교육이수",
+                                    "value": "줌수업", "nth": 1}, headers=h)
+    got = {r["과정명"]: r.get("교육 형태") for r in resume.rows_of(resume.items(db), "교육이수")}
+    assert got["과정2"] == "줌수업" and not got["과정0"]

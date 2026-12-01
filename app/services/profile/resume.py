@@ -189,6 +189,9 @@ def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: 
     if not r:
         return False
     data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
+    if (part := row.get("_part")) and part in (data.get(col) or ""):
+        # 한 줄에 여럿 적은 이름(「MariaDB / MySQL」)을 나눠 넣은 칸: 그 조각만 바꾼다
+        value = data[col].replace(part, value, 1)
     if data.get(col) == value:
         return False
     data[col] = value
@@ -427,7 +430,7 @@ def _split_names(sec: str, row: dict) -> list[dict]:
     if sec != "컴퓨터활용" or not name:
         return [row]
     parts = [p.strip() for p in re.split(r"\s*[/,·]\s*|\s+및\s+", row.get(name) or "") if p.strip()]
-    return [row] if len(parts) < 2 else [row | {name: p} for p in parts]
+    return [row] if len(parts) < 2 else [row | {name: p, "_part": p} for p in parts]
 
 
 def _name_col(sec: str) -> str | None:
