@@ -608,6 +608,37 @@ S.pickInline = async (sjh, query, hint) => {
   return visible(one.row) && document.documentElement.contains(one.row) ? "picked" : "ok";
 };
 
+// 「+」(추가) 버튼으로 줄 더 만들기: 장부에 자격증·수상·컴퓨터활용 … 줄이 화면 줄보다 많으면 그만큼 누른다.
+// 칸이 든 묶음(제목 하나 아래) 안의 마지막 추가 버튼을 누르고, 그 이름(award[1].…)의 줄이 늘었는지 본다. 안 늘면 멈춘다(최대 건수)
+const ADD_RE = /^\s*(\+|추가|행\s*추가|항목\s*추가|줄\s*추가|add)\s*$/i;
+const isAdd = (b) => /(^|[\s_-])(btn-?add|add-?btn|add)($|[\s_-])/i.test(typeof b.className === "string" ? b.className : "")
+  || ADD_RE.test(btnText(b));
+S.addRows = async (sjh, n, prefix) => {
+  const el = els(sjh)[0];
+  if (!el || !prefix || !(n > 0)) return 0;
+  const count = () => new Set([...document.querySelectorAll("[name]")].filter((e) => e.name.startsWith(prefix + "["))
+    .map((e) => (e.name.slice(prefix.length).match(/^\[(\d+)\]/) || [])[1])).size;
+  let box = el.parentElement, found = null;
+  while (box && box !== document.body) {
+    const bs = [...box.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
+    if (bs.length) { found = box; break; }
+    if (box.querySelectorAll(HEADS).length > 1) break;
+    box = box.parentElement;
+  }
+  if (!found) return 0;
+  let added = 0;
+  for (let i = 0; i < n; i++) {
+    const bs = [...found.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
+    if (!bs.length) break;
+    const before = count();
+    bs[bs.length - 1].click();
+    if (!(await until(() => count() > before, 2000))) break;
+    added++;
+    await sleep(150);
+  }
+  return added;
+};
+
 S.text = () => [document.title || "", document.body ? document.body.innerText : ""];
 
 // 칸이 새로 생기거나 꺼진 칸이 켜지면(학력 구분을 고르면 학교 칸이 켜지는 화면) 패널에 알려 다시 읽게 한다.

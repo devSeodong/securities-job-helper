@@ -292,7 +292,56 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         rows.append(row)
     if use_ai:
         choose_options(conn, rows, res_items, provider)
+        public_issuers(conn, rows, res_items, provider)
     return rows
+
+
+ISSUER_VERSION = "1"
+ISSUER_PROMPT = """한국 지원서의 자격증·어학시험 칸입니다. 각 시험·자격의 발급(시행)기관 이름을 공식 이름으로 적어 주세요.
+확실히 아는 것만 적고, 모르거나 여러 곳이 될 수 있으면 빼세요. 지어내지 마세요.
+
+{items}
+
+JSON 으로만 답하세요: {{"issuer": {{"1": "기관 이름", ...}}}}"""
+# 발급기관은 자격 이름만 알면 정해지는 공개 정보다(SQLD → 한국데이터산업진흥원). 등록번호는 본인만 아는 값이라 묻는다
+ISSUER_COLS = {"자격증": ("자격증명", "발급기관"), "공인외국어시험": ("시험명", "시행기관")}
+
+
+def public_issuers(conn: sqlite3.Connection, rows: list[dict], res_items: dict, provider=None) -> None:
+    """장부에 발급기관이 비어 있는 자격·어학 줄: 자격 이름만 AI 1번에 보내 공식 기관 이름을 받는다(캐시)."""
+    from app.services.llm.client import LLMError, complete_json, pick_provider
+    from app.services.profile import resume
+    ask: list[tuple[dict, str]] = []
+    for row in rows:
+        key = row.get("key") or ""
+        rk = key if key.startswith("r.") else resume.r_key(key) if key else None
+        if row["status"] != "ask" or not rk or row["f"].get("tag") == "select":
+            continue
+        try:
+            sec, n, col = resume._split_key(rk)
+        except (ValueError, KeyError):
+            continue
+        name_col, org_col = ISSUER_COLS.get(sec, (None, None))
+        if col != org_col and not (sec == "공인외국어시험" and col == "발급기관"):
+            continue
+        if name := resume.value(res_items, f"r.{sec}.{n}.{name_col}"):
+            ask.append((row, name))
+    if not ask:
+        return
+    prompt = ISSUER_PROMPT.format(items="\n".join(f"{i}: {v}" for i, (_, v) in enumerate(ask, 1)))
+    try:
+        data = complete_json(conn, provider or pick_provider(conn, "forms"), "web_issuer", ISSUER_VERSION, prompt)
+    except LLMError:
+        return
+    got = (data or {}).get("issuer") if isinstance(data, dict) else None
+    for k, v in (got or {}).items() if isinstance(got, dict) else []:
+        try:
+            row, _ = ask[int(str(k).strip()) - 1]
+        except (ValueError, IndexError):
+            continue
+        if isinstance(v, str) and 2 <= len(v.strip()) <= 40:
+            ml = row["f"].get("maxlength") or 0
+            row.update(value=v.strip()[: ml] if ml else v.strip(), status="ready", why="자격 이름으로 알려진 발급기관을 넣어요. 맞는지 봐 주세요")
 
 
 CHOOSE_VERSION = "1"
@@ -349,6 +398,36 @@ def choose_options(conn: sqlite3.Connection, rows: list[dict], res_items: dict, 
             continue
         if isinstance(v, str) and v.strip() in opts:
             row.update(value=v.strip(), status="ready", why="보기 중에서 AI 가 골랐어요")
+
+
+ROW_NAME_RE = re.compile(r"^([A-Za-z]\w*)\[(\d+)\]\.")
+
+
+def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
+    """장부 줄이 화면 줄보다 많은 반복 묶음(license[0]… 1줄인데 자격증 3개). 확장이 「+」를 그만큼 눌러 줄을 만든다."""
+    from app.services.profile import resume
+    res_items = resume.items(conn)
+    groups: dict[str, dict] = {}
+    for r in rows:
+        f, key = r["f"], r.get("key") or ""
+        m = ROW_NAME_RE.match(f.get("name") or "")
+        rk = key if key.startswith("r.") else resume.r_key(key) if key else None
+        if not m or not rk:
+            continue
+        try:
+            sec, _, _ = resume._split_key(rk)
+        except (ValueError, KeyError):
+            continue
+        g = groups.setdefault(m[1], {"prefix": m[1], "sec": sec, "have": 0, "sjh": f["sjh"]})
+        idx = int(m[2]) + 1
+        if idx >= g["have"]:
+            g["have"], g["sjh"] = idx, f["sjh"]
+    out = []
+    for g in groups.values():
+        want = min(len(resume.rows_of(res_items, g["sec"])), 10)
+        if want > g["have"]:
+            out.append({"prefix": g["prefix"], "sjh": g["sjh"], "add": want - g["have"], "section": g["sec"]})
+    return out
 
 
 def _not_in_history(res_items: dict, key: str | None) -> str:
