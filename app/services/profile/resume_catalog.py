@@ -448,6 +448,8 @@ def _parse(text: str) -> tuple[list[tuple[str, str]], dict[str, Section]]:
 
 
 GROUPS, SECTIONS = _parse(CATALOG_TEXT)
+BASE_COLS = {k: list(s.cols) for k, s in SECTIONS.items()}
+ALIAS: dict[str, dict[str, str]] = {}   # 묶음 → {norm(이름표): 칸}. 지원서에서 처음 본 칸(profile/custom.py)이 채운다
 
 
 def norm(s: str) -> str:
@@ -468,6 +470,8 @@ def col_for(section: str, label: str) -> str | None:
     n = norm(label)
     if not n:
         return None
+    if (c := ALIAS.get(section, {}).get(n)) and c in cols:   # 지원서에서 같은 뜻으로 맞춰 둔 이름표
+        return c
     for c in cols:
         if norm(c) == n:
             return c

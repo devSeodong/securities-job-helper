@@ -154,7 +154,24 @@ async def typed(request: Request):
     web.remember(conn, label, value)
     conn.commit()
     kept = placed or (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
+    if not placed and not key and len(label) <= 20:
+        _new_col(request, label, str(body.get("section") or ""), nth, value)
     return {"ok": True, "kept": kept, "key": key if placed else None}
+
+
+def _new_col(request: Request, label: str, heading: str, nth: int, value: str) -> None:
+    """표준표 어디에도 안 맞는 칸: 같은 뜻 칸이 있으면 그 칸, 없으면 이력서 항목에 새 칸을 만들어 넣는다(AI 1번, 뒤에서)."""
+    from app.services import jobs
+    from app.services.profile import custom, resume
+
+    def work(c):
+        hit = custom.place(c, label, heading)
+        if not hit or not resume.learn(c, f"r.{hit[0]}.{nth}.{hit[1]}", value):
+            return None
+        c.commit()
+        return f"지원서에 적은 「{label}」을 이력서 항목 「{hit[0]} · {hit[1]}」에 넣었어요."
+    jobs.start(f"custom:{web.norm_label(label)}", "이력서 항목에 새 칸 맞추기", request.app.state.paths.db_path, work,
+               short="새 칸 맞추기")
 
 
 @router.post("/filled")

@@ -305,6 +305,60 @@ def test_edit_in_table_goes_to_experience_card(db):
     assert "부서: 데이터팀" in e["extra"] and "직급" not in e["extra"] and "데이터팀" in e["card_text"]
 
 
+class _PlaceLLM:
+    """이름표 → 표준표 자리. 값은 프롬프트에 없어야 한다."""
+    name, model = "claude", "fake"
+
+    def __init__(self, answer):
+        self.answer, self.prompts = answer, []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt):
+        from app.services.llm.client import Reply
+        self.prompts.append(prompt)
+        return Reply(text=json.dumps(self.answer, ensure_ascii=False))
+
+
+def test_new_form_fields_become_resume_columns(db, paths):
+    """지원서에서 처음 본 칸: 같은 뜻 칸이 있으면 그 칸의 다른 이름으로, 없으면 그 묶음에 새 칸을 만든다.
+    동의·이 공고만의 질문은 안 만들고, 새 칸은 다시 켜도 남는다. AI 에는 이름표·제목만 간다."""
+    from app.db import open_db
+    from app.services.profile import custom, resume
+    from app.services.profile import resume_catalog as cat
+    same = _PlaceLLM({"skip": False, "section": "대학교", "col": "졸업일", "new": ""})
+    assert custom.place(db, "최종학력 졸업년월", "학력", provider=same) == ("대학교", "졸업일")
+    assert cat.col_for("대학교", "최종학력 졸업년월") == "졸업일"
+    assert "졸업일" in resume.cols("대학교") and resume.cols("대학교").count("졸업일") == 1
+    new = _PlaceLLM({"skip": False, "section": "교육이수", "col": "", "new": "교육 형태"})
+    assert custom.place(db, "교육방식(온/오프)", "교육사항", provider=new) == ("교육이수", "교육 형태")
+    assert "교육 형태" in resume.cols("교육이수")
+    assert resume.learn(db, "r.교육이수.1.교육 형태", "줌수업")
+    db.commit()
+    assert resume.items(db)["교육이수"][0]["교육 형태"] == "줌수업"
+    skip = _PlaceLLM({"skip": True})
+    assert custom.place(db, "지원 경로", "기타", provider=skip) is None
+    assert all("줌수업" not in p for p in same.prompts + new.prompts)
+    db.commit()
+    again = open_db(paths)   # 다시 켜도 새 칸·다른 이름이 남는다
+    assert "교육 형태" in resume.cols("교육이수") and cat.col_for("대학교", "최종학력 졸업년월") == "졸업일"
+    again.close()
+
+
+def test_new_column_without_ai_only_under_known_heading(db, monkeypatch):
+    """AI 가 없으면 묶음 제목이 표준표 묶음과 맞을 때만 이름표 그대로 새 칸을 만든다."""
+    from app.services.llm import client as llm
+    from app.services.profile import custom, resume
+
+    def boom(*a, **k):
+        raise llm.LLMError("없음")
+    monkeypatch.setattr(llm, "complete_json", boom)
+    assert custom.place(db, "수료 형태", "교육이수") == ("교육이수", "수료 형태")
+    assert "수료 형태" in resume.cols("교육이수")
+    assert custom.place(db, "좋아하는 색", "") is None
+
+
 def test_org_columns_stand_in_for_each_other(db):
     """주최·주관·수여기관 중 하나만 적혀 있으면 빈 기관 칸은 그 값으로 채운다(같은 줄 안에서만, 교육기관 같은 다른 뜻 칸은 안 씀)."""
     from app.services.ledger import items as ledger_items

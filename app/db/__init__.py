@@ -115,4 +115,6 @@ def open_db(paths: Paths) -> sqlite3.Connection:
     paths.ensure()
     conn = connect(paths.db_path)
     migrate(conn, paths)
+    from app.services.profile import custom   # 지원서에서 더한 이력서 칸을 표준표에 붙인다
+    custom.apply(conn)
     return conn
