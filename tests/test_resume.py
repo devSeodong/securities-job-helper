@@ -426,3 +426,14 @@ def test_typed_split_name_and_row_index(client, db):
                                     "value": "줌수업", "nth": 1}, headers=h)
     got = {r["과정명"]: r.get("교육 형태") for r in resume.rows_of(resume.items(db), "교육이수")}
     assert got["과정2"] == "줌수업" and not got["과정0"]
+
+
+def test_new_column_names_do_not_pile_up(db):
+    """AI 가 같은 뜻 칸을 띄어쓰기만 다르게 지어도(교육형태 · 교육 형태) 새 칸을 또 만들지 않고, 이미 더한 칸은 다음 프롬프트에 보여 준다."""
+    from app.services.profile import custom, resume
+    a = _PlaceLLM({"skip": False, "section": "교육이수", "col": "", "new": "교육 형태"})
+    b = _PlaceLLM({"skip": False, "section": "교육이수", "col": "", "new": "교육형태"})
+    assert custom.place(db, "교육방식", "기타", provider=a) == ("교육이수", "교육 형태")
+    assert custom.place(db, "수업 방법", "기타", provider=b) == ("교육이수", "교육 형태")
+    assert [c for c in resume.cols("교육이수") if "형태" in c] == ["교육 형태"]
+    assert "교육이수: 교육 형태" in b.prompts[0]
