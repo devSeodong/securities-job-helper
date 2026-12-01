@@ -935,3 +935,31 @@ def test_period_fits_year_options():
     assert web._fit(f, "2년 6개월") == "2년"
     assert web._fit(f, "2010.01 ~ 2024.01") == "10년이상"
     assert web._fit(f, "3년") == "3년"
+
+
+def test_saving_essay_screen_adds_questions_to_saved_posting(client, tmp_path, page):
+    """「지원하기」 뒤 자소서 화면에서 「공고로 저장」을 누르면 새 공고를 만들지 않고 저장해 둔 공고에 문항을 더한다."""
+    db = client.app.state.db
+    text = "가나증권 2027 상반기 리테일 인턴 채용. 지원 자격: 2027년 2월 졸업 예정자. 마감 2027-03-10. 우대: 투자자산운용사 보유자."
+    r = client.post("/ext/posting", json={"url": "https://ganna.example/recruit/1", "title": "가나증권 리테일 인턴", "text": text},
+                    headers=H).json()
+    pid = r["pid"]
+    assert "자소서 문항은 아직 없어요" in r["msg"]
+    fields = _open(page, tmp_path, FORM)
+    apply_url = "https://apply.ganna.example/step3"
+
+    # 어느 공고인지 모르면(다른 사이트, 마지막 저장 공고도 모름) 새로 만들지 않고 고르게 한다
+    j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields}, headers=H).json()
+    assert j["ok"] is False and j["pick"] and db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+
+    # 패널이 기억한 마지막 저장 공고로 더한다
+    j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields, "last": pid},
+                    headers=H).json()
+    assert j["ok"] and j["pid"] == pid and j["essays"] == 2 and "자소서 문항 2개" in j["msg"]
+    assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0] == 2
+
+    # 같은 지원 사이트는 이제 그 공고로 알아보고, 두 번 넣지 않는다
+    j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields}, headers=H).json()
+    assert j["pid"] == pid and j["essays"] == 0 and "이미" in j["msg"]
+    assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1

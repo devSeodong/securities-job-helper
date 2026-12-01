@@ -29,11 +29,15 @@ async function hello() {
     const j = await api("/ext/hello?url=" + encodeURIComponent(st.url));
     theme(j.theme);
     const sel = $("posting"), keep = sel.value;
+    const pick = $("save-posting"), keep2 = pick.value;
     sel.length = 1;
+    pick.length = 1;
     for (const p of j.postings) {
-      const o = new Option(p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : ""), p.id);
-      sel.add(o);
+      const text = p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : "");
+      sel.add(new Option(text, p.id));
+      pick.add(new Option(text, p.id));
     }
+    if ([...pick.options].some((o) => o.value === keep2)) pick.value = keep2;
     const saved = await host_pid();
     const want = keep || saved || j.match || "";
     if ([...sel.options].some((o) => o.value === String(want))) sel.value = String(want);
@@ -433,7 +437,25 @@ async function save() {
       for (const u of imgs || []) if (!images.includes(u)) images.push(u);
     }
     if (images.length) out.textContent = `공고 글과 이미지 ${Math.min(images.length, 6)}장을 읽고 요건을 정리하고 있어요. 1분쯤 걸릴 수 있어요.`;
-    const j = await api("/ext/posting", { url: st.url, title, text, images });
+    // 칸도 읽어 보낸다: 자소서 문항 칸이 있는 지원서 화면이면 앱이 새 공고 대신 저장해 둔 공고에 문항을 더한다
+    let fields = [];
+    try {
+      await inject();
+      for (const fr of await call_all("scan", "s")) fields.push(...(fr.result || []));
+    } catch (e) { fields = []; }
+    const picked = $("save-pick").hidden ? null : Number($("save-posting").value) || null;
+    const last = (await chrome.storage.local.get("last_pid")).last_pid || null;
+    const j = await api("/ext/posting", { url: st.url, title, text, images, fields, pid: picked, last });
+    if (j.pick) {   // 어느 공고의 지원서인지 모름: 고르게 하고 다시 누르게
+      $("save-pick").hidden = false;
+      out.textContent = j.msg;
+      return;
+    }
+    $("save-pick").hidden = true;
+    if (j.pid) {
+      await chrome.storage.local.set({ last_pid: j.pid });   // 다른 사이트(지원 사이트)에서 문항을 더할 때 이 공고로
+      if (!j.essays) remember_pid(j.pid);
+    }
     out.textContent = j.msg + " ";
     const a = document.createElement("button");
     a.className = "link"; a.textContent = "앱에서 보기";
