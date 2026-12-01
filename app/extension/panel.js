@@ -47,12 +47,22 @@ async function host_pid() { const h = host(); if (!h) return null; const o = awa
 async function remember_pid(pid) { const h = host(); if (!h) return; const o = await chrome.storage.local.get("hosts"); const hs = o.hosts || {}; hs[h] = pid; await chrome.storage.local.set({ hosts: hs }); }
 
 // ---------------------------------------------------------------- 탭 따라가기
+let port = null;
+const bg = () => {
+  if (!port) {
+    port = chrome.runtime.connect({ name: "sjh-panel" });
+    port.onDisconnect.addListener(() => { port = null; });
+  }
+  return port;
+};
+
 async function follow(tab) {
   if (!tab) return;
   const moved = tab.id !== st.tabId || tab.url !== st.url;
   if (moved && st.tabId != null) await call_all("clear").catch(() => {});
   if (tab.id !== st.tabId) st.watch = false;   // 다른 탭이면 저절로 다시 읽기를 멈춘다
   st.tabId = tab.id;
+  try { bg().postMessage({ tabId: tab.id }); } catch (e) {}   // 패널을 닫으면 백그라운드가 이 탭의 표시를 지운다
   st.url = tab.url || "";
   $("tab-title").textContent = tab.title || "(제목 없음)";
   $("tab-host").textContent = host() || st.url.split(":")[0];

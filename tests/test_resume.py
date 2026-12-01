@@ -437,3 +437,30 @@ def test_new_column_names_do_not_pile_up(db):
     assert custom.place(db, "수업 방법", "기타", provider=b) == ("교육이수", "교육 형태")
     assert [c for c in resume.cols("교육이수") if "형태" in c] == ["교육 형태"]
     assert "교육이수: 교육 형태" in b.prompts[0]
+
+
+def test_rows_without_card_link_borrow_story_and_contest_as_issuer(db):
+    """장부 점검이 카드에서 만든 수상·교육 줄(경험 카드와 안 이어짐)도 근거 문단이 겹치거나 제목 낱말이 둘 이상 겹치는 카드 하나가 있으면
+    그 카드 이야기로 설명 칸을 채운다. 대회가 주는 상은 대회명을 수여기관으로."""
+    from app.services.ledger import items as ledger_items
+    from app.services.profile import resume
+    db.execute("INSERT INTO experiences(id, title, action, result) VALUES (81, '가나미디어 해커톤 최우수상', '뉴스 파이프라인 설계', '최우수상')")
+    db.execute("INSERT INTO experiences(id, title, action) VALUES (82, '다라 아카데미 자바 웹개발 양성 과정', '스프링 게시판 구현')")
+    db.execute("INSERT INTO experiences(id, title, action) VALUES (83, '다른 해커톤 참가', '발표')")
+    db.execute("INSERT INTO experiences(id, title, action) VALUES (84, '단편영화 주연 (마바 영화제 신인상)', '주연 연기')")
+    ledger_items.add(db, "수상", {"상훈명": "News AI 해커톤", "주최기관": "가나미디어"})
+    ledger_items.add(db, "교육이수", {"과정명": "자바 웹개발 양성 과정", "교육기관": "다라 아카데미"})
+    ledger_items.add(db, "수상", {"상훈명": "신인상", "대회명": "마바 영화제"})
+    rid = ledger_items.add(db, "수상", {"상훈명": "사아 공모전 장려상"})
+    db.execute("INSERT INTO experiences(id, title, action) VALUES (85, '공모전 준비', '기획서 작성')")
+    db.execute("INSERT INTO experience_sources(experience_id, text_hash) VALUES (85, 'h1')")
+    db.execute("INSERT INTO item_sources(item_id, text_hash) VALUES (?, 'h1')", (rid,))
+    db.commit()
+    items = resume.items(db)
+    rows = {r["상훈명"]: r for r in resume.rows_of(items, "수상")}
+    names = list(rows)
+    v = lambda name, col: resume.value(items, f"r.수상.{names.index(name) + 1}.{col}")   # noqa: E731
+    assert "뉴스 파이프라인" in v("News AI 해커톤", "내용")
+    assert "주연 연기" in v("신인상", "내용") and v("신인상", "수여기관") == "마바 영화제"
+    assert "기획서" in v("사아 공모전 장려상", "내용")   # 근거 문단이 겹침
+    assert "스프링" in resume.value(items, "r.교육이수.1.교육내용")
