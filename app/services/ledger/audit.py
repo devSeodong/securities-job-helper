@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 
 from app.db.settings import get_setting, set_setting
@@ -184,6 +185,91 @@ def recheck(conn: sqlite3.Connection, provider=None) -> int:
     return back
 
 
+# ---------------------------------------------------------------- 설명 칸 채우기
+
+DESCRIBE_VERSION = "describe-v1"
+DESCRIBE_CHARS = 16000   # 한 번에 보내는 글자
+PARA_CHARS = 1500        # 근거 문단 하나에서 보내는 글자
+PARAS_PER_ROW = 3
+DESC_RE = re.compile(r"내용$|사유$|^(본인)?역할$|^담당역할$|기여|^담당업무$|^주요업무$|^커리큘럼$|^활동$|^설명$|^상세")
+DESCRIBE = """아래는 취업 준비생 장부의 줄(R번호)과 그 줄의 근거가 된 원문 문단이야.
+줄마다 「채울 칸」만, 원문이 그 줄에 대해 쓴 설명을 옮겨 채워. 지원서의 같은 칸에 그대로 들어가.
+- 원문 문장을 살려 써(군더더기만 덜고 300자 안). 사실·숫자는 바꾸지 마.
+- 원문에 그 줄에 대한 내용이 없는 칸은 빼. 지어내지 마. 다른 경험 이야기를 가져오지 마.
+- [이름] 같은 가린 표시는 그대로 둬.
+답은 JSON 하나만: {{"R12": {{"내용": "", "수상사유": ""}}}}
+
+{body}"""
+
+
+def _desc_cols(section: str) -> list[str]:
+    s = ledger_items.SECTIONS.get(section)
+    return [c for c in (s.cols if s else []) if DESC_RE.search(c)]
+
+
+def _describe_todo(conn) -> list[list[dict]]:
+    """설명 칸이 다 빈 AI 칸 줄 중 근거 문단이 있는 것(이야기가 붙은 줄은 지원서가 이야기로 채우니 뺀다). 한 번 물은 줄(같은 근거)은 다시 안 묻는다(설정 ledger.described)."""
+    done = set(get_setting(conn, "ledger.described") or [])
+    todo = []
+    for r in conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND exp_id IS NULL ORDER BY id").fetchall():
+        cols = _desc_cols(r["section"])
+        data = json.loads(r["data_json"] or "{}")
+        if not cols or any(data.get(c) for c in cols):
+            continue
+        paras = [x[0] for x in conn.execute(
+            """SELECT MIN(c.text_clean) FROM chunks c WHERE c.text_hash IN (
+                   SELECT text_hash FROM item_sources WHERE item_id = ?
+                   UNION SELECT text_hash FROM experience_sources WHERE experience_id = ?)
+                 GROUP BY c.text_hash ORDER BY MIN(c.id)""", (r["id"], r["exp_id"] or -1)) if (x[0] or "").strip()]
+        if not paras:
+            continue
+        tag = f"{r['id']}:" + hashlib.sha256("\n".join(paras).encode()).hexdigest()[:10]
+        if tag in done:
+            continue
+        head = " | ".join(f"{k}: {v}" for k, v in data.items() if v)[:200]
+        text = f"R{r['id']} [{r['section']}] {head}\n채울 칸: {'·'.join(cols)}\n근거:\n" + "\n".join(
+            "- " + p.strip()[:PARA_CHARS].replace("\r", " ") for p in paras[:PARAS_PER_ROW])
+        todo.append({"id": r["id"], "tag": tag, "cols": cols, "text": text})
+    out, cur, size = [], [], 0
+    for t in todo:
+        if cur and size + len(t["text"]) > DESCRIBE_CHARS:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(t)
+        size += len(t["text"])
+    return out + ([cur] if cur else [])
+
+
+def describe_calls(conn) -> int:
+    return len(_describe_todo(conn))
+
+
+def describe(conn: sqlite3.Connection, provider=None) -> int:
+    """수상·교육·활동 줄의 설명 칸(내용·수상사유·본인역할·교육내용 …)이 비었으면 그 줄의 근거 문단을 보내
+    원문 설명을 옮긴다. 장부 AI 가 줄을 칸만 만들었거나 점검이 카드 요약으로 만든 줄을 채운다. 채운 줄 수."""
+    batches = _describe_todo(conn)
+    if not batches:
+        return 0
+    provider = provider or pick_provider(conn, "ledger")
+    done = set(get_setting(conn, "ledger.described") or [])
+    filled = 0
+    for batch in batches:
+        data = complete_json(conn, provider, "ledger_describe", DESCRIBE_VERSION,
+                             DESCRIBE.format(body="\n\n".join(t["text"] for t in batch)))
+        got = data if isinstance(data, dict) else {}
+        for t in batch:
+            fields = got.get(f"R{t['id']}")
+            if isinstance(fields, dict):
+                fields = {c: str(v).strip() for c, v in fields.items() if c in t["cols"] and str(v or "").strip()}
+                if fields:
+                    ledger_items.fill(conn, t["id"], fields)
+                    filled += 1
+            done.add(t["tag"])
+        set_setting(conn, "ledger.described", sorted(done))
+        conn.commit()
+    return filled
+
+
 def finish(conn: sqlite3.Connection, provider=None) -> dict:
     """장부 갱신 뒤 마무리: 「이력 아님」 문단을 두 번째로 보고(되돌린 문단은 장부 AI 가 다시 읽음) → 빠진 줄·겹친 카드 점검.
     입력이 같으면 AI 를 다시 부르지 않는다."""
@@ -192,11 +278,12 @@ def finish(conn: sqlite3.Connection, provider=None) -> dict:
     if out["back"]:
         update_ledger(conn, provider)
     out |= run(conn, provider)
+    out["described"] = describe(conn, provider)
     return out
 
 
 def pending_calls(conn) -> int:
-    return recheck_calls(conn) + calls(conn)
+    return recheck_calls(conn) + calls(conn) + describe_calls(conn)
 
 
 def _eid(v, ids: set[int]) -> int | None:
