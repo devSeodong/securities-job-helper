@@ -470,7 +470,20 @@ def _derived(sec: str, col: str, row: dict) -> str | None:
         return row.get("점수") or None   # OPIc·TOEIC Speaking 은 점수 칸에 등급(IH)을 적어 둔 경우
     if sec == "컴퓨터활용" and col == "구분":
         return _sw_kind(row.get("프로그램명") or "", row.get("_from") or "")
+    if col in ORG_ROLES:   # 주최·주관·수여기관은 같은 곳인 경우가 많고 자료엔 하나만 적혀 있기 쉽다
+        return next((row[c] for c in ORG_ROLES[col] if row.get(c)), None)
     return None
+
+
+# 기관 칸끼리 서로 대신하는 순서(같은 줄 안에서만). 교육기관·소속기관·수행기관처럼 뜻이 다른 칸은 넣지 않는다
+ORG_ROLES = {
+    "주최기관": ("주관기관", "수여기관", "운영기관"),
+    "주관기관": ("주최기관", "운영기관", "수여기관"),
+    "수여기관": ("주최기관", "주관기관"),
+    "운영기관": ("주관기관", "주최기관"),
+    "발급기관": ("시행기관", "수여기관"),
+    "시행기관": ("발급기관",),
+}
 
 
 # 컴퓨터활용 「구분」(OA·언어·그래픽·공학용·기타): 지원서는 이걸 먼저 골라야 프로그램명 칸이 켜지는 곳이 많다
