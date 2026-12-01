@@ -14,7 +14,10 @@
   </div>
 </div>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
-{% if p.changed_at %}<p class="toast toast--error">공고 내용이 {{ p.changed_at[:10] }}에 바뀌었어요. 요건 카드와 문항을 다시 확인해 주세요.</p>{% endif %}
+{% if p.changed_at %}<div class="catnote catnote--warn">
+  <p>공고 내용이 {{ p.changed_at[:10] }}에 바뀌었어요. 요건 카드와 문항을 한 번 확인해 주세요.</p>
+  <form method="post" action="/postings/{{ p.id }}/seen-change" data-nobusy><button class="btn btn--weak btn--sm" type="submit">확인했어요</button></form>
+</div>{% endif %}
 
 <div class="qlayout">
   <div>
@@ -128,7 +131,7 @@
       <div class="kv__row"><dt>마지막 확인</dt><dd>{{ (p.fetched_at or "")[:16].replace("T", " ") }}</dd></div>
       {% if p.exp_links %}<div class="kv__row"><dt>맞는 경험</dt><dd>{{ p.exp_links }}개</dd></div>{% endif %}
     </dl>
-    <form method="post" action="/postings/{{ p.id }}/delete" data-nobusy data-confirm-ok="지우기" data-confirm="이 공고를 지울까요? 이 공고에 쓴 자소서·검토·양식 작성 기록도 같이 지워져요."><button class="btn btn--ghost" type="submit">공고 지우기</button></form>
+    <form method="post" action="/postings/{{ p.id }}/delete" data-nobusy data-confirm-ok="지우기" data-confirm="이 공고를 지울까요? 이 공고에 쓴 자소서·검토·양식 작성 기록도 같이 지워져요."><button class="btn btn--danger btn--sm" type="submit">공고 지우기</button></form>
   </section>
   </div>
 </div>

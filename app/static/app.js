@@ -1,6 +1,14 @@
 // 모든 화면 공통: 오른쪽 아래 진행 칩과, 오래 걸리는 버튼의 「처리하는 중」 표시
 (() => {
-  const fmt = s => s == null ? "" : s < 60 ? `${Math.max(1, Math.round(s))}초` : `${Math.round(s / 60)}분`;
+  // 초 → 「42초」「9분 25초」「1시간 3분」
+  const fmt = s => {
+    if (s == null) return "";
+    s = Math.max(1, Math.round(s));
+    if (s < 60) return `${s}초`;
+    if (s < 3600) return `${Math.floor(s / 60)}분` + (s % 60 ? ` ${s % 60}초` : "");
+    const m = Math.floor(s % 3600 / 60);
+    return `${Math.floor(s / 3600)}시간` + (m ? ` ${m}분` : "");
+  };
 
   // 1) 폴더 읽기 · 경험 장부 · 뒤에서 도는 AI 작업. 오른쪽 아래 작은 칩 하나로 보여 주고, 누르면 자세히 펼친다.
   //    도는 동안 2초, 쉴 때 10초마다 묻는다.
@@ -26,7 +34,7 @@
         const one = jobs[0];
         const pct = j => j.total ? Math.round(100 * j.done / j.total) : null;
         const count = j => j.total ? ` ${j.done}/${j.total}` : "";
-        const eta = j => j.eta != null ? `약 ${fmt(j.eta)} 남음` : "";
+        const eta = j => j.eta != null ? `약 ${fmt(j.eta >= 60 ? Math.round(j.eta / 60) * 60 : j.eta)} 남음` : "";   // 어림이라 1분 넘으면 분까지만
         pill.innerHTML = `<span class="spinner spinner--dark"></span>`
           + (jobs.length === 1
              ? `<span>${esc(one.short || one.label)}${count(one)}</span>${eta(one) ? `<small>${eta(one)}</small>` : ""}`

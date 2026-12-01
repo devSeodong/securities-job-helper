@@ -65,3 +65,17 @@ def test_last_run_is_kept_and_shown(client, tmp_path, monkeypatch):
     assert when_text("2026-11-29T19:12:00", now) == "오늘 오후 7:12"
     assert when_text("2026-11-28T09:05:00", now) == "어제 오전 9:05"
     assert when_text("2026-11-20T00:05:00", now) == "11월 20일 오전 12:05"
+
+
+def test_resume_build_job_is_not_shown_twice_with_ledger(client, monkeypatch):
+    from app.services import jobs as bg
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": True, "done": 1, "total": 4, "started": time.time() - 5})
+    monkeypatch.setattr(bg, "visible", lambda: [{"key": "resume", "short": "장부 정리", "label": "장부", "hint": "",
+                                                 "started": time.time() - 5, "finished": None, "done": False}])
+    jobs = client.get("/progress").json()["jobs"]
+    assert [j["kind"] for j in jobs] == ["ledger"]
+
+
+def test_elapsed_reads_as_minutes():
+    from app.routes.pages import _took
+    assert (_took(42), _took(565), _took(600), _took(3720)) == ("42초", "9분 25초", "10분", "1시간 2분")

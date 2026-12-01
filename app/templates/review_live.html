@@ -57,14 +57,14 @@
   </section>
 
   <div>
+    <section class="card usage">
+      <div class="usage__row"><span class="usage__title">이 심사에 부른 AI {{ tip("심사위원이 읽고, 서로 반박하고, 고친 문장을 받을 때마다 AI를 한 번씩 불러요. 막대는 예상 횟수 중 얼마나 왔는지예요. 같은 글은 다시 부르지 않아요.") }}</span><strong><em id="calls">{{ v.result.calls or 0 }}</em> / 약 {{ (v.seats|length) + 6 }}번</strong></div>
+      <div class="bar"><i id="calls-bar" style="width: 0%"></i></div>
+    </section>
     <section class="card">
       <div class="card__head"><h2 class="card__title">쟁점 판세</h2></div>
       <p class="legend"><span class="dot dot--red"></span>지적 <span class="dot dot--blue"></span>반박</p>
       <ol class="score" id="score"><li class="muted" id="score-empty">혼자 심사가 끝나면 쟁점이 여기 모여요.</li></ol>
-    </section>
-    <section class="card usage">
-      <div class="usage__row"><span class="muted">지금까지 AI 사용 {{ tip("반박할 때는 해당 문장과 주장만 보내요. 같은 글은 다시 부르지 않아요.") }}</span><strong><em id="calls">{{ v.result.calls or 0 }}</em>번</strong></div>
-      <div class="bar"><i id="calls-bar" style="width: 0%"></i></div>
     </section>
   </div>
 </div>

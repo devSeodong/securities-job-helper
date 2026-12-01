@@ -101,6 +101,15 @@ def status(request: Request, pid: int, status: str = Form(...)):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/seen-change")
+def seen_change(request: Request, pid: int):
+    """「공고 내용이 바뀌었어요」를 확인했으면 알림을 내린다(다시 바뀌면 또 뜬다)."""
+    conn = request.app.state.db
+    conn.execute("UPDATE postings SET changed_at = NULL WHERE id = ?", (pid,))
+    conn.commit()
+    return RedirectResponse(f"/postings/{pid}", status_code=303)
+
+
 @router.post("/postings/{pid}/delete")
 def delete(request: Request, pid: int):
     store.remove(request.app.state.db, pid)

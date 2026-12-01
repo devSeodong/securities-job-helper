@@ -248,6 +248,15 @@ def _render(request: Request, path: str) -> HTMLResponse:
 
 
 
+def _took(sec: int) -> str:
+    """565 → 「9분 25초」, 3700 → 「1시간 1분」."""
+    if sec < 60:
+        return f"{max(1, sec)}초"
+    if sec < 3600:
+        return f"{sec // 60}분" + (f" {sec % 60}초" if sec % 60 else "")
+    return f"{sec // 3600}시간" + (f" {sec % 3600 // 60}분" if sec % 3600 // 60 else "")
+
+
 @router.get("/progress")
 def progress(request: Request) -> dict:
     """모든 화면 위 진행 막대가 2초마다 묻는다. 지금 도는 일과 몇 번째인지, 남은 시간 어림."""
@@ -277,8 +286,10 @@ def progress(request: Request) -> dict:
     for j in bg.visible():
         elapsed = round((j["finished"] or time.time()) - j["started"])
         if not j["done"]:
+            if j["key"] == "resume" and any(x["kind"] == "ledger" for x in jobs):
+                continue   # 「장부 새로 정리」는 장부 정리 줄(몇 번째/전체)로 이미 보이니 두 번 띄우지 않는다
             jobs.append({"kind": "job", "key": j["key"], "short": j["short"], "label": j["label"], "done": 0, "total": 0,
-                         "detail": f"{elapsed}초 지났어요" + (f" · {j['hint']}" if j["hint"] else ""),
+                         "detail": f"{_took(elapsed)} 지났어요" + (f" · {j['hint']}" if j["hint"] else ""),
                          "eta": None, "unit": ""})
         else:
             finished.append({"id": f"{j['key']}@{j['started']}", "key": j["key"], "ok": not j["error"], "text": j["error"] or j["message"] or "끝났어요."})
