@@ -618,3 +618,45 @@ def test_label_memory_does_not_fill_graduate_school_without_history(client):
             "options": ["본교", "분교"], "section": "대학원"}]
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 6, web.fields_from(raw), use_ai=False)}
     assert rows["g1"]["status"] == "none" and rows["g2"]["status"] == "none", rows
+
+
+def test_fill_steps_ends_with_a_blank_background_click(page, tmp_path):
+    """다 넣고 멈추기 전에 빈 바탕을 한 번 누른 것처럼: 마지막 칸은 놓이고(blur) 바탕 누름이 사이트에 간다. 버튼은 안 눌림."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<table><tr><th>성명</th><td><input name="nm"></td></tr></table>
+<button type="button" id="next" onclick="window.pressed = true">다음</button>
+<script>
+window.outside = 0; window.left = 0;
+document.addEventListener('click', (e) => { if (e.target === document.body) window.outside++; });
+document.querySelector('[name=nm]').addEventListener('blur', () => window.left++);
+</script></body></html>"""
+    fields = _open(page, tmp_path, html)
+    nm = next(f for f in fields if f["name"] == "nm")
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", [{"sjh": nm["sjh"], "value": "홍길동"}])
+    assert res[nm["sjh"]] == "ok"
+    assert page.evaluate("() => window.outside") == 1
+    assert page.evaluate("() => window.left") >= 1
+    assert page.evaluate("() => document.activeElement === document.body")
+    assert not page.evaluate("() => window.pressed")
+
+
+def test_off_field_turned_on_by_a_background_click_is_filled(page, tmp_path):
+    """recruiter 만점기준: 앞 칸(평점)을 넣고 칸 밖(바탕)을 눌러야 켜진다. 꺼진 칸을 만나면 바탕을 한 번 눌러 보고 이어 채운다."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<h3>대학교</h3>
+<div><label>평점</label><input name="college[0].score" type="number"></div>
+<div><label>졸업구분</label><label><input type="radio" name="gt" value="1">졸업</label><label><input type="radio" name="gt" value="2">재학</label></div>
+<div><label>만점기준</label><select name="college[0].perfectScore" disabled><option value="">만점기준</option><option>4.5</option></select></div>
+<script>
+document.addEventListener('click', (e) => {
+  if (e.target === document.body && document.querySelector('[name="college[0].score"]').value)
+    document.querySelector('[name="college[0].perfectScore"]').disabled = false;
+});
+</script></body></html>"""
+    fields = _open(page, tmp_path, html)
+    by = {f["name"]: f for f in fields}
+    items = [{"sjh": by["college[0].score"]["sjh"], "value": "3.5"},
+             {"sjh": by["college[0].perfectScore"]["sjh"], "value": "4.5"}]
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
+    assert set(res.values()) == {"ok"}, res
+    assert page.evaluate("() => document.getElementsByName('college[0].perfectScore')[0].value") == "4.5"

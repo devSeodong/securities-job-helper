@@ -424,6 +424,8 @@ S.fillSteps = async (items, stop) => {
     const search = el.getAttribute("data-sjh-search");
     const isOff = () => el.disabled || (search === "1" && offBtn(searchBtn(el)));
     if (isOff() && changed) await until(() => !isOff(), 1500);   // 바로 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
+    // 칸 밖(바탕)을 눌러야 앞 칸 값을 확인하고 뒤 칸을 켜는 화면(학교·평점 → 만점기준)이 있다: 바탕을 한 번 누르고 잠깐 본다
+    if (isOff()) { settle(); await until(() => !isOff(), 800); }
     if (isOff()) {
       // 아직 꺼져 있음: 켜는 구분 칸이 앞에 있으면 기다릴 칸(off), 없으면 직접 할 칸(dead). 화면은 그쪽으로 옮기지 않는다
       const gate = controller(el);
@@ -444,6 +446,7 @@ S.fillSteps = async (items, stop) => {
     else if (res[it.sjh] === "ok" && search) changed = true;   // 학교를 고르면 소재지 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
+  settle();   // 다 넣고 멈추기 전에 빈 바탕을 한 번 누른 것처럼: 마지막 칸 확인·열린 목록 닫기를 사이트가 그때 한다
   return res;
 };
 
@@ -461,6 +464,18 @@ const setVal = (el, v) => {
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
 };
+// 빈 바탕 한 번 누르기: 커서가 있던 칸을 놓고(blur·focusout), 페이지 바탕(body)에 누름 신호만 보낸다.
+// 바탕에는 버튼·링크가 없어서 무엇을 누르거나 내지 않는다. 사이트가 「칸 밖을 누르면」 값을 확인하는 화면이 많다
+const settle = () => {
+  const a = document.activeElement;
+  if (a && a !== document.body && typeof a.blur === "function") a.blur();
+  const x = 2, y = Math.max(2, window.innerHeight - 2);
+  for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    const E = t.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
+    document.body.dispatchEvent(new E(t, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
+  }
+};
+S.settle = settle;
 const POP = "[role=dialog],[aria-modal=true],.modal,.popup,.layer,[class*=modal],[class*=popup],[class*=Popup],[class*=layer],[class*=dialog]";
 
 S.pick = async (sjh, query) => {
