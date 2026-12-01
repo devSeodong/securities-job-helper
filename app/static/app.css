@@ -1312,3 +1312,9 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   padding: 7px 10px; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; }
 .side__ledbtn:hover { opacity: .9; }
 .side__led { display: flex; align-items: center; gap: 6px; color: var(--t-gray700); }
+
+/* 이력서 항목 줄 끝 표시(경험 보기·고침·빈 칸): 잘리지 않게 넓히고 링크 밑줄은 뺀다 */
+.rtable__head, .rtable__row > summary, .rtable__line { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) 220px; }
+.rtable__row > summary .rtable__tags { overflow: visible; white-space: nowrap; }
+.rtable__tags .chip { white-space: nowrap; text-decoration: none; }
+.rtable__tags a.chip:hover { background: var(--t-gray200, var(--t-gray100)); color: var(--t-gray900); }
