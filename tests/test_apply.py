@@ -861,3 +861,14 @@ def test_more_rows_and_public_issuer(client):
     assert by["r"]["status"] == "ask"
     assert web.more_rows(db, rows) == [{"prefix": "license", "sjh": "r", "add": 1, "section": "자격증"}]
     assert not any("010" in p for p in llm.prompts)
+
+
+def test_starred_labels_are_required(page, tmp_path):
+    """「* 발급기관」처럼 별표나 required 표시가 붙은 이름표의 칸은 필수로 읽는다(남은 빈 칸을 셀 때 필수로 알려 줌)."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="row"><label class="title"><span class="required">*</span> 발급기관</label><input name="a" title="발급기관"></div>
+<div class="row"><label class="title">★ 취득일</label><input name="b"></div>
+<div class="row"><label class="title">등록번호</label><input name="c"></div>
+</body></html>"""
+    by = {f["name"]: f for f in _open(page, tmp_path, html)}
+    assert by["a"]["required"] and by["b"]["required"] and not by["c"]["required"]

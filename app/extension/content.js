@@ -96,6 +96,20 @@ S.scan = (base) => {
   // 칸이 속한 묶음 이름. 「고등학교 > 재학기간」처럼 큰 제목까지 이어 붙인다(고등학교·대학교 칸을 가르려고)
   const H = "h1,h2,h3,h4,h5,h6,legend,caption";
   const level = (h) => (/^H(\d)$/.exec(h.tagName) || [0, 7])[1] * 1;
+  // 필수 칸 표시: 칸 가까운 이름표가 「*」「★」로 시작·끝나거나 required·essential 같은 표시 요소를 품음
+  const STAR = "[class*=required],[class*=essential],[class*=necessary],[class*=must],[class*=Required],[class*=Essential]";
+  const starred = (el) => {
+    let p = el.parentElement;
+    for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+      // 이 칸 앞에 오는 이름표 중 가장 가까운 것(같은 덩어리의 다른 칸 이름표를 보지 않게)
+      const ls = [...p.querySelectorAll("label, th, dt, .title, .label")]
+        .filter((x) => x.contains(el) || (x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+      const l = ls[ls.length - 1];
+      if (l && !l.contains(el) && (/^\s*[*★]|[*★]\s*$/.test(l.innerText || "") || l.querySelector(STAR) || l.matches(STAR))) return true;
+      if (l && l.contains(el) && /^\s*[*★]/.test(l.innerText || "")) return true;
+    }
+    return false;
+  };
   // 제목 옆에 붙은 안내(<span class="guide">24.12.06 이후 점수만 인정</span>)는 묶음 이름이 아니다
   const head = (h) => {
     if (![...h.querySelectorAll("*")].some((e) => NOTE.test(e.className || ""))) return txt(h.innerText);
@@ -161,7 +175,7 @@ S.scan = (base) => {
       label: (type === "radio" || many ? around(el) : (own(el) || around(el))).slice(0, 300),
       ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
       section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
-      required: !!el.required || el.getAttribute("aria-required") === "true",
+      required: !!el.required || el.getAttribute("aria-required") === "true" || starred(el),
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
       options: [], off: !!el.disabled,
     };

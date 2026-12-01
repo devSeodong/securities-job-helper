@@ -283,7 +283,7 @@ async function run(i) {
     st.guiding = false;
     await call_all("clear").catch(() => {});
     await api("/ext/filled", { pid: st.pid }).catch(() => {});
-    return say("여기까지 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
+    return finish(true);
   }
   const s = st.steps[i];
   if (s.who === "wait") {
@@ -353,7 +353,32 @@ async function fill_all() {
   for (const r of offs) st.steps.push({ who: "me", rows: [{ ...r, status: "ask", why: PICK.off(r.value) }] });
   draw();
   await api("/ext/filled", { pid: st.pid }).catch(() => {});
-  say(`${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요. 창에서 직접 확인해 주세요.` : "") + " 주황색 칸은 직접 해 주세요.");
+  return finish(false, `${ok}칸을 넣었어요.` + (miss ? ` ${miss}칸은 넣지 못했어요.` : ""));
+}
+
+// 다 넣은 뒤 화면을 한 번 더 읽어 아직 빈 칸을 센다. 앞 칸을 골라야 켜지던 칸(활용수준·사용기간)이 이제 켜졌으면
+// 앱이 넣을 값이 있는 칸은 이어서 넣고(두 번까지), 값이 없는 칸은 「직접」으로 짚는다. 다 된 것처럼 끝내지 않는다
+async function finish(guide, done = "") {
+  st.round = (st.round || 0) + 1;
+  await new Promise((ok) => setTimeout(ok, 800));
+  let j;
+  try { j = await scan_plan(); } catch (e) { st.round = 0; return say(done + " 화면을 다시 읽지 못했어요. 「이 화면 읽기」를 눌러 빈 칸을 확인해 주세요."); }
+  build();
+  const count = (w) => st.steps.filter((s) => s.who === w).reduce((a, s) => a + s.rows.length, 0);
+  if (count("app") && st.round <= 2 && !st.final) {
+    say(`새로 켜진 칸 ${count("app")}개를 이어서 넣을게요.`);
+    if (guide) { st.guiding = true; return run(0); }
+    return fill_all();
+  }
+  st.round = 0;
+  const me = st.steps.filter((s) => s.who === "me").flatMap((s) => s.rows);
+  const need = me.filter((r) => r.required).length;
+  if (!me.length) return say((done ? done + " " : "") + "빈 칸 없이 다 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
+  say((done ? done + " " : "") + `아직 빈 칸이 ${me.length}개 있어요${need ? `(필수 ${need}개)` : ""}. 주황색으로 짚은 칸을 직접 채워 주세요.`);
+  if (st.final) return;   // 빈 칸을 한 번 짚어 줬으면 다시 돌지 않는다(넘긴 칸은 그대로 남겨 둠)
+  st.final = true;
+  const first = st.steps.findIndex((s) => s.who === "me");
+  if (first >= 0) { st.guiding = true; run(first); }
 }
 
 function essays() {   // 가져온 자소서 문항을 앱 공고 화면에서 본다
@@ -412,8 +437,8 @@ async function save() {
 
 // ---------------------------------------------------------------- 버튼
 $("read").onclick = () => read();
-$("go").onclick = () => { st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
-$("all").onclick = () => fill_all();
+$("go").onclick = () => { st.round = 0; st.final = false; st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
+$("all").onclick = () => { st.round = 0; st.final = false; fill_all(); };
 $("essays").onclick = () => essays();
 $("save").onclick = () => save();
 $("retry").onclick = () => hello();
