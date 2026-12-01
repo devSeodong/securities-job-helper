@@ -223,6 +223,11 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             row.update(status="filled", why="이미 적혀 있어요")
             rows.append(row)
             continue
+        if POST_RE.search(f.search or ""):
+            # 우편번호 창(주소 검색)은 사이트마다 다른 바깥 창이라 앱이 고르지 않는다. 본인이 골라 주면 상세 주소는 앱이 넣는다
+            row.update(status="ask", why=f"「{f.search}」를 눌러 주소를 골라 주세요")
+            rows.append(row)
+            continue
         if f.kind != "essay" and PLEDGE_RE.search(f.label or ""):
             # 서약·동의(「…없음을 서약합니다」 예/아니오)는 본인이 읽고 고른다. 전에 고른 값이 있어도 넣지 않는다
             row.update(status="ask", why="내용을 읽고 직접 골라 주세요")
@@ -294,6 +299,7 @@ def remember(conn, label: str, value: str) -> None:
     set_setting(conn, ANSWERS, answers)
 
 
+POST_RE = re.compile(r"우편\s*번호|zip|post\s*code", re.I)
 PLEDGE_RE = re.compile(r"서약|동의\s*(합니다|하십니까|여부)|사실과\s*(다름|다를)|확인\s*하였|허위", re.I)
 CONSENT_RE = re.compile(r"동의|약관|개인\s*정보|수집|이용|제3자|privacy|agree", re.I)
 CONTACT_KEYS = ("name", "phone", "email", "birth")

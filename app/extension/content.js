@@ -7,7 +7,7 @@ const S = (window.__sjh = {});
 const BLUE = "#3182f6", ORANGE = "#ff8a00";
 
 // 검색 버튼: 칸 가까이(같은 부모~2단계 위)에 「검색·찾기·조회」 글이 있는 버튼
-const SEARCH_RE = /검색|찾기|조회|search|find/i;
+const SEARCH_RE = /검색|찾기|조회|우편\s*번호|search|find|zip|post\s*code/i;   // 우편번호 버튼으로 고르는 주소 칸도
 const btnText = (b) => ((b.innerText || b.value || b.title || b.getAttribute("aria-label") || "") + "").replace(/\s+/g, " ").trim();
 const searchBtn = (el) => {
   let node = el.parentElement;

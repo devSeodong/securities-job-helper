@@ -557,6 +557,7 @@ QUESTIONS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
  <div class="wrapGuide"><div class="guide">현재 실제로 거주하는 주소를 입력하여 주세요</div></div>
  <div class="row"><label class="span">현주소</label>
   <div class="span"><div class="row"><div class="span"><button type="button">우편번호</button><input type="hidden" name="currentAddress.zipCode"></div></div>
+   <div class="row"><div class="span"><input name="currentAddress.address" title="주소" readonly></div></div>
    <div class="row"><div class="span"><input name="currentAddress.detailAddress" title="상세 주소"></div></div></div></div></div>
 <div class="subject"><h2>장애여부</h2>
  <div class="wrapGuide"><div class="guide hasTitle">취업보호 법령에 의거 우대합니다.</div></div>
@@ -568,12 +569,15 @@ QUESTIONS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 </body></html>"""
 
 
-def test_recruiter_question_rows_are_named_by_the_question(page, tmp_path):
+def test_recruiter_question_rows_are_named_by_the_question(client, page, tmp_path):
     """recruiter.co.kr 추가질문·장애여부: 질문 문장이 이름표, 「답변을 선택하세요」·「-----」 같은 안내 글은 이름표가 아니다.
     고른 답을 보여 주는 이름 없는 체크(글 숨김)는 칸이 아니고, 접힌 목록의 보기는 질문 한 칸이다."""
     fields = _open(page, tmp_path, QUESTIONS)
     by = {f["name"]: f for f in fields}
-    assert len(fields) == 6, [f["label"] for f in fields]
+    assert len(fields) == 7, [f["label"] for f in fields]
+    assert by["currentAddress.address"]["search"] == "우편번호"          # 우편번호 버튼으로 고르는 칸
+    plan = {r["f"]["name"]: r for r in web.plan(client.app.state.db, 1, web.fields_from(fields), use_ai=False)}
+    assert plan["currentAddress.address"]["status"] == "ask" and "우편번호" in plan["currentAddress.address"]["why"]
     assert by["currentAddress.detailAddress"]["label"] == "상세 주소"
     assert by["applySector[0].depth0"]["label"] == "직무"
     assert by["additionalInfo[0].selectedItem"]["label"].startswith("입사지원을 선택한 가장 주요한 이유")
