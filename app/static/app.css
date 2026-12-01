@@ -813,7 +813,7 @@ input.input--sm[type=number] { width: 90px; }
 .qcount { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--t-orange-ink); background: var(--t-orange-weak); border-radius: 999px; padding: 2px 8px; }
 .xcard.is-later { opacity: .6; }
 .qessay { margin-bottom: 16px; }
-.qform { display: flex; flex-direction: column; gap: 10px; max-width: 920px; }
+.qform { display: flex; flex-direction: column; gap: 10px; }
 .qform .card + .card { margin-top: 0; }
 .qitem { padding: 18px 22px; display: flex; flex-direction: column; gap: 8px; }
 .qitem__head { display: flex; align-items: center; gap: 10px; }
@@ -1290,3 +1290,21 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .faces li { font-size: 15px; }
 .faces a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--t-gray300, #ccc); }
 .faces b { font-weight: 600; margin-right: 4px; }
+
+/* 화면 여백 다듬기 (2026-12-01) */
+.btn--danger { background: transparent; color: var(--t-red); box-shadow: inset 0 0 0 1px var(--t-line2); }
+.btn--danger:hover { background: var(--t-red-weak); }
+.catnote--warn { background: var(--t-orange-weak); margin: 0 0 20px; }
+.qlayout--empty > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 20px; }
+.rcard__pane { padding-top: 14px; }
+.rcard__meta { margin: 0 0 12px; }
+.usage__title { font-size: 15px; font-weight: 600; color: var(--t-gray900); }
+.qlayout > div > .usage + .card { margin-top: 0; }
+.lsection__head + .xgrid--jobs { margin-top: 16px; }
+.addway { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 0; border-top: 1px solid var(--t-line); }
+.addway:first-of-type { border-top: 0; padding-top: 4px; }
+.addway strong { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.addway .memo { width: 100%; margin: 4px 0 0; }
+.addway small { color: var(--t-gray600); font-size: 13px; line-height: 1.5; }
+.addway .memo { width: 100%; }
+.addway__no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--t-gray100); font-size: 12px; font-weight: 700; color: var(--t-gray700); }

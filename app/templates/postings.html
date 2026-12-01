@@ -37,13 +37,6 @@
     <span class="btn btn--weak btn--sm">방법 보기</span>
   </a>
 </section>
-{% else %}
-<a class="card fdcard" href="/postings/found">
-  {% if found.set %}<span class="fdcard__n">{{ found.n }}</span>
-  <span class="fdcard__body"><strong>{{ "새로 찾은 공고가 있어요" if found.n else "새로 찾은 공고는 아직 없어요" }}</strong><small>사람인·증권사 채용 페이지를 하루 1번 확인해요</small></span>
-  {% else %}<span class="fdcard__body"><strong>공고 자동으로 모으기</strong><small>사람인 access-key 나 증권사 채용 페이지를 넣으면 하루 1번 새 공고를 찾아 줘요</small></span>{% endif %}
-  <span class="btn btn--weak btn--sm">{{ "보기" if found.set else "설정하기" }}</span>
-</a>
 {% endif %}
 
 <div class="qlayout{% if not v.postings %} qlayout--empty{% endif %}">
@@ -71,20 +64,28 @@
   </section>
   {% endif %}
 
-  <section class="card" id="add">
-    <div class="card__head"><h2 class="card__title">공고 넣기 {{ tip("이미지로만 된 공고는 글자 인식으로 읽어요. 같은 공고를 두 번 넣으면 하나로 묶어요.") }}</h2></div>
-    <form method="post" action="/postings" class="memo">
-      <label class="stat__label" for="url">공고 주소</label>
-      <input class="input" id="url" name="url" type="url" placeholder="https://">
-      <label class="stat__label" for="text">또는 공고 본문 붙여 넣기</label>
-      <textarea class="input textarea" id="text" name="text" rows="6" placeholder="로그인해야 보이는 공고는 본문을 복사해서 붙여 넣어 주세요."></textarea>
-      <div class="actions"><button class="btn btn--primary" type="submit">요건 카드 만들기</button></div>
-    </form>
+  <div>
+  <section class="card addways" id="add">
+    <div class="card__head"><h2 class="card__title">공고 넣기</h2></div>
+    <div class="addway" id="from-browser">
+      <strong><span class="addway__no">1</span>크롬에서 보고 있는 공고 저장 {{ tip("크롬에서 공고를 열고 확장 옆 패널의 「공고 저장」을 누르면 돼요. 로그인해야 보이는 공고도 되고, 「지원하기」 뒤 자소서 문항 화면에서 한 번 더 누르면 문항도 더해져요.") }}</strong>
+      <small>가장 편한 방법이에요. 공고 화면에서 확장 패널의 「공고 저장」을 눌러요.</small>
+      <a class="btn btn--weak btn--sm" href="/settings#extension">크롬 확장 깔기·쓰는 법</a>
+    </div>
+    <div class="addway">
+      <strong><span class="addway__no">2</span>주소나 본문으로 넣기 {{ tip("이미지로만 된 공고는 글자 인식으로 읽어요. 같은 공고를 두 번 넣으면 하나로 묶어요.") }}</strong>
+      <form method="post" action="/postings" class="memo">
+        <input class="input" id="url" name="url" type="url" placeholder="공고 주소 https://" aria-label="공고 주소">
+        <textarea class="input textarea" id="text" name="text" rows="4" placeholder="또는 공고 본문 붙여 넣기 (로그인해야 보이는 공고)" aria-label="공고 본문"></textarea>
+        <div class="actions"><button class="btn btn--primary btn--sm" type="submit">요건 카드 만들기</button></div>
+      </form>
+    </div>
+    <div class="addway">
+      <strong><span class="addway__no">3</span>자동으로 모으기</strong>
+      <small>{% if found.set %}사람인·채용 페이지를 하루 1번 확인해요.{% if found.n %} 새로 찾은 공고 {{ found.n }}개가 있어요.{% endif %}{% else %}사람인 access-key 나 채용 페이지를 넣으면 하루 1번 새 공고를 찾아 줘요.{% endif %}</small>
+      <a class="btn btn--weak btn--sm" href="/postings/found">{{ ("찾은 공고 " ~ found.n ~ "개 보기") if found.n else ("찾은 공고 보기" if found.set else "설정하기") }}</a>
+    </div>
   </section>
-
-  <section class="card" id="from-browser">
-    <div class="card__head"><h2 class="card__title">보고 있는 공고 저장하기 {{ tip("크롬에서 공고를 열고 확장 옆 패널의 「공고 저장」을 누르면 돼요. 로그인해야 보이는 공고도 돼요.") }}</h2></div>
-    <div class="actions"><a class="btn btn--weak" href="/settings#extension">크롬 확장 깔기·쓰는 법</a></div>
-  </section>
+  </div>
 </div>
 {% endblock %}
