@@ -199,7 +199,7 @@ def mark(conn: sqlite3.Connection, qid: int, status: str) -> None:
     now = datetime.now().isoformat(timespec="seconds")
     if q["origin"] == "essay":
         if status == "unknown":
-            conn.execute("UPDATE essay_gaps SET status = 'unknown' WHERE id = ?", (q["origin_id"],))
+            conn.execute("UPDATE essay_gaps SET status = 'unknown', done_version = (SELECT COALESCE(MAX(version), 0) FROM essay_answers WHERE essay_question_id = essay_gaps.essay_question_id) WHERE id = ?", (q["origin_id"],))
     elif status == "unknown":
         _close_missing(conn, q["origin_id"], q["missing"])
         _rebuild_card(conn, q["origin_id"])
@@ -222,7 +222,7 @@ def _answer_essay(conn, q, clean: str) -> int:
         conn.execute(f"UPDATE experiences SET {field} = ?, updated_at = ? WHERE id = ?",
                      (f"{old}\n{add}" if old else add, now, g["experience_id"]))
         _rebuild_card(conn, g["experience_id"])
-    conn.execute("UPDATE essay_gaps SET status = 'answered', answer = ? WHERE id = ?", (clean, g["id"]))
+    conn.execute("UPDATE essay_gaps SET status = 'answered', answer = ?, done_version = (SELECT COALESCE(MAX(version), 0) FROM essay_answers WHERE essay_question_id = essay_gaps.essay_question_id) WHERE id = ?", (clean, g["id"]))
     conn.execute("UPDATE questions SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?", (clean, now, q["id"]))
     conn.commit()
     return g["experience_id"] or 0

@@ -137,9 +137,10 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
         """SELECT g.*, qq.id AS question_id, qq.status AS q_status, e.title AS exp_title FROM essay_gaps g
            LEFT JOIN questions qq ON qq.origin = 'essay' AND qq.origin_id = g.id
            LEFT JOIN experiences e ON e.id = g.experience_id WHERE g.essay_question_id = ? ORDER BY g.id""", (qid,))]
-    from app.services.postings.draft import gap_status
+    from app.services.postings.draft import gap_status, gaps_split
+    gaps, gaps_done = gaps_split(conn, qid, gaps, current["version"] if current else 0)
     return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
-            "gaps": gaps, "gap_status": gap_status(conn, qid),
+            "gaps": gaps, "gaps_done": gaps_done, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
             "rules": (rl := rules.get_rules(conn, pid)),
             "violations": rules.violations(rl, current["text"]) if current else []}

@@ -91,12 +91,16 @@ def test_draft_gaps_flags_and_questions(db, posting):
     assert db.execute("SELECT metrics FROM experiences WHERE id = 1").fetchone()[0] == "40명"   # 카드에도 저장
     st = draft.gap_status(db, q2)
     assert st == {"open": 0, "total": 2, "answered_since": 2}
+    v = essays.editor(db, pid, q2)
+    assert len(v["gaps"]) == 2 and v["gaps_done"] == []          # 답한 버전 그대로면 아직 보인다
 
     r = draft.write_draft(db, pid, q2, llm)
     assert r["version"] == 2 and r["gaps"] == 0
     assert "40명" in essays.versions(db, q2)[0]["text"]
     assert "답: 모름" in llm.prompts[-1]
     assert draft.gap_status(db, q2)["answered_since"] == 0
+    v = essays.editor(db, pid, q2)
+    assert v["gaps"] == [] and len(v["gaps_done"]) == 2           # 버전이 바뀌면 답한·모름 질문은 접는다
     # 같은 자료면 AI 를 다시 부르지 않는다
     n = len(llm.prompts)
     assert draft.write_draft(db, pid, q2, llm)["new"] is False and len(llm.prompts) == n
