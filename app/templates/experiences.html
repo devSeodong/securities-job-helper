@@ -23,7 +23,7 @@
 </div>
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
-{% from "_ledger.html" import ledger_note with context %}{{ ledger_note(ledger_state(request)) }}
+{% set led = ledger_state(request) %}{% from "_ledger.html" import ledger_note with context %}{{ ledger_note(led) }}
 
 {% if exps %}
 {% set todo_n = exps|selectattr("missing")|list|length %}
@@ -42,14 +42,14 @@
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
     {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험 이름·키워드로 찾기") }}{% endif %}
   </div>
-  {% if undigested and not uncategorized %}
+  {% if undigested and not uncategorized and not led.stale and not led.busy %}{# 알림은 한 번에 하나: 장부 정리가 먼저 #}
   <div class="catnote">
     <p>카드 {{ undigested }}개는 같은 내용이 겹쳐 쌓여 있을 수 있어요. AI가 상황·역할·한 일·결과를 짧게 정리해 두면 상세 화면이 한눈에 보여요.</p>
     {% if busy("digest") %}<span class="btn btn--weak btn--sm is-busy" data-job="digest" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
-    {% else %}<form method="post" action="/experiences/digest"><button class="btn btn--primary btn--sm" type="submit">AI로 모두 정리</button></form>{% endif %}
+    {% else %}<form method="post" action="/experiences/digest"><button class="btn btn--primary btn--sm" type="submit">한눈에 요약 만들기</button></form>{% endif %}
   </div>
   {% endif %}
-  {% if uncategorized %}
+  {% if uncategorized and not led.stale and not led.busy %}
   <div class="catnote">
     <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
     <form method="post" action="/experiences/categorize"><button class="btn btn--primary btn--sm" type="submit">장부 묶음대로 나누기</button></form>

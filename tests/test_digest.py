@@ -65,7 +65,7 @@ def test_detail_page(client, monkeypatch):
     assert "문서 검사 모듈 개발" in r.text and "-56%" in r.text and "병렬 호출로 바꿈" in r.text
     assert "AI로 한눈에 정리" not in r.text
     r = client.get("/experiences")
-    assert "AI로 모두 정리" not in r.text
+    assert "한눈에 요약 만들기" not in r.text
 
 
 def test_list_row_is_short():

@@ -344,10 +344,11 @@ def _cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def stale(conn: sqlite3.Connection) -> bool:
-    """장부를 새 방식으로 다시 읽어야 하거나 아직 안 읽은 문단이 있으면 True."""
+    """장부를 새 방식으로 다시 읽어야 하거나 아직 안 읽은 문단이 있으면 True.
+    점검(빠진 줄·겹친 카드)만 남은 것은 넣지 않는다: 질문에 답해 카드가 조금만 바뀌어도 점검 입력이 바뀌어서
+    알림이 늘 떠 있게 된다. 점검은 다음 장부 정리 때 같이 돈다."""
     from app.services.ledger import update as ledger
-    from app.services.ledger import audit
-    return not built(conn) or bool(ledger.pending_paragraphs(conn)) or bool(audit.pending_calls(conn))
+    return not built(conn) or bool(ledger.pending_paragraphs(conn))
 
 
 def built(conn: sqlite3.Connection) -> bool:
@@ -415,6 +416,9 @@ def run(conn: sqlite3.Connection, provider=None):
     ledger_items.sync_categories(conn)
     if not ledger.pending_paragraphs(conn):
         set_setting(conn, "ledger.version", LEDGER_VERSION)
+        from app.services.ledger import audit
+        if get_setting(conn, "ledger.audit"):   # 점검이 돈 뒤 묶음 정리로 바뀐 카드 줄 때문에 점검을 또 부르지 않게
+            set_setting(conn, "ledger.audit", audit.input_hash(conn))
     conn.commit()
     return s, a
 

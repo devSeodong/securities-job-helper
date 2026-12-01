@@ -61,3 +61,23 @@ def test_same_cert_under_two_names_is_listed_once(db):
     db.commit()
     names = [c["name"] for c in credentials.all_items(db)["certs"]]
     assert sorted(names) == ["ADsP(데이터분석 준전문가)", "SQLD(SQL 개발자)", "정보처리기사"]
+
+
+def test_one_note_at_a_time_and_audit_alone_is_not_stale(client, tmp_path, monkeypatch):
+    """알림은 한 번에 하나(장부 정리 먼저). 점검만 남은 것으로는 알림을 띄우지 않는다."""
+    from app.services.ledger import audit
+    client.post("/materials/folder", data={"folder": str(setup_folder(tmp_path))})
+    monkeypatch.setattr(ledger_update, "pick_provider", lambda conn, purpose: FakeLLM())
+    monkeypatch.setattr(audit, "pick_provider", lambda conn, purpose: FakeLLM())
+    client.post("/resume/build")
+    db = client.app.state.db
+    db.execute("UPDATE experiences SET role = role || ' 보충' WHERE id = (SELECT MIN(id) FROM experiences)")   # 질문에 답해 카드가 바뀜
+    db.commit()
+    assert not resume.stale(db)
+    html = client.get("/experiences").text
+    assert "장부 점검만" not in html and 'class="side__ledbtn"' not in html
+
+    db.execute("DELETE FROM para_verdicts WHERE text_hash = (SELECT MIN(text_hash) FROM chunks)")   # 새 문단이 생김
+    db.commit()
+    html = client.get("/experiences").text
+    assert "아직 장부에 안 넣은 자료 문단이" in html and "한눈에 요약 만들기" not in html and "장부 묶음대로 나누기" not in html
