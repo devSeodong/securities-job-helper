@@ -391,6 +391,14 @@ def calls(conn: sqlite3.Connection) -> int:
     return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0   # 이력서 정리·경험 정리 두 번 읽는다
 
 
+def rebuild_calls(conn: sqlite3.Connection) -> int:
+    """「처음부터 다시 읽기」가 부를 AI 횟수 어림: 모든 문단을 이력서 정리·경험 정리 두 번 읽는다."""
+    from app.services.ledger import update as ledger
+    total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
+                         "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
+    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
+
+
 def run(conn: sqlite3.Connection, provider=None):
     """장부 정리 한 번: 새 방식이 처음이면 판정을 지우고 → 안 읽은 문단 → 다 읽었으면 점검 → 묶음 정리.
     「장부 새로 정리」 버튼과 폴더 감시가 같이 쓴다. (update_ledger 요약, 점검 요약)을 돌려준다."""
@@ -420,6 +428,13 @@ def run(conn: sqlite3.Connection, provider=None):
         if get_setting(conn, "ledger.audit"):   # 점검이 돈 뒤 묶음 정리로 바뀐 카드 줄 때문에 점검을 또 부르지 않게
             set_setting(conn, "ledger.audit", audit.input_hash(conn))
     conn.commit()
+    if not ledger.pending_paragraphs(conn):   # 바뀐 카드만 「한눈에」 요약(가벼운 모델). 따로 누르는 버튼을 두지 않는다
+        from app.services.ledger import digest
+        try:
+            a["digested"] = digest.make(conn, provider=provider)
+        except Exception:   # 요약이 안 돼도 장부는 그대로. 상세 화면은 칸을 줄로 나눠 보여 준다
+            log.exception("한눈에 요약 실패")
+            conn.rollback()
     return s, a
 
 

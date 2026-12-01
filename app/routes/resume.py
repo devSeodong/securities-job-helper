@@ -22,7 +22,7 @@ def resume_page(request: Request):
         resume.refresh_auto(conn)
         left = resume.adopt_answers(conn)
         from app.services.ledger import items as ledger_items
-        if ledger_items.dedupe(conn):
+        if ledger_items.dedupe(conn) + ledger_items.hide_nameless(conn):
             conn.commit()
     except sqlite3.OperationalError:   # 뒤에서 다른 작업이 쓰는 중이면 지난 값으로 보여 준다
         conn.rollback()
@@ -58,12 +58,13 @@ async def build(request: Request):
 
 
 @router.post("/resume/rebuild")
-def rebuild(request: Request):
+async def rebuild(request: Request):
     """처음부터 다시: 모든 문단을 새로 읽는다. 경험 카드와 내가 고친 줄은 그대로."""
     from app.services import jobs as bg
     bg.start_for(request, "resume", "AI가 자료를 처음부터 다시 읽어 장부를 정리하고 있어요", resume.rebuild,
                  hint="자료 양에 따라 몇 분에서 수십 분 걸려요", short="장부 정리하는 중")
-    return RedirectResponse("/resume", status_code=303)
+    form = await request.form()
+    return RedirectResponse(back_to(str(form.get("next") or ""), "/resume"), status_code=303)
 
 
 @router.post("/resume/save")

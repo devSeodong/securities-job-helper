@@ -75,9 +75,79 @@ def test_one_note_at_a_time_and_audit_alone_is_not_stale(client, tmp_path, monke
     db.commit()
     assert not resume.stale(db)
     html = client.get("/experiences").text
-    assert "장부 점검만" not in html and 'class="side__ledbtn"' not in html
+    assert "장부 점검만 남았어요" not in html and 'class="side__ledbtn side__ledbtn--idle"' in html and "새 자료 없음" in html   # 버튼은 늘 있다
 
     db.execute("DELETE FROM para_verdicts WHERE text_hash = (SELECT MIN(text_hash) FROM chunks)")   # 새 문단이 생김
     db.commit()
     html = client.get("/experiences").text
     assert "아직 장부에 안 넣은 자료 문단이" in html and "한눈에 요약 만들기" not in html and "장부 묶음대로 나누기" not in html
+
+
+def test_org_is_shown_and_filterable(client, db):
+    import json
+    from app.services.ledger.items import org_of
+    a = db.execute("INSERT INTO experiences (title, role) VALUES ('문서 AI 플랫폼 개발', '백엔드')").lastrowid
+    b = db.execute("INSERT INTO experiences (title, role) VALUES ('상담 시스템 구축', '프론트')").lastrowid
+    c = db.execute("INSERT INTO experiences (title, role) VALUES ('혼자 만든 앱', '전부')").lastrowid
+    sec = next(s for s, x in resume.SECTIONS.items() if "회사명" in x.cols)
+    db.execute("INSERT INTO resume_items (section, data_json, source, exp_id, main) VALUES (?, ?, 'ai', ?, 1)",
+               (sec, json.dumps({"회사명": "가나테크"}, ensure_ascii=False), a))
+    db.execute("INSERT INTO resume_items (section, data_json, source, exp_id, main) VALUES (?, ?, 'ai', ?, 1)",
+               (sec, json.dumps({"회사명": "가나테크"}, ensure_ascii=False), b))
+    db.commit()
+    assert {k: v["org"] for k, v in org_of(db).items()} == {a: "가나테크", b: "가나테크"}
+    html = client.get("/experiences").text
+    assert '<em class="lt-org">가나테크</em>' in html and f'data-org=""' in html
+    assert '<select class="xorg"' not in html                                 # 소속이 하나뿐이면 고르기를 안 띄운다
+    db.execute("INSERT INTO resume_items (section, data_json, source, exp_id, main) VALUES (?, ?, 'ai', ?, 1)",
+               (sec, json.dumps({"회사명": "다라시스템"}, ensure_ascii=False), c))
+    db.commit()
+    html = client.get("/experiences").text
+    assert '<select class="xorg"' in html and "가나테크 (2)" in html and "다라시스템 (1)" in html
+
+
+def test_build_also_makes_digests(db, tmp_path):
+    from app.services.ingest.pipeline import read_folder
+    from app.services.ledger import digest
+    read_folder(db, setup_folder(tmp_path))
+    llm = FakeLLM()
+    resume.build(db, llm)
+    assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
+    assert any("한눈에 보이게 정리하는 편집자" in p for p in llm.prompts)       # 장부 정리 끝에 바뀐 카드 요약도
+
+
+def test_pick_org_from_career_or_type_it(client, db):
+    import json
+    from app.services.ledger.items import org_choices, org_of
+    sec = next(s for s, x in resume.SECTIONS.items() if "회사명" in x.cols and any(c in x.cols for c in ("직무", "담당업무", "부서")))
+    job_col = next(c for c in ("직무", "담당업무", "부서") if c in resume.SECTIONS[sec].cols)
+    rid = db.execute("INSERT INTO resume_items (section, data_json, source) VALUES (?, ?, 'ai')",
+                     (sec, json.dumps({"회사명": "가나테크", job_col: "백엔드 개발"}, ensure_ascii=False))).lastrowid
+    eid = db.execute("INSERT INTO experiences (title, role) VALUES ('문서 AI 플랫폼', '백엔드')").lastrowid
+    db.commit()
+    assert any(o["id"] == rid and o["job"] == "백엔드 개발" for o in org_choices(db))
+    html = client.get(f"/experiences/{eid}").text
+    assert f'value="item:{rid}"' in html and "직접 입력" in html
+
+    client.post(f"/experiences/{eid}/org", data={"pick": f"item:{rid}"})
+    assert org_of(db)[eid] == {"org": "가나테크", "job": "백엔드 개발", "item": rid, "user": True}
+    assert "직무 백엔드 개발" in client.get(f"/experiences/{eid}").text
+    assert '<em class="lt-org">가나테크</em>' in client.get("/experiences").text
+
+    client.post(f"/experiences/{eid}/org", data={"pick": "text", "text": "다라은행 (발주처)"})
+    assert org_of(db)[eid]["org"] == "다라은행 (발주처)" and org_of(db)[eid]["item"] is None
+    client.post(f"/experiences/{eid}/org", data={"pick": ""})           # 고르지 않음 → 앱이 찾은 값으로
+    assert eid not in org_of(db)
+
+
+def test_nameless_rows_from_forms_are_hidden(client, db):
+    import json
+    for d in ({"수준": "초급"}, {"사용기간": "3년"}, {"프로그램명": "Excel", "수준": "중급"}):
+        db.execute("INSERT INTO resume_items (section, data_json, source) VALUES ('컴퓨터활용', ?, 'user')",
+                   (json.dumps(d, ensure_ascii=False),))
+    db.commit()
+    client.get("/resume")
+    left = [json.loads(r[0]) for r in db.execute("SELECT data_json FROM resume_items WHERE section = '컴퓨터활용' AND source != 'hidden'")]
+    assert left == [{"프로그램명": "Excel", "수준": "중급"}]
+    assert "처음부터 다시 읽기" not in client.get("/resume").text                     # 설정 안쪽으로
+    assert "처음부터 다시 읽기 · AI" in client.get("/settings").text

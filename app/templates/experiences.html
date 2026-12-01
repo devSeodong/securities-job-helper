@@ -40,15 +40,9 @@
     <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length }}</b></button>
     {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
-    {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험 이름·키워드로 찾기") }}{% endif %}
+    {% if orgs|length > 1 %}<select class="xorg" data-org-filter aria-label="소속으로 거르기"><option value="">모든 소속</option>{% for o, n in orgs %}<option value="{{ o }}">{{ o }} ({{ n }})</option>{% endfor %}</select>{% endif %}
+    {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험·소속·키워드로 찾기") }}{% endif %}
   </div>
-  {% if undigested and not uncategorized and not led.stale and not led.busy %}{# 알림은 한 번에 하나: 장부 정리가 먼저 #}
-  <div class="catnote">
-    <p>카드 {{ undigested }}개는 같은 내용이 겹쳐 쌓여 있을 수 있어요. AI가 상황·역할·한 일·결과를 짧게 정리해 두면 상세 화면이 한눈에 보여요.</p>
-    {% if busy("digest") %}<span class="btn btn--weak btn--sm is-busy" data-job="digest" aria-busy="true"><span class="spinner spinner--dark"></span>정리하는 중</span>
-    {% else %}<form method="post" action="/experiences/digest"><button class="btn btn--primary btn--sm" type="submit">한눈에 요약 만들기</button></form>{% endif %}
-  </div>
-  {% endif %}
   {% if uncategorized and not led.stale and not led.busy %}
   <div class="catnote">
     <p>{% if uncategorized == exps|length %}경험을 경력·학교·대외활동처럼 나눠서 보면 한눈에 보여요.{% else %}아직 분류하지 않은 경험이 {{ uncategorized }}개 있어요.{% endif %}</p>
@@ -62,9 +56,9 @@
   <tbody>
   {% for grp in groups %}{% set gi = loop.index %}
   {% for e in grp.exps %}
-  <tr class="xrow" data-href="/experiences/{{ e.id }}" data-group="cat-{{ gi }}"{% if e.missing or e.open_conflicts %} data-todo{% endif %}>
+  <tr class="xrow" data-href="/experiences/{{ e.id }}" data-group="cat-{{ gi }}" data-org="{{ e.org }}"{% if e.missing or e.open_conflicts %} data-todo{% endif %}>
     <td class="lt-when">{% for x in e.period|period_lines %}<span>{% set m = x|period_split %}{% if m[0] %}<small>{{ m[0] }}</small>{% endif %}{{ m[1] }}</span>{% else %}기간 없음{% endfor %}</td>
-    <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.brief %}<span>{{ e.brief }}</span>{% endif %}</td>
+    <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.org or e.brief %}<span>{% if e.org %}<em class="lt-org">{{ e.org }}</em>{% endif %}{{ e.brief }}</span>{% endif %}</td>
     <td class="lt-cat">{{ grp.name }}</td>
     <td class="lt-num">{% for n in e.nums %}<span>{{ n|numbold }}</span>{% endfor %}{% if e.nums_more %}<small>외 {{ e.nums_more }}개</small>{% endif %}</td>
     <td class="lt-kw">{{ e.tags[:3]|join(", ") }}</td>
@@ -121,15 +115,21 @@
 <script>
 (() => {
   const btns = document.querySelectorAll("[data-filter]");
+  const orgSel = document.querySelector("[data-org-filter]");
+  let cur = "all";
   const show = (f) => {
+    cur = f;
+    const org = orgSel ? orgSel.value : "";
     btns.forEach((b) => b.classList.toggle("is-on", b.dataset.filter === f));
     document.querySelectorAll("#cards .xrow").forEach((c) => {
-      c.hidden = !(f === "all" || (f === "todo" ? c.hasAttribute("data-todo") : c.dataset.group === f));
+      c.hidden = !(f === "all" || (f === "todo" ? c.hasAttribute("data-todo") : c.dataset.group === f))
+        || (org && c.dataset.org !== org);
     });
     document.dispatchEvent(new Event("sjh:refilter"));
     try { sessionStorage.setItem("exp:filter", f); } catch (e) {}
   };
   btns.forEach((b) => b.addEventListener("click", () => show(b.dataset.filter)));
+  if (orgSel) orgSel.addEventListener("change", () => show(cur));
   document.querySelectorAll("#cards .xrow").forEach((r) => r.addEventListener("click", (ev) => {
     if (!ev.target.closest("a")) location.href = r.dataset.href;
   }));

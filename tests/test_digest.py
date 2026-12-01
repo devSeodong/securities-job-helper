@@ -50,7 +50,9 @@ def test_make_only_changed_cards(db):
 
 def test_fallback_lines_and_numbers():
     assert digest.lines("검사가 느렸다.\n검사가 느렸다\n결과 좋음") == ["검사가 느렸다", "결과 좋음"]
-    assert digest.number_bits("시간 17초 → 7.5초, 성공률 99%") == ["17초 → 7.5초", "99%"]
+    assert [b["value"] for b in digest.number_bits("시간 17초 → 7.5초, 성공률 99%")] == ["17초 → 7.5초", "99%"]
+    bits = digest.number_bits("검색 응답 시간 17초 → 7.5초로 단축; 슬라이드 253개 처리")
+    assert [b["label"] for b in bits] == ["검색 응답 시간 … 단축", "슬라이드 … 처리"]
     assert digest.compare("17초", "7.5초")["change"] == -56 and digest.compare("3명", "5%") is None
 
 
@@ -58,12 +60,12 @@ def test_detail_page(client, monkeypatch):
     db = client.app.state.db
     eid = _exp(db)
     r = client.get(f"/experiences/{eid}")
-    assert "AI로 한눈에 정리" in r.text and "검사가 느렸다" in r.text and "17초 → 7.5초" in r.text
+    assert "장부를 정리할 때 같이 만들어요" in r.text and "검사가 느렸다" in r.text and "17초 → 7.5초" in r.text
     assert r.text.count("<li>검사가 느렸다</li>") == 1        # 겹친 줄은 하나만
     monkeypatch.setattr(digest, "pick_provider", lambda conn, purpose: FakeDigestLLM())
     r = client.post(f"/experiences/{eid}/digest", follow_redirects=True)
     assert "문서 검사 모듈 개발" in r.text and "-56%" in r.text and "병렬 호출로 바꿈" in r.text
-    assert "AI로 한눈에 정리" not in r.text
+    assert "장부를 정리할 때 같이 만들어요" not in r.text
     r = client.get("/experiences")
     assert "한눈에 요약 만들기" not in r.text
 

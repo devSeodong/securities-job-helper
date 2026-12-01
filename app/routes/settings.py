@@ -30,6 +30,7 @@ def settings_page(request: Request):
     return templates.TemplateResponse(request, "settings.html", {
         "nav": NAV, "page": page, "ais": ais, "message": message,
         "ledger_auto": get_setting(conn, "ledger.auto", True),
+        "rebuild_calls": __import__("app.services.profile.resume", fromlist=["rebuild_calls"]).rebuild_calls(conn),
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
         "notion": notion_state(conn, request.app.state.paths.data_dir),
         "essay_rules": get_setting(conn, "essay.rules", "") or "",
