@@ -248,7 +248,7 @@ def toggle_skip(request: Request, file_id: int, on: int = Form(...)):
     if on:
         request.app.state.flash = "이 파일을 뺐어요. AI에 보내지 않아요." + (f" 이 파일에서만 나온 경험 {n}개도 숨겼어요." if n else "")
     else:
-        request.app.state.flash = "이 파일을 다시 넣었어요." + (f" 숨겼던 경험 {n}개가 돌아왔어요." if n else " 다음 경험 장부 갱신 때 반영돼요.")
+        request.app.state.flash = "이 파일을 다시 넣었어요." + (f" 숨겼던 경험 {n}개가 돌아왔어요." if n else " 다음 장부 정리 때 반영돼요.")
         request.app.state.watcher.mark_changed()
     return RedirectResponse(f"/materials/files/{file_id}", status_code=303)
 

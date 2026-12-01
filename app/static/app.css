@@ -1307,3 +1307,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .addway small { color: var(--t-gray600); font-size: 13px; line-height: 1.5; }
 .addway .memo { width: 100%; }
 .addway__no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--t-gray100); font-size: 12px; font-weight: 700; color: var(--t-gray700); }
+/* 장부 새로 정리: 왼쪽 메뉴 아래 버튼 하나 */
+.side__ledbtn { width: 100%; margin: 6px 0 0; border: 0; background: var(--t-ink); color: var(--t-on-ink); border-radius: 6px;
+  padding: 7px 10px; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; }
+.side__ledbtn:hover { opacity: .9; }
+.side__led { display: flex; align-items: center; gap: 6px; color: var(--t-gray700); }

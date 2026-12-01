@@ -34,29 +34,27 @@ def resume_page(request: Request):
         "total": sum(len(g["filled"]) + len(g["empty"]) for g in groups),
         "cov": resume.coverage(conn), "stale": resume.stale(conn), "sided": ledger_items.one_sided(conn),
         "answers": left, "paras": resume.paragraphs(conn),
-        "built": resume.built(conn), "calls": _calls(conn),
+        "built": resume.built(conn),
     })
 
 
-def _calls(conn) -> int:
-    """「장부 새로 정리」가 부를 AI 횟수 어림."""
-    from app.services.ledger import audit
-    from app.services.ledger import update as ledger
-    if resume.built(conn):
-        return (2 * len(ledger.batches(ledger._pending(conn, "rows"))) + len(ledger.batches(ledger._pending(conn, "story")))
-                + audit.pending_calls(conn))
-    total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
-                         "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
-    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0   # 이력서 정리·경험 정리 두 번 읽는다
-
-
-@router.post("/resume/build")
-def build(request: Request):
-    """중심 장부 정리: 안 읽은 문단(새 방식이면 모든 문단)을 장부 AI 가 표준표 줄·경험 카드로. 뒤에서 돌린다."""
+def start_build(request: Request) -> None:
+    """장부 새로 정리: 안 읽은 문단(새 방식이 처음이면 모든 문단)을 장부 AI 가 표준표 줄·경험 카드로. 뒤에서 돌린다.
+    왼쪽 메뉴 아래 버튼·내 경험·이력서 항목 알림이 모두 이것 하나를 부른다."""
     from app.services import jobs as bg
     bg.start_for(request, "resume", "AI가 자료를 읽어 장부(이력서 항목·경험 카드)를 정리하고 있어요", resume.build,
                  hint="자료 양에 따라 몇 분에서 수십 분 걸려요", short="장부 정리하는 중")
-    return RedirectResponse("/resume", status_code=303)
+
+
+def back_to(nxt: str, default: str) -> str:
+    return nxt if nxt.startswith("/") and not nxt.startswith("//") else default
+
+
+@router.post("/resume/build")
+async def build(request: Request):
+    form = await request.form()
+    start_build(request)
+    return RedirectResponse(back_to(str(form.get("next") or ""), "/resume"), status_code=303)
 
 
 @router.post("/resume/rebuild")

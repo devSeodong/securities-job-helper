@@ -148,7 +148,7 @@
   <div class="card__head"><h2 class="card__title">경험 장부</h2></div>
   <form method="post" action="/settings/ledger" class="memo">
     <label class="switchrow"><input type="radio" name="auto" value="1" {% if ledger_auto %}checked{% endif %}> 폴더가 바뀌고 1~2분 잠잠해지면 자동으로 반영</label>
-    <label class="switchrow"><input type="radio" name="auto" value="0" {% if not ledger_auto %}checked{% endif %}> 내가 「경험 장부 갱신」을 누를 때만 반영</label>
+    <label class="switchrow"><input type="radio" name="auto" value="0" {% if not ledger_auto %}checked{% endif %}> 내가 「장부 새로 정리」를 누를 때만 반영</label>
     <label class="switchrow">장부를 만드는 AI
       <select class="input select" name="provider">
         <option value="" {% if not ledger_provider %}selected{% endif %}>알아서 (Claude 먼저)</option>

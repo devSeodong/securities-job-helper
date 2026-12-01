@@ -221,6 +221,33 @@ def _busy(key: str) -> bool:
 
 templates.env.globals["busy"] = _busy   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
 
+
+def ledger_state(request) -> dict:
+    """「장부 새로 정리」 버튼 하나(왼쪽 메뉴 아래)와 내 경험·이력서 항목 위 알림이 쓰는 장부 상태. AI 호출 없음."""
+    cached = getattr(request.state, "ledger_state", None)
+    if cached is not None:   # 메뉴 아래 버튼과 화면 위 알림이 한 화면에서 두 번 묻는다
+        return cached
+    out = {"busy": False, "stale": False, "rebuild": False, "pending": 0, "calls": 0}
+    request.state.ledger_state = out
+    try:
+        from app.services.ledger import update as ledger
+        from app.services.profile import resume
+        conn = request.app.state.db
+        w = getattr(request.app.state, "watcher", None)
+        out["busy"] = _busy("resume") or bool(w and w.ledger_status == "running")
+        if not conn.execute("SELECT 1 FROM chunks LIMIT 1").fetchone():
+            return out
+        out["rebuild"] = resume.needs_rebuild(conn)
+        out["pending"] = len({p["hash"] for p in ledger.pending_paragraphs(conn)}) if not out["rebuild"] else 0
+        out["stale"] = resume.stale(conn)
+        out["calls"] = resume.calls(conn) if out["stale"] else 0
+    except Exception:
+        pass
+    return out
+
+
+templates.env.globals["ledger_state"] = ledger_state
+
 NAV = [
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},

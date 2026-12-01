@@ -6,25 +6,24 @@
   <div class="pagehead__text">
     {% if exps %}
     <h1 class="headline">경험 {{ exps|length }}개를 정리했어요</h1>
-    <p class="sub">{% if watch.ledger == "running" %}경험 장부를 정리하고 있어요. 끝나면 화면이 저절로 바뀌어요.{% else %}근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요{% endif %}</p>
+    <p class="sub">근거 문단 {{ "{:,}".format(ledger.evidence) }}개에서 모았어요</p>
     {% set run = ledger.last_run %}
     {% if run %}<p class="sub small" title="{{ run.files|join(', ') }}">마지막 갱신 {{ run.when }} · {{ run.changes }} · 파일 {{ run.file_count }}개에서{% if run.error %} · 중간에 멈췄어요{% endif %}{% if notion.page_url %} · <a href="{{ notion.page_url }}" target="_blank" rel="noopener">노션</a> {{ notion.last_export }}{% endif %}</p>{% endif %}
-    {% if ledger.pending and exps and watch.ledger != "running" %}<p class="sub small">새로 바뀐 문단 {{ "{:,}".format(ledger.pending) }}개가 {% if watch.ledger == "waiting" %}폴더가 잠잠해지면{% else %}다음 갱신 때{% endif %} 반영돼요.</p>{% endif %}
     {% elif ledger.pending %}
     <h1 class="headline">경험 장부를 만들 차례예요</h1>
-    <p class="sub">문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 경험으로 정리해요. AI를 {{ ledger.pending_calls }}번쯤 불러요.</p>
+    <p class="sub">문단 {{ "{:,}".format(ledger.pending) }}개를 AI가 읽고 장부로 정리해요.</p>
     {% else %}
     <h1 class="headline">{{ page.headline }}</h1>
     <p class="sub">「내 자료」에서 취업 폴더를 먼저 연결해 주세요.</p>
     {% endif %}
   </div>
   <div class="pagehead__actions">
-    <form method="post" action="/experiences/refresh"><button class="btn btn--white" type="submit">경험 장부 갱신</button></form>
     {% if exps %}{% if busy("notion") %}<span class="btn btn--white is-busy" data-job="{{ "notion" }}" aria-busy="true"><span class="spinner spinner--dark"></span>노션에 올리는 중</span>{% else %}<form method="post" action="/experiences/export-notion"><button class="btn btn--white" type="submit">노션으로 내보내기</button></form>{% endif %}{% endif %}
   </div>
 </div>
 
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+{% from "_ledger.html" import ledger_note with context %}{{ ledger_note(ledger_state(request)) }}
 
 {% if exps %}
 {% set todo_n = exps|selectattr("missing")|list|length %}
