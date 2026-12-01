@@ -21,7 +21,7 @@ from pathlib import Path
 from app.services.llm.client import complete_json, pick_provider
 from app.services.llm.providers import LLMError, Provider
 from app.services.ledger import items as ledger_items
-from app.services.ledger.prompt import FIELDS, VERSION, build_prompt
+from app.services.ledger.prompt import FIELDS, STORY_VERSION, VERSION, build_resume_prompt, build_story_prompt
 from app.services.profile import store as profile_store
 from app.services.refine.mask import mask_text
 
@@ -53,15 +53,24 @@ class LedgerSummary:
 
 
 def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
-    """아직 판정이 없거나, 빠져서 다시 보낼 문단. 같은 내용은 한 번만."""
+    """아직 읽을 문단: 이력서 정리(첫 번째 읽기)가 안 된 문단 + 경험 정리(두 번째 읽기)가 안 된 이력 문단. 같은 내용은 한 번만.
+    각 문단의 stage 가 "rows" 면 첫 번째, "story" 면 두 번째 읽기 차례다."""
+    return _pending(conn, "rows") + _pending(conn, "story")
+
+
+def _pending(conn: sqlite3.Connection, stage: str) -> list[dict]:
     names = profile_store.known_names(conn)
+    if stage == "rows":
+        cond = "(v.text_hash IS NULL OR (v.verdict = 'unclassified' AND v.tries < ?))"
+    else:   # 이력서 정리에서 이력으로 본 문단 중 경험 정리를 아직 안 한 것(빠지면 0, -1 … 로 센다)
+        cond = "(v.verdict = 'evidence' AND v.story_done <= 0 AND v.story_done > -?)"
     rows = conn.execute(
-        """SELECT c.text_hash, c.text_clean, c.page, c.excluded, f.path, c.tokens
+        f"""SELECT c.text_hash, c.text_clean, c.page, c.excluded, f.path, c.tokens
              FROM chunks c JOIN source_files f ON f.id = c.file_id
              LEFT JOIN para_verdicts v ON v.text_hash = c.text_hash
             WHERE f.dup_of_id IS NULL AND f.skip = 0
               AND (c.excluded IS NULL OR c.excluded NOT IN ('user', 'copy'))  -- copy: 다른 파일을 찍은 사진
-              AND (v.text_hash IS NULL OR (v.verdict = 'unclassified' AND v.tries < ?))
+              AND {cond}
             ORDER BY f.path, c.para_idx""",
         (MAX_TRIES,),
     ).fetchall()
@@ -72,7 +81,7 @@ def pending_paragraphs(conn: sqlite3.Connection) -> list[dict]:
             continue
         seen.add(r["text_hash"])
         file_name, _ = mask_text(Path(r["path"]).name, names)  # 파일 이름에 든 이름도 가린다
-        out.append({"hash": r["text_hash"], "text": r["text_clean"], "page": r["page"],
+        out.append({"hash": r["text_hash"], "text": r["text_clean"], "page": r["page"], "stage": stage,
                     "excluded": r["excluded"], "file": file_name, "tokens": r["tokens"]})
     return out
 
@@ -95,7 +104,8 @@ def batches(paras: list[dict], limit: int = BATCH_TOKENS) -> list[list[dict]]:
 def experiences_for_prompt(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT e.id, e.title, e.period, e.role, e.result, (SELECT section FROM resume_items i WHERE i.exp_id = e.id "
-        "AND i.source != 'hidden' ORDER BY i.id LIMIT 1) AS section FROM experiences e ORDER BY e.id"
+        "AND i.source != 'hidden' ORDER BY i.main DESC, i.id LIMIT 1) AS section FROM experiences e "
+        "WHERE e.status != 'removed' ORDER BY e.id"
     )]
 
 
@@ -119,29 +129,33 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
     summary.provider = provider.name
 
     import time
-    PROGRESS.update(running=True, done=0, total=len(batches(pending_paragraphs(conn))), started=time.time())
+    # 처음 어림: 이력서 정리할 문단은 경험 정리도 한 번 더 읽는다
+    PROGRESS.update(running=True, done=0, started=time.time(),
+                    total=2 * len(batches(_pending(conn, "rows"))) + len(batches(_pending(conn, "story"))))
     try:
-        for _round in range(MAX_TRIES + 1):
-            todo = pending_paragraphs(conn)
-            if not todo:
-                break
-            todo_batches = batches(todo)
-            PROGRESS["total"] = max(PROGRESS["total"], PROGRESS["done"] + len(todo_batches))
-            for batch in todo_batches:
-                if summary.batches >= max_batches:
+        # 첫 번째 읽기(이력서 정리)를 다 끝낸 뒤 두 번째 읽기(경험 정리). 경험 정리는 이력서 줄 목록을 보고 같은 일인 줄을 묶는다
+        for stage, run in (("rows", _run_rows), ("story", _run_stories)):
+            for _round in range(MAX_TRIES + 1):
+                todo = _pending(conn, stage)
+                if not todo:
                     break
-                summary.batches += 1
-                summary.files.update(p["file"] for p in batch)
-                try:
-                    _run_batch(conn, provider, batch, summary)
-                except LLMError as e:
-                    summary.error = str(e)
+                todo_batches = batches(todo)
+                PROGRESS["total"] = max(PROGRESS["total"], PROGRESS["done"] + len(todo_batches))
+                for batch in todo_batches:
+                    if summary.batches >= max_batches:
+                        break
+                    summary.batches += 1
+                    summary.files.update(p["file"] for p in batch)
+                    try:
+                        run(conn, provider, batch, summary)
+                    except LLMError as e:
+                        summary.error = str(e)
+                        conn.commit()
+                        _refresh_status(conn)
+                        _record_run(conn, summary)
+                        return summary
                     conn.commit()
-                    _refresh_status(conn)
-                    _record_run(conn, summary)
-                    return summary
-                conn.commit()
-                PROGRESS["done"] += 1
+                    PROGRESS["done"] += 1
     finally:
         PROGRESS["running"] = False
 
@@ -198,123 +212,171 @@ def last_run(conn: sqlite3.Connection) -> dict | None:
     return run
 
 
-def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], summary: LedgerSummary) -> None:
+def _run_rows(conn: sqlite3.Connection, provider: Provider, batch: list[dict], summary: LedgerSummary) -> None:
+    """첫 번째 읽기: 이력서 정리. 문단 → 표준표 줄(설명 칸까지). 경험은 만들지 않는다."""
     paras = [dict(p, p=f"p{i}") for i, p in enumerate(batch, start=1)]
     by_ref = {p["p"]: p for p in paras}
-    exps = experiences_for_prompt(conn)
-    known_ids = {e["id"] for e in exps}
-    rows = ledger_items.summary_rows(conn)
+    rows = ledger_items.summary_rows(conn, linked=True)
     known_items = {r["id"] for r in rows}
-    data = complete_json(conn, provider, "ledger", VERSION, build_prompt(exps, paras, rows))
+    data = complete_json(conn, provider, "ledger", VERSION, build_resume_prompt(paras, rows))
     if not isinstance(data, dict):
         data = {}
-    now = datetime.now().isoformat(timespec="seconds")
 
-    # 1) 새 줄: 이야기가 있으면 경험 카드 + 그 줄, 없으면 칸 줄만
-    new_refs: dict[str, tuple[int | None, int | None]] = {}   # N1 → (경험 id, 줄 id)
-    extra_rows: dict[str, list[int]] = {}                     # N1/E3 → 같은 경험의 다른 묶음 줄(수상·성과 …)
-    for card in data.get("new") or []:
-        if not isinstance(card, dict):
+    new_refs: dict[str, int] = {}   # N1 → 줄 id
+    for row in data.get("new") or []:
+        if not isinstance(row, dict):
             continue
-        ref = str(card.get("ref") or f"N{len(new_refs) + 1}").strip()
-        section = _clean(card.get("section"))
-        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
-        story = card.get("story") if isinstance(card.get("story"), dict) else None
-        if story is None and _clean(card.get("title")):   # 예전 모양(카드 칸이 바로 있음)
-            story = card
-        exp_id = None
-        if story and _clean(story.get("title")):
-            values = {k: _clean(story.get(k)) for k in CARD_FIELDS}
-            exp_id = conn.execute(
-                f"INSERT INTO experiences({', '.join(CARD_FIELDS)}, tags_json, missing_json, status, category, created_at, updated_at)"
-                f" VALUES ({', '.join('?' * len(CARD_FIELDS))}, ?, ?, 'ok', ?, ?, ?)",
-                (*values.values(), _json_list(story.get("tags")), _json_list(story.get("missing")),
-                 ledger_items.category_of(section), now, now),
-            ).lastrowid
-            summary.new_experiences += 1
-            summary.touched.add(exp_id)
-            summary.new_ids.add(exp_id)
-            item_id = ledger_items.for_story(conn, exp_id, section, fields)
-        elif section in ledger_items.SECTIONS:
-            item_id = ledger_items.add(conn, section, fields)
-        else:
-            item_id = ledger_items.add(conn, ledger_items.EXTRA, fields | {"경험명": next(
-                (str(v) for v in fields.values() if v), "")}) if fields else None
-        if exp_id or item_id:
-            new_refs[ref] = (exp_id, item_id)
+        ref = str(row.get("ref") or f"N{len(new_refs) + 1}").strip()
+        section = _clean(row.get("section"))
+        fields = row.get("fields") if isinstance(row.get("fields"), dict) else {}
+        if section not in ledger_items.SECTIONS:
+            section, fields = ledger_items.EXTRA, fields | {"경험명": next((str(v) for v in fields.values() if v), "")}
+        if item_id := ledger_items.add(conn, section, fields):
+            new_refs[ref] = item_id
             summary.items += 1
-            extra_rows[ref] = _extra_rows(conn, card.get("rows"), summary)
 
-    def resolve(ref) -> tuple[int | None, int | None] | None:
-        """E3 → (3, 그 줄), R5 → (None, 5), N1 → 새 줄. 알 수 없는 번호면 -1(다시 보낸다). null 이면 None."""
+    def resolve(ref) -> int | None:
+        """R5 → 5, N1 → 새 줄. 알 수 없는 번호면 -1(다시 보낸다). null 이면 None."""
         if ref is None or str(ref).strip().lower() in ("", "null", "none"):
             return None
         ref = str(ref).strip()
         if ref in new_refs:
             return new_refs[ref]
-        head, num = ref[:1].upper(), ref[1:]
-        if num.isdigit():
-            n = int(num)
-            if head == "E" and n in known_ids:
-                r = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (n,)).fetchone()
-                return (n, r[0] if r else None)
-            if head == "R" and n in known_items:
-                return (None, n)
-        return (-1, -1)
+        if ref[:1].upper() == "R" and ref[1:].isdigit() and int(ref[1:]) in known_items:
+            return int(ref[1:])
+        return -1
 
-    # 2) 문단 판정: 어느 줄(경험 카드·칸 줄)의 근거인지
     answered: set[str] = set()
-    para_to: dict[str, list[str]] = {}   # E3/N1 → 그 줄의 근거 문단(같은 경험의 다른 묶음 줄에도 근거로 잇는다)
     for item in data.get("paragraphs") or []:
         if not isinstance(item, dict) or item.get("p") not in by_ref or item["p"] in answered:
             continue
-        target = resolve(item.get("to", item.get("exp")))
-        if target == (-1, -1):
+        target = resolve(item.get("to"))
+        if target == -1:
             continue
         answered.add(item["p"])
         h = by_ref[item["p"]]["hash"]
         if target is None:
             _set_verdict(conn, h, "none", None, _clean(item.get("why")) or "이력 아님", provider.name)
+            conn.execute("UPDATE para_verdicts SET story_done = 1 WHERE text_hash = ?", (h,))
         else:
-            exp_id, item_id = target
-            _set_verdict(conn, h, "evidence", exp_id, None, provider.name, item_id)
-            if exp_id:
-                conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) VALUES (?, ?)", (exp_id, h))
-                summary.touched.add(exp_id)
-            for t in [target] + [resolve(x) for x in (item.get("also") or []) if isinstance(item.get("also"), list)]:
-                if t and t != (-1, -1) and t[1]:
-                    ledger_items.link(conn, t[1], h)
-            para_to.setdefault(str(item.get("to", item.get("exp")) or "").strip(), []).append(h)
+            _set_verdict(conn, h, "evidence", None, None, provider.name, target)
+            conn.execute("UPDATE para_verdicts SET story_done = 0 WHERE text_hash = ?", (h,))
+            also = item.get("also") if isinstance(item.get("also"), list) else []
+            for t in [target] + [resolve(x) for x in also]:
+                if t and t != -1:
+                    ledger_items.link(conn, t, h)
             summary.evidence += 1
         summary.classified += 1
+    _retry_missing(conn, paras, answered, provider.name)
 
-    for p in paras:  # 답에서 빠진 문단 → 다시 보낼 대상
+    for up in data.get("updates") or []:
+        if not isinstance(up, dict):
+            continue
+        target = resolve(up.get("to"))
+        fields = up.get("fields") if isinstance(up.get("fields"), dict) else {}
+        if target and target != -1 and fields:
+            ledger_items.fill(conn, target, fields)
+            summary.items += 1
+    ledger_items.dedupe(conn)          # 같은 칸 줄(자바가 여러 번 …)은 하나로
+
+
+def _retry_missing(conn, paras: list[dict], answered: set[str], provider: str) -> None:
+    """이력서 정리 답에서 빠진 문단 → 다시 보낼 대상."""
+    for p in paras:
         if p["p"] not in answered:
             conn.execute(
                 "INSERT INTO para_verdicts(text_hash, verdict, tries, provider) VALUES (?, 'unclassified', 1, ?) "
                 "ON CONFLICT(text_hash) DO UPDATE SET tries = tries + 1, updated_at = datetime('now')",
-                (p["hash"], provider.name),
+                (p["hash"], provider),
             )
 
-    # 3) 이미 있는 줄에 새 사실·다른 값
+
+def _rows_of_para(conn, h: str) -> list[str]:
+    return [f"R{r[0]}" for r in conn.execute(
+        "SELECT s.item_id FROM item_sources s JOIN resume_items i ON i.id = s.item_id "
+        "WHERE s.text_hash = ? AND i.source != 'hidden' ORDER BY s.item_id", (h,))]
+
+
+def _run_stories(conn: sqlite3.Connection, provider: Provider, batch: list[dict], summary: LedgerSummary) -> None:
+    """두 번째 읽기: 경험 정리. 같은 문단을 다시 읽고 이야기를 쓰며, 같은 일인 이력서 줄을 경험에 묶는다."""
+    paras = [dict(p, p=f"p{i}", rows=_rows_of_para(conn, p["hash"])) for i, p in enumerate(batch, start=1)]
+    by_ref = {p["p"]: p for p in paras}
+    exps = experiences_for_prompt(conn)
+    known_ids = {e["id"] for e in exps}
+    rows = ledger_items.summary_rows(conn, linked=True)
+    known_items = {r["id"] for r in rows}
+    data = complete_json(conn, provider, "ledger_story", STORY_VERSION, build_story_prompt(exps, paras, rows))
+    if not isinstance(data, dict):
+        data = {}
+    now = datetime.now().isoformat(timespec="seconds")
+
+    def row_ids(v) -> list[int]:
+        out = []
+        for x in v if isinstance(v, list) else []:
+            x = str(x).strip()
+            if x[:1].upper() == "R" and x[1:].isdigit() and int(x[1:]) in known_items:
+                out.append(int(x[1:]))
+        return out
+
+    new_refs: dict[str, int] = {}   # N1 → 경험 id
+    for card in data.get("new") or []:
+        if not isinstance(card, dict):
+            continue
+        story = card.get("story") if isinstance(card.get("story"), dict) else None
+        if not story or not _clean(story.get("title")):
+            continue
+        ref = str(card.get("ref") or f"N{len(new_refs) + 1}").strip()
+        linked = row_ids(card.get("rows"))
+        main_sec = next((r["section"] for r in rows if linked and r["id"] == linked[0]), None)
+        values = {k: _clean(story.get(k)) for k in CARD_FIELDS}
+        exp_id = conn.execute(
+            f"INSERT INTO experiences({', '.join(CARD_FIELDS)}, tags_json, missing_json, status, category, created_at, updated_at)"
+            f" VALUES ({', '.join('?' * len(CARD_FIELDS))}, ?, ?, 'ok', ?, ?, ?)",
+            (*values.values(), _json_list(story.get("tags")), _json_list(story.get("missing")),
+             ledger_items.category_of(main_sec), now, now),
+        ).lastrowid
+        for i, rid in enumerate(linked):
+            ledger_items.link_exp(conn, rid, exp_id, main=(i == 0))
+        new_refs[ref] = exp_id
+        summary.new_experiences += 1
+        summary.touched.add(exp_id)
+        summary.new_ids.add(exp_id)
+
+    def resolve(ref) -> int | None:
+        if ref is None or str(ref).strip().lower() in ("", "null", "none"):
+            return None
+        ref = str(ref).strip()
+        if ref in new_refs:
+            return new_refs[ref]
+        if ref[:1].upper() == "E" and ref[1:].isdigit() and int(ref[1:]) in known_ids:
+            return int(ref[1:])
+        return -1
+
+    answered: set[str] = set()
+    for item in data.get("paragraphs") or []:
+        if not isinstance(item, dict) or item.get("p") not in by_ref or item["p"] in answered:
+            continue
+        exp_id = resolve(item.get("to"))
+        if exp_id == -1:
+            continue
+        answered.add(item["p"])
+        h = by_ref[item["p"]]["hash"]
+        conn.execute("UPDATE para_verdicts SET story_done = 1, experience_id = ? WHERE text_hash = ?", (exp_id, h))
+        if exp_id:
+            conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) VALUES (?, ?)", (exp_id, h))
+            summary.touched.add(exp_id)
+    for p in paras:   # 답에서 빠진 문단은 다시 보낸다(MAX_TRIES 번까지)
+        if p["p"] not in answered:
+            conn.execute("UPDATE para_verdicts SET story_done = story_done - 1 WHERE text_hash = ?", (p["hash"],))
+
     for up in data.get("updates") or []:
         if not isinstance(up, dict):
             continue
-        target = resolve(up.get("to", up.get("exp")))
-        if not target or target == (-1, -1):
+        exp_id = resolve(up.get("to"))
+        if not exp_id or exp_id == -1:
             continue
-        exp_id, item_id = target
-        fields = up.get("fields") if isinstance(up.get("fields"), dict) else {}
-        if exp_id is None:
-            if item_id and fields:
-                ledger_items.fill(conn, item_id, fields)
-                summary.items += 1
-            continue
-        section = _clean(up.get("section"))
-        if fields or section:
-            _story_section(conn, exp_id, section, fields)
-        extra_rows.setdefault(str(up.get("to", up.get("exp")) or "").strip(), []).extend(
-            _extra_rows(conn, up.get("rows"), summary))
+        for rid in row_ids(up.get("rows")):
+            ledger_items.link_exp(conn, rid, exp_id)
         row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
         for k, v in (up.get("add") or {}).items() if isinstance(up.get("add"), dict) else []:
             v = _clean(v)
@@ -337,39 +399,12 @@ def _run_batch(conn: sqlite3.Connection, provider: Provider, batch: list[dict], 
                                                    _clean(c.get("new")), h)
         summary.touched.add(exp_id)
 
-    for ref, rids in extra_rows.items():
-        for rid in rids:
-            for h in para_to.get(ref, []):
-                ledger_items.link(conn, rid, h)
+    ledger_items.relink(conn)          # AI 가 안 묶었어도 근거 문단이 겹치는 경험이 분명하면 묶는다
     for exp_id in summary.touched:
         _rebuild_card(conn, exp_id)
-    ledger_items.dedupe(conn)          # 같은 칸 줄(자바가 여러 번 …)은 하나로
-    ledger_items.place_orphans(conn)   # 줄 없는 경험 카드는 추가 경험으로(누락 0)
+    ledger_items.place_orphans(conn)   # 줄 없는 경험은 추가 경험으로(누락 0)
     ledger_items.sync_categories(conn)
 
-
-def _extra_rows(conn, rows, summary: LedgerSummary) -> list[int]:
-    """경험 하나의 다른 묶음 줄(수상·핵심성과·교육이수 …). 이야기 없이 칸만, 같은 줄이 있으면 빈 칸만 채운다."""
-    out = []
-    for r in rows if isinstance(rows, list) else []:
-        if not isinstance(r, dict) or _clean(r.get("section")) not in ledger_items.SECTIONS:
-            continue
-        fields = r.get("fields") if isinstance(r.get("fields"), dict) else {}
-        if rid := ledger_items.add(conn, _clean(r.get("section")), fields):
-            out.append(rid)
-            summary.items += 1
-    return out
-
-
-def _story_section(conn, exp_id: int, section: str, fields: dict) -> None:
-    """경험 카드의 줄 묶음을 정한다. 추가 경험에 임시로 들어가 있던 줄은 제 묶음으로 옮긴다."""
-    r = conn.execute("SELECT id, section, source FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (exp_id,)).fetchone()
-    if r is not None and r["section"] == ledger_items.EXTRA and r["source"] == "ai" \
-            and section in ledger_items.SECTIONS and section != ledger_items.EXTRA:
-        conn.execute("UPDATE resume_items SET section = ?, data_json = '{}' WHERE id = ?", (section, r["id"]))
-    ledger_items.for_story(conn, exp_id, section, fields)
-    if cat := ledger_items.category_of(section):
-        conn.execute("UPDATE experiences SET category = ? WHERE id = ? AND category IS NULL", (cat, exp_id))
 
 
 def _set_verdict(conn, h: str, verdict: str, exp_id: int | None, reason: str | None, provider: str,

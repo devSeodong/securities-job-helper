@@ -30,15 +30,21 @@ class LedgerLLM:
         import re
         self.prompts.append(prompt)
         out = {"paragraphs": [], "new": [], "updates": []}
-        for ref, text in re.findall(r"^\[(p\d+)\] \([^)]*\)[^\n]*\n(.*?)(?=\n\n\[p\d+\]|\Z)", prompt, re.M | re.S):
+        paras = re.findall(r"^\[(p\d+)\] \([^)]*\)[^\n]*\n(.*?)(?=\n\n\[p\d+\]|\Z)", prompt, re.M | re.S)
+        if "「경험」을 정리" in prompt[:80]:   # 두 번째 읽기(경험 정리): 엑셀 문단은 인턴 경험(E1)
+            for ref, text in paras:
+                out["paragraphs"].append({"p": ref, "to": "E1" if "엑셀" in text else None})
+            return Reply(text=json.dumps(out, ensure_ascii=False))
+        job = next((f"R{i}" for i in re.findall(r"^R(\d+) \[직장경력\]", prompt, re.M)), None)
+        for ref, text in paras:
             rule = next((r for w, r in self.RULES if w in text), None)
             if rule:
                 n = f"N{len(out['new']) + 1}"
                 out["new"].append({"ref": n, **rule})
                 out["paragraphs"].append({"p": ref, "to": n})
-            elif "엑셀" in text:
-                out["paragraphs"].append({"p": ref, "to": "E1"})
-                out["updates"].append({"to": "E1", "section": "직장경력", "fields": {"회사명": "가나데이터", "부서": "분석팀"}})
+            elif "엑셀" in text and job:
+                out["paragraphs"].append({"p": ref, "to": job})
+                out["updates"].append({"to": job, "fields": {"회사명": "가나데이터", "부서": "분석팀"}})
             else:
                 out["paragraphs"].append({"p": ref, "to": None, "why": "안내문"})
         return Reply(text=json.dumps(out, ensure_ascii=False))
@@ -245,7 +251,8 @@ def test_build_fills_school_details_from_source_paragraphs(db):
                        "고객 데이터를 엑셀로 정리했어요", "지원서 작성 안내"])
     llm = LedgerLLM()
     resume.build(db, llm)
-    assert len([x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]) == 1   # 문단을 한 번에. 이력서용 AI 를 따로 안 부른다
+    # 이력서 정리·경험 정리 한 번씩(문단을 묶음으로 한 번에). 메뉴마다 AI 를 따로 안 부른다
+    assert len([x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]) == 2
     p = llm.prompts[0]
     assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" in p
     assert "- 연락처:" not in p and "- 주소:" not in p               # 연락처 칸은 묻지도 않는다

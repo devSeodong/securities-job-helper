@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.routes.pages import NAV, nav_page, templates
+from app.services.ledger import items as ledger_items
 from app.services.profile import resume
 
 router = APIRouter()
@@ -31,7 +32,7 @@ def resume_page(request: Request):
         "nav": NAV, "page": nav_page("/resume"), "groups": groups, "message": flash,
         "lines": sum(g["lines"] for g in groups), "filled": sum(len(g["filled"]) for g in groups),
         "total": sum(len(g["filled"]) + len(g["empty"]) for g in groups),
-        "cov": resume.coverage(conn), "stale": resume.stale(conn),
+        "cov": resume.coverage(conn), "stale": resume.stale(conn), "sided": ledger_items.one_sided(conn),
         "answers": left, "paras": resume.paragraphs(conn),
         "built": resume.built(conn), "calls": _calls(conn),
     })
@@ -42,10 +43,11 @@ def _calls(conn) -> int:
     from app.services.ledger import audit
     from app.services.ledger import update as ledger
     if resume.built(conn):
-        return len(ledger.batches(ledger.pending_paragraphs(conn))) + audit.pending_calls(conn)
+        return (2 * len(ledger.batches(ledger._pending(conn, "rows"))) + len(ledger.batches(ledger._pending(conn, "story")))
+                + audit.pending_calls(conn))
     total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
                          "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
-    return max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
+    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0   # 이력서 정리·경험 정리 두 번 읽는다
 
 
 @router.post("/resume/build")

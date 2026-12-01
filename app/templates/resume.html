@@ -36,6 +36,7 @@
     <div class="xstat"><span>채운 묶음</span><b>{{ filled }}<small>/ {{ total }}</small></b></div>
     <div class="xstat{% if cov.missing %} is-warn{% endif %}"><span>들어간 경험 카드</span><b>{{ cov.inside }}<small>/ {{ cov.cards }}</small></b>{% if cov.cards and not cov.missing %}<em>빠진 경험 없음</em>{% endif %}</div>
     {% if paras.total %}<div class="xstat xstat--wide"><span>자료 문단 {{ "{:,}".format(paras.total) }}개가 간 곳</span><b>{{ "{:,}".format(paras.evidence) }}<small>경험</small> · {{ "{:,}".format(paras.profile) }}<small>이력서 정보</small></b><em>그 밖(안내문 등) {{ "{:,}".format(paras.other) }}{% if paras.pending %} · 아직 안 읽음 {{ "{:,}".format(paras.pending) }}{% endif %}</em></div>{% endif %}
+    <div class="xstat{% if sided.count %} is-warn{% endif %}"><span>한쪽에만 있는 것 {{ tip("이력서 줄인데 경험 이야기가 없거나, 경험 이야기에 상·수료가 나오는데 그 이력서 줄이 없는 것. 0이면 이력서와 경험이 서로 빠짐없이 이어져 있어요.") }}</span><b>{{ sided.count }}<small>개</small></b>{% if not sided.count %}<em>빠짐없이 이어짐</em>{% endif %}</div>
     {% if answers %}<a class="xstat is-warn" href="#typed"><span>칸을 못 찾은 값</span><b>{{ answers|length }}<small>개</small></b></a>{% endif %}
   </div>
 </section>
@@ -60,8 +61,8 @@
       <div class="rtable__title"><h3>{{ s.key }}</h3><span>{{ s.rows|length }}줄</span></div>
       <div class="rtable__head">{% for c in s.shown %}<span>{{ c }}</span>{% endfor %}<span></span></div>
       {% for r in s.rows %}
-      <details class="rtable__row" data-q="{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
-        <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
+      <details class="rtable__row" id="item-{{ r.id }}" data-q="{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
+        <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.exp %}<a class="chip" href="/experiences/{{ r.exp }}" title="{{ r.exp_title }}">경험 보기</a>{% elif r.lonely %}<i class="chip chip--warn" title="이력서에는 있는데 경험 이야기가 없어요. 장부를 새로 정리하면 이야기를 찾아요.">이야기 없음</i>{% endif %}{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
         {{ row_form(s, r) }}
         <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
           <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>

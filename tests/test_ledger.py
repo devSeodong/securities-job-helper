@@ -62,9 +62,9 @@ def test_same_experience_across_files_is_merged(db, tmp_path):
     read_folder(db, folder)
     s = update_ledger(db, llm)
     assert s.new_experiences == 0 and s.evidence == 1
-    assert len(llm.prompts) == first_calls + 1          # 새 문단만 보냄
-    assert "동아리 발표에서 1위" in llm.prompts[-1]
-    assert "카페 아르바이트에서" not in llm.prompts[-1]  # 이미 판정한 문단은 다시 안 보냄
+    assert len(llm.prompts) == first_calls + 2          # 새 문단만, 이력서 정리·경험 정리 한 번씩
+    assert all("동아리 발표에서 1위" in p for p in llm.prompts[-2:])
+    assert not any("카페 아르바이트에서" in p for p in llm.prompts[-2:])  # 이미 판정한 문단은 다시 안 보냄
     club = ledger_view(db)["experiences"][0]
     assert club["sources"] == 2
     files = {s["file"] for s in experience_detail(db, club["id"])["sources"]}
@@ -103,10 +103,12 @@ def test_cache_means_no_second_call(db, tmp_path):
     db.execute("DELETE FROM para_verdicts")
     db.execute("DELETE FROM experience_sources")
     db.execute("DELETE FROM experiences")
+    db.execute("DELETE FROM resume_items")
+    db.execute("DELETE FROM item_sources")
     db.commit()
     update_ledger(db, llm)
-    assert len(llm.prompts) == 1
-    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1
+    assert len(llm.prompts) == 2                       # 이력서 정리·경험 정리 한 번씩, 두 번째는 캐시
+    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 2
 
 
 def test_new_fact_is_added_and_single_value_conflict_is_asked(db, tmp_path):
@@ -217,8 +219,8 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
         assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
         time.sleep(0.5)
         ledger_calls = [x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]
-        assert len(ledger_calls) == 1                                 # 장부 1번. 분류·자격을 따로 부르지 않는다
-        assert len(llm.prompts) <= 3                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄) 한 번씩
+        assert len(ledger_calls) == 2                                 # 이력서 정리·경험 정리 한 번씩. 분류·자격을 따로 부르지 않는다
+        assert len(llm.prompts) <= 4                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄) 한 번씩
         cats = {r[0] for r in db.execute("SELECT category FROM experiences")}
         assert cats == {"동아리·대외활동", "아르바이트"}                 # 분류는 장부 줄의 묶음에서
         secs = {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")}
@@ -297,15 +299,15 @@ def test_same_skill_rows_are_merged_into_one(db):
         db.execute("INSERT INTO resume_items(section, data_json, source) VALUES ('프로그래밍 언어', ?, 'ai')",
                    (_json.dumps(d, ensure_ascii=False),))
     eid = db.execute("INSERT INTO experiences(title, status) VALUES ('주식 앱 프로젝트', 'ok')").lastrowid
-    db.execute("INSERT INTO resume_items(section, data_json, source, exp_id) VALUES ('개인 프로젝트', '{}', 'ai', ?)", (eid,))
+    db.execute("INSERT INTO resume_items(section, data_json, source, exp_id, main) VALUES ('개인 프로젝트', '{}', 'ai', ?, 1)", (eid,))
     db.execute("INSERT INTO resume_items(section, data_json, source, exp_id) VALUES ('프로그래밍 언어', '{\"언어명\": \"자바\"}', 'ai', ?)",
                (eid,))
-    assert li.dedupe(db) == 1
-    langs = [r["언어명"] for r in resume.items(db)["프로그래밍 언어"] if r["_exp"] is None]
+    assert li.dedupe(db) == 2                          # 경험에 묶인 같은 줄도 하나로(그 경험에 묶임)
+    langs = [r["언어명"] for r in resume.items(db)["프로그래밍 언어"]]
     assert langs == ["자바", "JAVA", "파이썬"]
-    java = next(r for r in resume.items(db)["프로그래밍 언어"] if r["언어명"] == "자바" and r["_exp"] is None)
-    assert java["숙련도"] == "중" and java["사용기간"] == "2년"
-    li.reset(db)                                       # 카드마다 줄 하나만 남긴다
+    java = next(r for r in resume.items(db)["프로그래밍 언어"] if r["언어명"] == "자바")
+    assert java["숙련도"] == "중" and java["사용기간"] == "2년" and java["_exp"] == eid
+    li.reset(db)                                       # 다시 읽을 땐 경험의 대표 줄만 남긴다
     assert [r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id = ?", (eid,))] == ["개인 프로젝트"]
 
 
@@ -322,7 +324,8 @@ def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
     update_ledger(db, llm)
     t.join()
     other.close()
-    assert sum("카페 아르바이트에서" in p for p in llm.prompts) == 1
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts if "「이력서 장부」" in p[:60]) == 1
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts if "「경험」을 정리" in p[:80]) == 1
 
 
 # ---------------------------------------------------------------- 장부 점검: 누락 0
@@ -343,7 +346,10 @@ def _rows(db, section):
 def test_award_goes_to_its_own_row_when_ledger_writes_rows(db, tmp_path):
     read_folder(db, _folder(tmp_path, {"활동.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요."}))
     update_ledger(db, FakeLLM())
-    assert {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")} == {"해커톤 참가"}
+    # 한 경험, 두 얼굴: 해커톤 참가(대표 줄)와 수상 줄이 같은 경험에 묶인다
+    assert {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")} == {"해커톤 참가", "수상"}
+    assert [r[0] for r in db.execute("SELECT section FROM resume_items WHERE main = 1")] == ["해커톤 참가"]
+    assert db.execute("SELECT COUNT(DISTINCT exp_id) FROM resume_items WHERE exp_id IS NOT NULL").fetchone()[0] == 1
     award = _rows(db, "수상")
     assert len(award) == 1 and award[0]["수상등급"] == "최우수상"
     # 근거 문단도 이어 둔다(어느 자료에서 왔는지)
@@ -379,7 +385,8 @@ def test_audit_merges_same_experience_split_over_files(db, tmp_path):
     keep = db.execute("SELECT id FROM experiences").fetchone()[0]
     drop = db.execute("INSERT INTO experiences(title, period, action, missing_json) VALUES "
                       "('핀테크 해커톤 참가', '2025.07', 'API 서버 개발', '[\"결과를 숫자로 알려 주세요\"]')").lastrowid
-    db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES ('해커톤 참가', 9, '{}', 'ai', ?)", (drop,))
+    db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id, main) VALUES ('해커톤 참가', 9, '{}', 'ai', ?, 1)",
+               (drop,))
     db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES ('수상', 9, ?, 'user', ?)",
                (json.dumps({"상훈명": "내가 적은 상"}, ensure_ascii=False), drop))
     db.commit()
@@ -388,7 +395,10 @@ def test_audit_merges_same_experience_split_over_files(db, tmp_path):
     assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 1
     e = db.execute("SELECT period, action FROM experiences WHERE id = ?", (keep,)).fetchone()
     assert e["period"] == "2025.07" and "API 서버 개발" in e["action"]
-    assert db.execute("SELECT COUNT(*) FROM resume_items WHERE exp_id = ? AND source = 'ai'", (keep,)).fetchone()[0] == 1
+    # 대표 줄은 하나로 합치고(해커톤 참가), 같은 경험의 다른 줄(수상)은 그대로 묶여 있다
+    assert db.execute("SELECT COUNT(*) FROM resume_items WHERE exp_id = ? AND main = 1", (keep,)).fetchone()[0] == 1
+    assert {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id = ? AND source = 'ai'", (keep,))} \
+        == {"해커톤 참가", "수상"}
     assert db.execute("SELECT exp_id FROM resume_items WHERE source = 'user'").fetchone()[0] == keep   # 고친 줄은 남는다
     assert db.execute("SELECT COUNT(*) FROM resume_items WHERE exp_id = ?", (drop,)).fetchone()[0] == 0
 
@@ -453,3 +463,37 @@ def test_finish_copies_source_description_into_award_and_course_rows(db, tmp_pat
     n = len(llm.prompts)
     audit.finish(db, llm)
     assert len(llm.prompts) == n
+
+
+def test_one_experience_keeps_all_its_resume_rows_and_screens_show_both(client, tmp_path):
+    """한 경험, 두 얼굴: 이력서 정리가 만든 해커톤 참가·수상 줄이 경험 정리에서 같은 경험에 묶이고,
+    경험 상세는 「이력서에 들어간 곳」을, 이력서 항목은 「경험 보기」와 한쪽에만 있는 것 수를 보여 준다."""
+    from app.services.ledger import items as li
+    db = client.app.state.db
+    read_folder(db, _folder(tmp_path, {"활동.txt": "핀테크 해커톤에서 백엔드를 맡아 최우수상을 받았어요."}))
+    update_ledger(db, FakeLLM())
+    eid = db.execute("SELECT id FROM experiences").fetchone()[0]
+    assert {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id = ?", (eid,))} == {"해커톤 참가", "수상"}
+    assert li.one_sided(db)["count"] == 0
+    r = client.get(f"/experiences/{eid}")
+    assert "이력서에 들어간 곳" in r.text and "수상" in r.text and "대표" in r.text
+    r = client.get("/resume")
+    assert "경험 보기" in r.text and "한쪽에만 있는 것" in r.text and "빠짐없이 이어짐" in r.text
+
+
+def test_rows_sharing_source_paragraphs_get_linked_and_one_sided_counts(db):
+    """AI 가 안 묶었어도 근거 문단이 겹치는 경험이 분명하면 묶고, 묶을 경험이 없는 이야기 줄·줄 없는 상은 한쪽에만 있는 것으로 센다."""
+    from app.services.ledger import items as li
+    e1 = db.execute("INSERT INTO experiences(title, result, status) VALUES ('가나 공모전', '장려상 수상', 'ok')").lastrowid
+    db.execute("INSERT INTO experience_sources(experience_id, text_hash) VALUES (?, 'h1')", (e1,))
+    li.add(db, "공모전 참가", {"공모전명": "가나 공모전"}, e1)
+    award = li.add(db, "수상", {"상훈명": "가나 공모전 장려상"})
+    li.link(db, award, "h1")
+    lonely = li.add(db, "동아리", {"동아리명": "다라 동아리"})
+    li.add(db, "자격증", {"자격증명": "가나자격"})          # 이야기가 될 줄이 아니라 안 센다
+    sided = li.one_sided(db)
+    assert sided["count"] == 3 and sided["exps"][0]["need"] == ["수상"]   # 안 묶인 수상 줄·동아리 줄 + 수상 줄 없는 경험
+    assert li.relink(db) == 1
+    assert db.execute("SELECT exp_id, main FROM resume_items WHERE id = ?", (award,)).fetchone()[:] == (e1, 0)
+    sided = li.one_sided(db)
+    assert sided["count"] == 1 and [r["id"] for r in sided["rows"]] == [lonely]

@@ -65,6 +65,13 @@
   {% endfor %}
 </div>
 
+<section class="card" id="faces">
+  <div class="card__head"><h2 class="card__title">이력서에 들어간 곳 {{ tip("이 경험이 이력서 항목의 어느 줄로 들어갔는지예요. 지원서 칸은 이 줄들에서 채워져요.") }}</h2><span class="muted small">{{ faces|length }}줄</span></div>
+  {% if faces %}<ul class="faces">{% for f in faces %}<li><a href="/resume#item-{{ f.id }}"><b>{{ f.section }}</b> {{ f.name }}</a>{% if f.main %} <i class="chip chip--weak">대표</i>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="muted small">아직 이력서 줄이 없어요</p>{% endif %}
+  {% if need %}<p class="small is-warn">이야기에 {{ need|join("·") }} 얘기가 있는데 그 이력서 줄이 없어요. 「장부 새로 정리」의 점검이 채워요.</p>{% endif %}
+</section>
+
 {% if numbers or num_bits %}
 <section class="card">
   <div class="card__head"><h2 class="card__title">숫자로 보는 성과</h2></div>

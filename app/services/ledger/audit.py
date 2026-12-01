@@ -16,12 +16,13 @@ from app.db.settings import get_setting, set_setting
 from app.services.ledger import items as ledger_items
 from app.services.llm.client import complete_json, pick_provider
 
-VERSION = "audit-v1"
+VERSION = "audit-v2"
 CARDS_PER_CALL = 40
 SAME_MIN = 0.3   # 합칠 두 카드 제목의 두 글자 조각 겹침(엉뚱한 카드를 합치지 않게)
 
 PROMPT = """너는 취업 준비생의 「장부」를 점검하는 담당이야. 장부는 이 사람의 이력·경험 전부를 이력서 표준표에 정리한 기록이야.
-아래 「경험 카드」(E번호, [대표 묶음])와 「칸 줄」(R번호)을 보고 두 가지를 찾아.
+아래 「경험 카드」(E번호, [대표 묶음])와 「칸 줄」(R번호, 끝의 (E번호)는 그 경험에 묶인 줄)을 보고 두 가지를 찾아.
+경험 하나는 이력서 여러 묶음에 줄을 가져야 해(해커톤에서 상 → 해커톤 참가 줄 + 수상 줄). 한쪽에만 있으면 누락이야.
 
 1. 빠진 줄: 경험 카드에 나온 사실인데 이력서 표준표의 다른 묶음에 줄이 없는 것. 「묶음과 칸」의 모든 대분류를 하나씩 대 봐.
    - 상을 받았으면(최우수상·대상·우수상·장려상·입상·선정 …) 「수상」 줄(상훈명·대회명·주최기관·수상일·수상등급).
@@ -29,7 +30,7 @@ PROMPT = """너는 취업 준비생의 「장부」를 점검하는 담당이야
    - 숫자로 된 성과면 「핵심성과」, 인턴·직장 경험의 업무면 「주요업무」, 쓴 언어·도구면 「프로그래밍 언어」·「기술스택」·「OA 활용능력」 등.
    - 결과물(서비스·앱·GitHub·블로그·포트폴리오·논문·특허)이 있으면 그 묶음, 해외에 다녀왔으면 「해외경험」 등, 봉사면 「봉사활동」.
    - 학교·회사·기관 이름이 나오는데 학력·경력 줄이 없으면 그 줄도.
-   - 이미 같은 내용의 R 줄이 있으면 빼. 카드에 없는 사실은 지어내지 마. 모르는 칸은 비워 둬.
+   - 그 경험에 묶인 같은 묶음 줄(같은 E 번호)이 이미 있으면 빼. 카드에 없는 사실은 지어내지 마. 모르는 칸은 비워 둬.
 2. 겹친 카드: 같은 경험(같은 대회·같은 회사·같은 프로젝트)이 카드 두 개 이상으로 나뉜 것. 비슷하기만 한 다른 경험은 넣지 마.
 
 묶음과 칸
@@ -58,7 +59,8 @@ def _cards(conn: sqlite3.Connection) -> list[dict]:
 
 def _rows_text(conn) -> str:
     return "\n".join(f"R{r['id']} [{r['section']}] " + " | ".join(f"{k}: {v}" for k, v in r["data"].items() if v)[:160]
-                     for r in ledger_items.summary_rows(conn)) or "(없음)"
+                     + (f" (E{r['exp']})" if r.get("exp") else "")
+                     for r in ledger_items.summary_rows(conn, linked=True)) or "(없음)"
 
 
 def _chunks(conn) -> list[list[dict]]:
@@ -101,7 +103,7 @@ def run(conn: sqlite3.Connection, provider=None, force: bool = False) -> dict:
             if not isinstance(r, dict) or not isinstance(r.get("fields"), dict):
                 continue
             src = _eid(r.get("from"), ids)
-            rid = ledger_items.add(conn, str(r.get("section") or "").strip(), r["fields"])
+            rid = ledger_items.add(conn, str(r.get("section") or "").strip(), r["fields"], src)   # 그 경험의 줄로 묶는다
             if rid:
                 out["rows"] += 1
                 if src:   # 그 카드의 근거 문단을 이 줄의 근거로도
@@ -208,10 +210,10 @@ def _desc_cols(section: str) -> list[str]:
 
 
 def _describe_todo(conn) -> list[list[dict]]:
-    """설명 칸이 다 빈 AI 칸 줄 중 근거 문단이 있는 것(이야기가 붙은 줄은 지원서가 이야기로 채우니 뺀다). 한 번 물은 줄(같은 근거)은 다시 안 묻는다(설정 ledger.described)."""
+    """설명 칸이 다 빈 AI 줄(경험의 대표 줄은 이야기와 같아서 뺀다) 중 근거 문단이 있는 것. 한 번 물은 줄(같은 근거)은 다시 안 묻는다(설정 ledger.described)."""
     done = set(get_setting(conn, "ledger.described") or [])
     todo = []
-    for r in conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND exp_id IS NULL ORDER BY id").fetchall():
+    for r in conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND main = 0 ORDER BY id").fetchall():
         cols = _desc_cols(r["section"])
         data = json.loads(r["data_json"] or "{}")
         if not cols or any(data.get(c) for c in cols):
@@ -333,10 +335,12 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
                 new = list(dict.fromkeys(keep if i == drop else i for i in ids))
                 conn.execute(f"UPDATE {table} SET experience_ids_json = ? WHERE rowid = ?", (json.dumps(new), r[0]))
     # 줄: 동생이 고친 줄·지운 줄은 남는 카드로 옮기고, AI 줄은 남는 카드 줄의 빈 칸만 채운 뒤 지운다
-    keep_row = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY id LIMIT 1", (keep,)).fetchone()
-    for r in conn.execute("SELECT id, source, data_json FROM resume_items WHERE exp_id = ?", (drop,)).fetchall():
-        if r["source"] in ("user", "hidden") or keep_row is None:
-            conn.execute("UPDATE resume_items SET exp_id = ? WHERE id = ?", (keep, r["id"]))
+    keep_row = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY main DESC, id LIMIT 1", (keep,)).fetchone()
+    for r in conn.execute("SELECT id, source, data_json, main FROM resume_items WHERE exp_id = ?", (drop,)).fetchall():
+        if r["source"] in ("user", "hidden") or keep_row is None or not r["main"]:
+            # 대표 줄이 아닌 줄(수상·교육 …)과 동생이 고친 줄은 남는 경험으로 옮긴다
+            conn.execute("UPDATE resume_items SET exp_id = ?, main = CASE WHEN ? THEN main ELSE 0 END WHERE id = ?",
+                         (keep, keep_row is None, r["id"]))
             keep_row = keep_row or r
         else:
             ledger_items.fill(conn, keep_row["id"], json.loads(r["data_json"] or "{}"))

@@ -34,7 +34,7 @@ def test_update_ledger_counts_batches(db, tmp_path):
     read_folder(db, setup_folder(tmp_path))
     ledger_update.update_ledger(db, FakeLLM())
     p = ledger_update.PROGRESS
-    assert p["running"] is False and p["done"] == p["total"] == 1
+    assert p["running"] is False and p["done"] == p["total"] == 2   # 이력서 정리·경험 정리 한 번씩
 
 
 def test_every_page_loads_progress_script(client):
