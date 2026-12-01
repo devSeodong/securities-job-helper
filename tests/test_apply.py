@@ -603,3 +603,18 @@ def test_recruiter_question_rows_are_named_by_the_question(client, page, tmp_pat
     assert by["handicap.handicapGradeCode"]["label"] == "장애정도"
     # 숨은 보기 묶음을 짚으면 보이는 목록 단추 쪽을 짚는다
     assert page.evaluate("(s) => window.__sjh.point(s, '골라 주세요', 0, false)", by["additionalInfo[0].selectedItem"]["sjh"])
+
+
+def test_label_memory_does_not_fill_graduate_school_without_history(client):
+    """「만점기준」「본교/분교」를 전에 손으로 골라 이름표로 기억해 둬도, 장부에 대학원 줄이 없으면 대학원 칸엔 안 쓴다."""
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (6, '카타증권', '영업')")
+    db.commit()
+    web.remember(db, "만점기준", "4.5")
+    web.remember(db, "본교/분교", "본교")
+    raw = [{"sjh": "g1", "label": "만점기준", "type": "select-one", "tag": "select", "name": "graduateSchool[0].perfectScore",
+            "options": ["만점기준", "4.5"], "section": "대학원 > 성적", "off": True},
+           {"sjh": "g2", "label": "본교/분교", "type": "radio", "name": "graduateSchool[0].headOrBranch",
+            "options": ["본교", "분교"], "section": "대학원"}]
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 6, web.fields_from(raw), use_ai=False)}
+    assert rows["g1"]["status"] == "none" and rows["g2"]["status"] == "none", rows
