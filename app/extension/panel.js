@@ -107,6 +107,17 @@ async function call_all(name, ...args) {
 function say(t) { $("msg").textContent = t; }
 
 // ---------------------------------------------------------------- 이 화면 읽기
+async function scan_plan() {
+  const res = await call_all("scan", "f");
+  const fields = [];
+  st.frames = {};
+  for (const fr of res) for (const f of fr.result || []) { st.frames[f.sjh] = fr.frameId; fields.push(f); }
+  st.fields = fields;
+  const j = await api("/ext/plan", { pid: st.pid, url: st.url, fields });
+  st.rows = j.rows || [];
+  return j;
+}
+
 async function read() {
   if (!st.pid) return say("먼저 어느 공고에 지원하는지 골라 주세요.");
   if (st.reading) return;
@@ -115,13 +126,19 @@ async function read() {
   say("화면의 칸을 읽고 내 자료와 맞추고 있어요. 보통 5~30초 걸려요.");
   try {
     await inject();
-    const res = await call_all("scan", "f");
-    const fields = [];
-    st.frames = {};
-    for (const fr of res) for (const f of fr.result || []) { st.frames[f.sjh] = fr.frameId; fields.push(f); }
-    st.fields = fields;
-    const j = await api("/ext/plan", { pid: st.pid, url: st.url, fields });
-    st.rows = j.rows || [];
+    let j = await scan_plan();
+    // 장부 줄이 화면 줄보다 많은 묶음(자격증 3개인데 칸은 1줄): 「+」를 눌러 줄을 만들고 한 번 더 읽는다
+    if ((j.more || []).length) {
+      st.filling = true;   // 줄을 만드는 동안 생긴 칸 때문에 또 읽지 않게
+      let added = 0;
+      try {
+        for (const m of j.more) added += (await call(st.frames[m.sjh], "addRows", m.sjh, m.add, m.prefix).catch(() => 0)) || 0;
+      } finally { setTimeout(() => { st.filling = false; }, 1500); }
+      if (added) {
+        j = await scan_plan();
+        j.msg = `「+」를 눌러 칸 ${added}줄을 더 만들었어요. ` + (j.msg || "");
+      }
+    }
     build();
     say(j.msg);
     st.watch = true;

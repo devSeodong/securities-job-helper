@@ -132,7 +132,7 @@ async def plan(request: Request):
     if added:
         msg += f" 자소서 문항 {added}개를 앱에 가져왔어요."
     return {"ok": True, "msg": msg, "rows": [_public(r) for r in rows], "summary": c, "entry": entry,
-            "essays": sum(f.kind == "essay" for f in fields), "essays_added": added,
+            "essays": sum(f.kind == "essay" for f in fields), "essays_added": added, "more": web.more_rows(conn, rows),
             "open": f"/postings/{pid}" if added else None}
 
 
