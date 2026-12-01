@@ -25,7 +25,7 @@ from app.db import connect
 from app.db.settings import get_setting
 from app.services.ingest.pipeline import PROGRESS, has_changes, read_folder
 from app.services.ingest.scan import IGNORED_PREFIXES
-from app.services.ledger.update import pending_paragraphs, update_ledger
+from app.services.ledger.update import pending_paragraphs
 
 log = logging.getLogger(__name__)
 FOLDER_KEY = "materials.folder"
@@ -168,28 +168,23 @@ class FolderWatcher:
         except Exception:
             log.exception("질문 맞추기 실패")
 
-    def _audit(self, conn) -> None:
-        """다 읽었으면 장부 점검(빠진 줄·겹친 카드). 입력이 같으면 AI 를 안 부른다. 실패해도 장부는 그대로."""
-        try:
-            from app.services.ledger import audit
-            from app.services.ledger.update import pending_paragraphs
-            if not pending_paragraphs(conn):
-                audit.finish(conn, self.ledger_provider)
-        except Exception:
-            log.exception("장부 점검 실패")
-
     def _ledger(self, conn) -> None:
+        """「장부 새로 정리」와 같은 일(`resume.run`). 새 방식으로 처음부터 다시 읽어야 하면 AI 를 많이 불러서
+        저절로 하지 않고 버튼을 기다린다."""
+        from app.services.profile import resume
         self._ledger_due = None
+        if resume.needs_rebuild(conn):
+            self.ledger_status = "idle"
+            return
         self.ledger_status = "running"
         try:
-            s = update_ledger(conn, self.ledger_provider)
+            s, _ = resume.run(conn, self.ledger_provider)
         except Exception as e:  # 장부 실패도 감시를 멈추지 않는다
-            log.exception("경험 장부 갱신 실패")
+            log.exception("장부 정리 실패")
             self.ledger_error = str(e)
         else:
             self.ledger_error = s.error
             if not s.error:
-                self._audit(conn)
                 self._after_ledger(conn)
             if s.classified or s.new_experiences or s.conflicts:
                 self.mark_changed()

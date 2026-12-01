@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from datetime import date
 import re
+import logging
 import sqlite3
 
 from app.db.settings import get_setting, set_setting
@@ -21,6 +22,7 @@ from app.services.llm.client import LLMError
 from app.services.profile.resume_catalog import (END_COLS, GROUPS, SECTIONS, START_COLS, col_for, norm,
                                                  sections_of)
 
+log = logging.getLogger(__name__)
 MAX_CARDS = 2000
 EXTRA = "추가 경험"
 
@@ -367,9 +369,30 @@ def paragraphs(conn: sqlite3.Connection) -> dict:
             "other": c.get("none", 0), "pending": c.get("pending", 0) + c.get("unclassified", 0)}
 
 
-def build(conn: sqlite3.Connection, provider=None) -> str:
-    """장부 다시 정리: 모든 문단을 새로 읽어 표준표 줄·경험 카드를 채운다(경험 카드·내가 고친 줄은 그대로).
-    이력서 항목만의 AI 는 없다. 장부가 곧 이력서 항목이다."""
+def needs_rebuild(conn: sqlite3.Connection) -> bool:
+    """예전 구조로 읽은 판정이 남아 있어 새 방식으로 처음부터 다시 읽어야 하면 True.
+    이때는 폴더 감시가 저절로 정리하지 않고 「장부 새로 정리」를 기다린다(AI 를 많이 불러서)."""
+    from app.services.ledger.prompt import STRUCTURE as LEDGER_VERSION
+    if built(conn) or get_setting(conn, "ledger.reset_for") == LEDGER_VERSION:
+        return False
+    return conn.execute("SELECT 1 FROM para_verdicts LIMIT 1").fetchone() is not None
+
+
+def calls(conn: sqlite3.Connection) -> int:
+    """「장부 새로 정리」가 부를 AI 횟수 어림."""
+    from app.services.ledger import audit
+    from app.services.ledger import update as ledger
+    if not needs_rebuild(conn):
+        return (2 * len(ledger.batches(ledger._pending(conn, "rows"))) + len(ledger.batches(ledger._pending(conn, "story")))
+                + audit.pending_calls(conn))
+    total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
+                         "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
+    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0   # 이력서 정리·경험 정리 두 번 읽는다
+
+
+def run(conn: sqlite3.Connection, provider=None):
+    """장부 정리 한 번: 새 방식이 처음이면 판정을 지우고 → 안 읽은 문단 → 다 읽었으면 점검 → 묶음 정리.
+    「장부 새로 정리」 버튼과 폴더 감시가 같이 쓴다. (update_ledger 요약, 점검 요약)을 돌려준다."""
     from app.services.ledger import items as ledger_items
     from app.services.ledger import update as ledger
     from app.services.ledger.prompt import STRUCTURE as LEDGER_VERSION
@@ -378,17 +401,30 @@ def build(conn: sqlite3.Connection, provider=None) -> str:
         ledger_items.reset(conn)
         set_setting(conn, "ledger.reset_for", LEDGER_VERSION)
     s = ledger.update_ledger(conn, provider)
-    if s.error:
-        return s.error
     a = {"back": 0, "rows": 0, "merged": 0}
+    if s.error:
+        return s, a
     if not ledger.pending_paragraphs(conn):   # 문단을 다 읽었을 때만 점검(빠진 줄·겹친 카드·「이력 아님」 다시 보기)
         from app.services.ledger import audit
-        a = audit.finish(conn, provider)
+        try:
+            a = audit.finish(conn, provider)
+        except Exception:   # 점검이 실패해도 읽은 장부는 그대로 두고 다음 정리 때 다시 한다
+            log.exception("장부 점검 실패")
+            conn.rollback()
     ledger_items.place_orphans(conn)
     ledger_items.sync_categories(conn)
     if not ledger.pending_paragraphs(conn):
         set_setting(conn, "ledger.version", LEDGER_VERSION)
     conn.commit()
+    return s, a
+
+
+def build(conn: sqlite3.Connection, provider=None) -> str:
+    """장부 새로 정리(버튼): 모든 문단을 새로 읽어 표준표 줄·경험 카드를 채운다(경험 카드·내가 고친 줄은 그대로).
+    이력서 항목만의 AI 는 없다. 장부가 곧 이력서 항목이다."""
+    s, a = run(conn, provider)
+    if s.error:
+        return s.error
     msg = f"자료 문단 {s.classified:,}개를 장부에 정리했어요. 새 경험 {s.new_experiences}개, 이력서 줄 {s.items}개를 채웠어요."
     if a["rows"] or a["merged"] or a["back"]:
         msg += f" 점검에서 빠진 줄 {a['rows']}개를 더하고, 같은 경험 카드 {a['merged']}쌍을 합치고, 다시 본 문단 {a['back']}개를 넣었어요."

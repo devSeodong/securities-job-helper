@@ -6,12 +6,11 @@ import json
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from starlette.concurrency import run_in_threadpool
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.notion import export as notion
 from app.services.ledger import category, digest, gaps
-from app.services.ledger.update import experience_detail, ledger_view, resolve_conflict, update_ledger
+from app.services.ledger.update import experience_detail, ledger_view, resolve_conflict
 from app.services.llm.providers import LLMError
 
 
@@ -113,17 +112,10 @@ def change_category(request: Request, exp_id: int, category: str = Form(...)):
 
 
 @router.post("/experiences/refresh")
-async def refresh(request: Request):
-    watcher = request.app.state.watcher
-    if watcher.running:
-        watcher.request_ledger()
-        request.app.state.flash = "경험 장부를 갱신하고 있어요. 끝나면 화면이 저절로 바뀌어요."
-    else:  # 감시가 꺼져 있으면(테스트 등) 바로 한다
-        s = await run_in_threadpool(update_ledger, request.app.state.db)
-        request.app.state.flash = s.error or (
-            f"문단 {s.classified}개를 분류했어요. 새 경험 {s.new_experiences}개"
-            + (f", 확인할 다른 값 {s.conflicts}개" if s.conflicts else "") + "."
-        )
+def refresh(request: Request):
+    """예전 「경험 장부 갱신」 주소. 이제 「장부 새로 정리」와 같은 일을 한다."""
+    from app.routes.resume import start_build
+    start_build(request)
     return RedirectResponse("/experiences", status_code=303)
 
 
