@@ -243,7 +243,8 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         mine = answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))
-        if not v and not mine and (gone := _not_in_history(res_items, key)):
+        # 이름표로만 기억한 값(「만점기준 4.5」)은 어느 학교 칸인지 모른다: 장부에 그 묶음 줄이 없으면(대학원) 기억도 안 쓴다
+        if not v and (gone := _not_in_history(res_items, key)):
             row.update(status="none", why=gone)   # 대학원·경력 3 처럼 장부에 그 줄이 없는 묶음: 채우지도 묻지도 않는다
             rows.append(row)
             continue
