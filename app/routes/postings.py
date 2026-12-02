@@ -170,7 +170,10 @@ def essay_page(request: Request, pid: int, qid: int):
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     page = dict(nav_page("/"))
-    page["headline"] = (f"{v['q']['no']}번 문항을 {v['current']['version']}번째 버전까지 썼어요" if v["current"]
+    cur = v["current"]
+    page["headline"] = (f"{v['q']['no']}번 문항은 {cur['restored_from']}번째 버전을 다시 불러온 글이에요"
+                        if cur and cur.get("restored_from") and not (cur.get("notes") or {}).get("edited") else
+                        f"{v['q']['no']}번 문항을 {cur['version']}번째 버전까지 썼어요" if cur
                         else f"{v['q']['no']}번 문항을 쓰기 시작해요")
     return templates.TemplateResponse(request, "essay.html",
                                       {"nav": NAV, "page": page, "v": v, "message": _flash(request)})
@@ -181,8 +184,17 @@ async def essay_save(request: Request, pid: int, qid: int):
     form = await request.form()
     ids = [int(x) for x in form.getlist("exp") if str(x).isdigit()]
     try:
-        ver, new = essays.save(request.app.state.db, pid, qid, str(form.get("text", "")), ids)
-        request.app.state.flash = f"{ver}번째 버전으로 저장했어요." if new else "바뀐 내용이 없어서 그대로 뒀어요."
+        src = str(form.get("restored_from") or "")          # 「다시 불러오기」로 넣은 옛 버전을 저장할 때
+        notes = None
+        if src.isdigit():
+            try:
+                same = essays.version_of(request.app.state.db, pid, qid, int(src))["text"].strip() == str(form.get("text", "")).replace("\r\n", "\n").strip()
+                notes = {"restored_from": int(src)} if same else {"restored_from": int(src), "edited": True}
+            except KeyError:
+                pass
+        ver, new = essays.save(request.app.state.db, pid, qid, str(form.get("text", "")), ids, notes=notes)
+        request.app.state.flash = ((f"불러온 {src}번째 글을 {ver}번째 버전으로 저장했어요." if notes else f"{ver}번째 버전으로 저장했어요.")
+                                   if new else "바뀐 내용이 없어서 그대로 뒀어요.")
     except KeyError:
         return RedirectResponse(f"/postings/{pid}", status_code=303)
     except ValueError as e:
@@ -204,14 +216,14 @@ def essay_done(request: Request, pid: int, qid: int, on: str = Form(""), exp: li
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#others", status_code=303)
 
 
-@router.post("/postings/{pid}/essays/{qid}/restore")
-def essay_restore(request: Request, pid: int, qid: int, version: int = Form(...)):
+@router.get("/postings/{pid}/essays/{qid}/versions/{ver}")
+def essay_version(request: Request, pid: int, qid: int, ver: int):
+    """「다시 불러오기」가 답 칸에 넣을 옛 버전 글. 저장하지 않는다."""
+    from fastapi.responses import JSONResponse
     try:
-        ver = essays.restore(request.app.state.db, pid, qid, version)
-        request.app.state.flash = f"{version}번째 버전을 {ver}번째 버전으로 다시 불러왔어요."
+        return JSONResponse(essays.version_of(request.app.state.db, pid, qid, ver))
     except KeyError:
-        pass
-    return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
+        return JSONResponse({"error": "그 버전이 없어요."}, status_code=404)
 
 
 @router.get("/postings/{pid}/preview", response_class=HTMLResponse)

@@ -30,9 +30,9 @@ def test_versions_and_restore(db, posting):
     assert essays.save(db, pid, qid, "첫 초안", [1]) == (1, True)
     assert essays.save(db, pid, qid, "첫 초안\r\n", [1]) == (1, False)   # 같은 내용이면 버전 안 늘림
     assert essays.save(db, pid, qid, "고친 초안", [1, 2]) == (2, True)
-    assert essays.restore(db, pid, qid, 1) == 3
+    assert essays.version_of(db, pid, qid, 1) == {"version": 1, "text": "첫 초안", "experience_ids": [1]}   # 불러오기는 저장 안 함
     vs = essays.versions(db, qid)
-    assert [v["version"] for v in vs] == [3, 2, 1] and vs[0]["text"] == "첫 초안" and vs[0]["experience_ids"] == [1]
+    assert [v["version"] for v in vs] == [2, 1]
     assert db.execute("SELECT status FROM postings WHERE id = ?", (pid,)).fetchone()[0] == "writing"
     with pytest.raises(KeyError):
         essays.save(db, pid + 99, qid, "x", [])
@@ -66,8 +66,10 @@ def test_editor_pages(client, monkeypatch):
     r = client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "지원 동기 초안", "exp": ["1"]})
     assert "1번째 버전으로 저장했어요" in r.text and "checked" in r.text
     client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "지원 동기 두 번째"})
-    r = client.post(f"/postings/{pid}/essays/{qid}/restore", data={"version": "1"})
-    assert "3번째 버전으로 다시 불러왔어요" in r.text and "지원 동기 초안</textarea>" in r.text
+    old = client.get(f"/postings/{pid}/essays/{qid}/versions/1").json()
+    assert old["text"] == "지원 동기 초안" and essays.versions(db, qid)[0]["version"] == 2     # 불러오기만으론 버전이 안 늘어요
+    r = client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": old["text"], "exp": ["1"], "restored_from": "1"})
+    assert "불러온 1번째 글을 3번째 버전으로 저장했어요" in r.text and "지원 동기 초안</textarea>" in r.text
     r = client.get(f"/postings/{pid}")
     assert "이어 쓰기" in r.text and "3번째 버전" in r.text
 
@@ -136,6 +138,28 @@ def test_editor_folds_long_lists(client):
     assert page.count('class="is-more" hidden') >= 9
     assert "이전 버전" in page and page.count('ver-row is-more') >= 2
 
+
+def test_load_old_version_does_not_pile_up_versions(client):
+    """다시 불러오기는 답 칸에 넣기만 하고(버전 안 늘림), 저장할 때만 「N번째를 다시 불러옴」 버전이 생긴다."""
+    from app.services.postings import essays
+    from tests.test_panel_review import _setup
+    db = client.app.state.db
+    pid, qid = _setup(db)                          # 1번째
+    essays.save(db, pid, qid, "두 번째 글", [1])    # 2번째
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'data-load="1"' in page and "/restore" not in page
+    for _ in range(3):
+        client.get(f"/postings/{pid}/essays/{qid}/versions/1")
+    assert len(essays.versions(db, qid)) == 2
+    first = essays.versions(db, qid)[-1]["text"]
+    client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": first, "exp": ["1"], "restored_from": "1"})
+    v = essays.versions(db, qid)[0]
+    assert v["version"] == 3 and v["kind"] == "1번째를 다시 불러옴"
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "1번째 버전을 다시 불러온 글이에요" in page and "1번째를 다시 불러옴" in page and "지금 글" in page
+    client.post(f"/postings/{pid}/essays/{qid}/save", data={"text": "두 번째 글 조금 고침", "exp": ["1"], "restored_from": "2"})
+    assert essays.versions(db, qid)[0]["kind"] == "2번째를 불러와 고침"
+    assert client.get(f"/postings/{pid}/essays/{qid}/versions/99").status_code == 404
 
 def test_mark_question_done_and_see_it_everywhere(client):
     """「이 문항 마무리했어요」: 적던 글은 먼저 저장, 다른 문항 목록·공고 화면·지원 현황에 마무리 수가 보이고 뒤에 고치면 표시."""
