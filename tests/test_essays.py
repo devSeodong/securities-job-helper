@@ -194,3 +194,5 @@ def test_stay_in_place_after_submit_even_with_hash():
     src = (Path(__file__).resolve().parents[1] / "app/static/app.js").read_text(encoding="utf-8")
     assert "if (y && !location.hash)" not in src
     assert 'history.scrollRestoration = "manual"' in src and 'addEventListener("load", () => { stay();' in src
+    # AI 작업이 끝나 새로 고칠 때·「화면 새로 고침」·뒤로 가기도 같은 자리(떠날 때 늘 적어 둠)
+    assert 'addEventListener("pagehide", keep)' in src and 'nav === "reload"' in src

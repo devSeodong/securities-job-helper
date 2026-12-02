@@ -217,21 +217,27 @@
     if (input && input.files.length) input.form.requestSubmit();
   });
 
-  // 저장하고 같은 화면으로 돌아오면 보던 자리에 머문다(맨 위로 튀지 않게)
-  document.addEventListener("submit", e => {
-    if (e.defaultPrevented) return;
-    try { sessionStorage.setItem("scroll:" + location.pathname, String(window.scrollY)); } catch (_) { /* 없어도 된다 */ }
-  });
+  // 보던 자리 지키기. 같은 화면이 다시 뜨는 모든 경우(폼 저장 뒤 돌아옴, AI 작업이 끝나 새로 고침, 「화면 새로 고침」,
+  // 뒤로 가기)에 보던 자리에 머문다. 주소 끝 #자리(#review·#fb·#others …)보다 보던 자리가 먼저다.
+  // 다른 화면의 링크로 처음 들어올 때만 #자리나 맨 위로 간다.
+  // 버튼마다 따로 막지 않고 떠날 때(pagehide) 늘 적어 두고, 뜰 때 「같은 화면이 다시 뜬 것」인지만 본다.
   try {
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";   // 브라우저가 따로 옮기지 않게
     const key = "scroll:" + location.pathname;
+    const keep = () => { try { sessionStorage.setItem(key, String(window.scrollY)); } catch (_) { /* 없어도 된다 */ } };
+    window.addEventListener("pagehide", keep);
+    document.addEventListener("submit", e => { if (!e.defaultPrevented) keep(); });
     const y = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
-    if (y) {
-      // 이 화면에서 누르고 같은 화면으로 돌아왔으면 주소 끝 #자리(#fb·#others …)보다 보던 자리가 먼저다.
-      // 브라우저는 다 뜰 때까지 #자리로 몇 번 더 옮기므로 다 뜬 뒤에도 한 번 더 둔다.
-      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    const nav = (performance.getEntriesByType && performance.getEntriesByType("navigation")[0] || {}).type;
+    let from = "";
+    try { from = document.referrer ? new URL(document.referrer).pathname : ""; } catch (_) { /* 없어도 된다 */ }
+    const again = nav === "reload" || nav === "back_forward" || from === location.pathname;
+    if (y !== null && again) {
       const stay = () => window.scrollTo(0, Number(y));
       stay();
+      // 브라우저는 다 뜰 때까지 #자리로 몇 번 더 옮기고, 글꼴·그림이 늦게 들어오면 높이가 바뀌어서 다 뜬 뒤에도 한 번 더 둔다
+      document.addEventListener("DOMContentLoaded", stay, {once: true});
       window.addEventListener("load", () => { stay(); requestAnimationFrame(stay); }, {once: true});
     }
   } catch (_) { /* 없어도 된다 */ }
