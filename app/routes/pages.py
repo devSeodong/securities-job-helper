@@ -135,8 +135,11 @@ THEMES = ("light", "dark")
 
 
 def ui_theme(request) -> str:
-    """화면 밝기: 밝게 · 어둡게(설정 ui.theme). 브라우저 설정은 따르지 않는다."""
+    """화면 밝기: 밝게 · 어둡게(설정 ui.theme). 브라우저 설정은 따르지 않는다.
+    인쇄·PDF 화면(?print=1)은 늘 밝게: 종이엔 흰 바탕에 검은 글씨여야 하고, 브라우저가 배경을 안 찍으면 밝은 글씨가 안 보인다."""
     try:
+        if request.query_params.get("print"):
+            return "light"
         from app.db.settings import get_setting
         t = get_setting(request.app.state.db, "ui.theme")
         return t if t in THEMES else "light"

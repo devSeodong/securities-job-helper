@@ -1,4 +1,11 @@
 // 모든 화면 공통: 오른쪽 아래 진행 칩과, 오래 걸리는 버튼의 「처리하는 중」 표시
+// 인쇄·PDF 는 어떤 화면이든 밝게 찍는다(어두운 화면 그대로 찍으면 흰 종이에 밝은 글씨가 남는다). 다 찍으면 되돌린다
+(() => {
+  const root = document.documentElement;
+  let was = null;
+  window.addEventListener("beforeprint", () => { was = root.dataset.theme || null; root.dataset.theme = "light"; });
+  window.addEventListener("afterprint", () => { if (was) root.dataset.theme = was; was = null; });
+})();
 (() => {
   // 초 → 「42초」「9분 25초」「1시간 3분」
   const fmt = s => {
