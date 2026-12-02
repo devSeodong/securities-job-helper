@@ -85,6 +85,9 @@ def board(conn: sqlite3.Connection, tab: str = "all", today: date | None = None)
         p["col"] = "submitted" if p["status"] in ("submitted", "result") else p["status"]
         p["dday_n"], p["dday"] = d_day(p["deadline_at"], today)
         p["next"] = next_step(conn, p)
+        from app.services.postings.essays import done_count
+        nd, nq = done_count(conn, p["id"])
+        p["done"] = f"마무리 {nd}/{nq}" if nq else ""
         p["initial"] = (p["company"] or "?")[:1]
         ann = _date(p["announce_at"])
         if p["col"] == "submitted":

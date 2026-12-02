@@ -25,7 +25,10 @@
   <div>
   <section class="card">
     {% set jk = v.posting.id ~ ":" ~ v.q.id %}
-    <div class="card__head"><div class="ans-head"><h2 class="card__title">답안 작성</h2>
+    <div class="card__head"><div class="ans-head"><span class="ans-title"><h2 class="card__title">답안 작성</h2>
+      {% set pg = (v.others|selectattr("id", "equalto", v.q.id)|first).progress %}
+      {% if v.current %}<button class="donebox{% if pg.done %} is-on{% endif %}" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/done" name="on" value="{{ '' if pg.done else '1' }}" role="switch" aria-checked="{{ 'true' if pg.done else 'false' }}"><i></i>이 문항 마무리했어요</button>
+      {% if pg.edited %}<span class="donebox__edited">마무리 뒤 고침</span>{% endif %}{% endif %}</span>
       {% if v.current %}<span class="ans-meta"><b>{{ v.current.version }}번째 버전</b> · {{ v.current.created_at|when }} {{ "AI가 씀" if v.current.source == "ai" else "저장" }}{% if v.last_draft %} · AI 초안 {{ v.last_draft.created_at|when }}{% if v.last_draft.version != v.current.version %} ({{ v.last_draft.version }}번째){% endif %}{% else %} · AI 초안 아직 안 씀{% endif %}</span>{% endif %}</div>
       {% if v.q.char_limit %}{% set over = v.counts.with_spaces - v.q.char_limit %}<span class="fit-slot" id="fit-slot"{% if over <= 0 and not busy("fit:" ~ jk) %} hidden{% endif %}>{% if busy("fit:" ~ jk) %}<span class="btn btn--white btn--sm is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>줄이는 중</span>{% else %}<button class="btn btn--warn btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit"><span id="fit-over">{{ "{:,}".format(over if over > 0 else 0) }}자 넘음</span> · 글자 수 맞추기</button>{% endif %}</span>{% endif %}
       <span class="counter" id="counter" data-limit="{{ v.q.char_limit or '' }}">
@@ -108,11 +111,15 @@
   {% endif %}
   {% if v.others|length > 1 %}
   <section class="card">
-    <div class="card__head"><h2 class="card__title">이 공고의 다른 문항</h2>
+    {% set nd = v.others|selectattr("progress.done")|list|length %}
+    <div class="card__head" id="others"><h2 class="card__title">이 공고의 문항 <span class="qdone-count{% if nd == v.others|length %} is-all{% endif %}">마무리 {{ nd }}/{{ v.others|length }}</span></h2>
       <a class="btn btn--white btn--sm" href="/postings/{{ v.posting.id }}/preview">전체 미리보기</a></div>
-    <ul class="rows">{% for o in v.others %}{% if o.id != v.q.id %}
-      <li><a class="item" href="/postings/{{ v.posting.id }}/essays/{{ o.id }}"><span class="item__avatar">{{ o.no }}</span><span class="item__body"><span>{{ o.text }}</span></span><span class="item__chev">›</span></a></li>
-    {% endif %}{% endfor %}</ul>
+    <ul class="rows qstatus">{% for o in v.others %}{% set g = o.progress %}
+      <li><a class="item{% if o.id == v.q.id %} is-now{% endif %}" href="/postings/{{ v.posting.id }}/essays/{{ o.id }}"><span class="item__avatar">{{ o.no }}</span><span class="item__body"><span>{{ o.text }}</span>{% if o.id == v.q.id %}<small>지금 문항</small>{% endif %}</span>
+        <span class="qstatus__side">{% if g.done %}<b class="qstatus__done">✓ 마무리{% if g.edited %} · 뒤에 고침{% endif %}</b>{% else %}<span class="qstatus__stage">{{ g.stage }}</span>{% endif %}
+          {% if g.chars or g.limit %}<span class="qstatus__chars{% if g.state == 'over' %} is-over{% endif %}">{{ "{:,}".format(g.chars) }}{% if g.limit %} / {{ "{:,}".format(g.limit) }}{% endif %}자</span>{% endif %}</span>
+        <span class="item__chev">›</span></a></li>
+    {% endfor %}</ul>
   </section>
   {% endif %}
   </div>
@@ -155,10 +162,9 @@
     <div class="card__head"><h2 class="card__title">쓸 경험 {% if v.plan %}{{ tip("AI가 문항마다 겹치지 않게 나눠 준 경험이 먼저 체크돼 있어요. 다른 문항에 쓴 경험은 「N번에 씀」으로 맨 아래에 두고, 체크해도 초안에서는 빼요.") }}{% else %}{{ tip("문항과 공고 핵심 낱말이 겹치는 카드에 「추천」을 붙였어요. AI 초안을 쓰면 문항 전체를 보고 겹치지 않게 나눠요.") }}{% endif %}</h2></div>
     {% if v.experiences %}
     {% set exps = v.experiences %}{# 이미 체크·추천 순 #}
-    {% if exps|length > 5 %}<input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">{% endif %}
     <ul class="rows exp-pick" id="exp-pick">
       {% for e in exps %}
-      <li{% if loop.index > 5 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
+      <li{% if loop.index > 5 and not e.linked %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
         <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
         <span class="item__body"><strong>{% if e.star %}<span class="starb is-on" title="즐겨찾기">★</span>{% endif %}{{ e.title }}</strong>
           {% if e.why %}<span class="exp-pick__why">AI가 고른 까닭 · {{ e.why }}</span>{% endif %}
@@ -168,8 +174,23 @@
       </label></li>
       {% endfor %}
     </ul>
-    <p class="muted small" id="exp-none" hidden>찾는 경험이 없어요.</p>
-    {% if exps|length > 5 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="exp-more" data-n="{{ exps|length - 5 }}">{{ exps|length - 5 }}개 더 보기</button>{% endif %}
+    {% if exps|length > 5 %}<button class="btn btn--ghost btn--sm btn--block" type="button" id="exp-all-open">경험 {{ exps|length }}개 전체 보기</button>
+    {# 전체 목록은 모달에서: 같은 목록(같은 체크 칸)을 모달로 옮겨 보여 주고 닫으면 카드로 돌려놓는다 #}
+    <dialog class="modal exp-modal" id="exp-all" aria-labelledby="exp-all-title">
+      <div class="card__head"><h2 class="card__title" id="exp-all-title">쓸 경험 고르기</h2>
+        <button class="btn btn--primary btn--sm" type="button" data-exp-close>다 골랐어요</button></div>
+      <div class="exp-modal__q">
+        <p class="exp-modal__label">{{ v.q.no }}번 문항{% if v.q.char_limit %} · {{ v.q.char_limit }}자{% endif %}</p>
+        <p class="exp-modal__text">{{ v.q.text }}</p>
+        <p class="exp-modal__label">이 문항에서 중요한 것 {{ tip("문항별 경험 나누기 AI가 공고 직무에 맞춰 이 문항에서 꼭 보여 줘야 할 것을 적었어요. 이 말에 맞는 경험을 고르면 돼요.") }}</p>
+        {% if v.focus %}<p class="exp-modal__keys">{% for k in v.focus["keys"] %}<span class="exp-modal__key">{{ k }}</span>{% endfor %}</p>
+        {% if v.focus.line %}<p class="exp-modal__line">{{ v.focus.line }}</p>{% endif %}
+        {% else %}<p class="muted small">AI 초안을 쓰거나 경험을 나누면 여기에 정리돼요.</p>{% endif %}
+      </div>
+      <input class="input input--sm exp-search" type="search" id="exp-search" placeholder="경험 {{ exps|length }}개에서 찾기" aria-label="경험 찾기">
+      <div class="exp-modal__list" id="exp-all-list"></div>
+      <p class="muted small" id="exp-none" hidden>찾는 경험이 없어요.</p>
+    </dialog>{% endif %}
     {% else %}
     <p class="muted">아직 경험 카드가 없어요. 내 자료에서 경험 장부를 먼저 만들어 주세요.</p>
     <a class="btn btn--weak" href="/materials">내 자료로 가기</a>
@@ -200,7 +221,7 @@
 <form id="swotmk" method="post" action="/companies/open" hidden><input type="hidden" name="company" value="{{ v.swot.company }}"><input type="hidden" name="refresh" value="1"></form>{% endif %}
   {% for f in v.feedback %}<form id="fbdel-{{ f.id }}" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback/{{ f.id }}/delete" data-nobusy hidden></form>{% endfor %}
   {% if v.current %}
-  <form class="fbpop" id="fbpop" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
+  <form class="fbpop" id="fbpop" method="post" data-keeps-typed action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
     <input type="hidden" name="quote"><input type="hidden" name="text">
     <q class="fbpop__quote"></q>
     <textarea class="input textarea" name="note" rows="3" placeholder="이 구절을 어떻게 바꿀까요? 예: 숫자를 앞으로, 더 짧게, 이 문장은 빼기" required></textarea>
@@ -230,19 +251,29 @@
       btn.textContent = open ? "접기" : label(btn.dataset.n);
     });
   };
-  fold("exp-more", "#exp-pick", n => `${n}개 더 보기`);
   fold("vers-more", "#vers", n => `이전 버전 ${n}개 더 보기`);
-  const q = document.getElementById("exp-search");
-  if (q) q.addEventListener("input", () => {
-    const t = q.value.trim().toLowerCase(), more = document.getElementById("exp-more");
-    let shown = 0;
-    document.querySelectorAll("#exp-pick > li").forEach(li => {
-      const hit = t ? li.dataset.q.includes(t) : !li.classList.contains("is-more") || more.dataset.open === "1";
-      li.hidden = !hit; if (hit) shown++;
+  // 쓸 경험 전체 보기: 카드의 목록을 모달로 옮겨 다 보이고, 닫으면 돌려놓고 앞 5개 + 체크한 것만 보인다
+  const dlg = document.getElementById("exp-all"), ul = document.getElementById("exp-pick"), q = document.getElementById("exp-search");
+  if (dlg && ul) {
+    const home = ul.parentNode, after = ul.nextSibling, slot = document.getElementById("exp-all-list");
+    const rows = () => [...ul.children];
+    const filter = () => {
+      const t = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      rows().forEach(li => { const hit = t.every(w => li.dataset.q.includes(w)); li.hidden = !hit; if (hit) shown++; });
+      document.getElementById("exp-none").hidden = shown > 0;
+    };
+    document.getElementById("exp-all-open").addEventListener("click", () => {
+      slot.appendChild(ul); q.value = ""; filter(); dlg.showModal();
     });
-    document.getElementById("exp-none").hidden = shown > 0;
-    if (more) more.hidden = !!t;
-  });
+    dlg.addEventListener("close", () => {
+      home.insertBefore(ul, after);
+      rows().forEach((li, i) => { li.hidden = i >= 5 && !li.querySelector("input").checked; });
+    });
+    dlg.querySelector("[data-exp-close]").addEventListener("click", () => dlg.close());
+    dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+    q.addEventListener("input", filter);
+  }
 })();
 </script>
 {% for g in v.gaps if g.status == "open" and g.question_id %}
@@ -287,8 +318,10 @@
     document.getElementById("dirty").hidden = t.value === saved;
   };
   t.addEventListener("input", upd);
-  window.addEventListener("beforeunload", e => { if (t.value !== saved && !t.form.dataset.submitting) e.preventDefault(); });
-  t.form.addEventListener("submit", () => { t.form.dataset.submitting = "1"; });
+  // 적은 글을 같이 보내 먼저 저장하는 폼(답 폼, data-keeps-typed: 피드백 달기)으로 떠날 땐 묻지 않는다
+  let keeping = false;
+  document.addEventListener("submit", e => { if (e.target === t.form || "keepsTyped" in e.target.dataset) keeping = true; }, true);
+  window.addEventListener("beforeunload", e => { if (t.value !== saved && !keeping) e.preventDefault(); });
   upd();
 })();
 </script>
