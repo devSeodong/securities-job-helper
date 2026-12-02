@@ -17,7 +17,7 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
+PLAN_VERSION = "essay-plan-v5"   # v5: 문항마다 꼭 보여 줄 것(focus), v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
 DRAFT_VERSION = "essay-draft-v10"   # v10: 기업 분석(R), v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
@@ -77,7 +77,10 @@ PLAN_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 설계를 돕�
 - 경험마다 이 문항에 고른 까닭을 25자 안의 짧은 말로 적는다(예: "고객 응대 개선을 숫자로 보여 줌"). 문장으로 늘어놓지 않는다.
 - 문항마다 회사 분석(사업·전략·최근 소식)을 꼭 참고해야 좋은 답이 되는지 swot 에 true/false 로 적는다
   (지원 동기·입사 후 포부·회사·산업 이해를 묻는 문항은 true, 성격·협업·실패 경험처럼 내 이야기만 묻는 문항은 false).
-JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자 안 까닭"}], "why": "한 줄 이유", "swot": true}]}
+- focus: 모든 문항(이미 정한 문항도)마다 이 문항에서 꼭 보여 줘야 할 것을 공고 직무에 맞춰 키워드 2~3개(각 10자 안)와
+  한 줄(40자 안)로 적는다(예: keys ["고객 관점", "숫자로 성과"], line "고객이 원한 것을 먼저 묻고 바꾼 결과를 숫자로").
+JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자 안 까닭"}], "why": "한 줄 이유", "swot": true}],
+ "focus": [{"no": 1, "keys": ["..."], "line": "..."}]}
 """
 
 
@@ -163,6 +166,17 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
         got[q["id"]] = (ids, whys, str(a.get("why") or "").strip())
         if isinstance(a.get("swot"), bool):      # 회사 분석 참고: 동생이 직접 켜고 끈 문항은 그대로
             conn.execute("UPDATE essay_questions SET use_swot = ? WHERE id = ? AND use_swot IS NULL", (int(a["swot"]), q["id"]))
+    by_all = {q["no"]: q for q in qs}
+    for f in (data.get("focus") or []) if isinstance(data, dict) else []:     # 문항에서 꼭 보여 줄 것(모든 문항)
+        try:
+            q = by_all.get(int(f.get("no")))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        keys = [str(k).strip()[:16] for k in (f.get("keys") or []) if str(k).strip()][:3]
+        line = str(f.get("line") or "").strip()[:60]
+        if q is not None and (keys or line):
+            conn.execute("UPDATE essay_questions SET focus_json = ? WHERE id = ?",
+                         (json.dumps({"keys": keys, "line": line}, ensure_ascii=False), q["id"]))
     old = {r["essay_question_id"]: json.loads(r["exp_reasons_json"] or "{}")
            for r in conn.execute("SELECT essay_question_id, exp_reasons_json FROM essay_plans")}
     out = {}
