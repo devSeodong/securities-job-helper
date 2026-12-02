@@ -26,7 +26,7 @@ def cache_key(provider: Provider, version: str, prompt: str) -> str:
 
 # 칸 이름 짝 맞추기·보기 고르기·요약·공고 요건 뽑기처럼 답이 정해진 쉬운 일은 가벼운 모델로 돌려 구독 한도를 아낀다.
 # 장부 정리·자소서 초안·검토·심사처럼 판단이 필요한 일은 기본(큰) 모델 그대로.
-LIGHT_PURPOSES = {"forms", "digest", "posting"}
+LIGHT_PURPOSES = {"forms", "digest", "posting", "memo"}
 # CLI 가 받는 모델 별칭. ChatGPT(Codex)는 구독 로그인에서 쓸 수 있는 작은 모델 이름이 자주 바뀌어 기본값을 두지 않는다
 # (설정 llm.light.gpt 로 넣을 수 있음). 가벼운 모델이 답하지 못하면 기본 모델로 한 번 더 부른다.
 LIGHT_MODELS = {"claude": "haiku", "gemini": "flash"}

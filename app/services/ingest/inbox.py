@@ -51,17 +51,29 @@ def _today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+# 경험 틀에서 채우지 않은 줄(「- 소속: ［모름］」, 「- 」)은 저장하지 않는다. 장부가 「모름」을 사실로 읽지 않게
+_BLANK_LINE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s*(?:[^:：\n]{1,30}[:：])?\s*(?:［모름］|\[모름\])?\s*$")
+
+
+def _drop_blanks(body: str) -> str:
+    return "\n".join(l for l in body.split("\n") if not _BLANK_LINE.match(l)).strip()
+
+
 def save_memo(folder: Path, title: str, body: str) -> Path:
-    body = body.strip()
+    """메모를 마크다운(.md) 파일로 남긴다. 본문이 「# 제목」으로 시작하면 그 줄을 제목으로 쓴다."""
+    body = _drop_blanks(body.strip().replace("\r\n", "\n"))
     if not body:
         raise InboxError("메모 내용이 비어 있어요.")
-    title = title.strip() or body.splitlines()[0][:30]
+    first = body.splitlines()[0]
+    heading = re.match(r"#{1,6}\s+(.+)", first)
+    title = title.strip() or (heading.group(1) if heading else first)[:30].strip("#* ").strip() or "메모"
     directory = Path(folder) / MEMO_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    path = unique_path(directory, f"{_today()}_{safe_name(title)}.txt")
+    path = unique_path(directory, f"{_today()}_{safe_name(title)}.md")
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-    # 메모장에서 바로 열리도록 UTF-8(BOM)과 Windows 줄바꿈으로 쓴다
-    text = f"{title}\n작성: {stamp} (취업 도우미에서 입력)\n\n{body}\n"
+    head = "" if first.startswith("# ") else f"# {title}\n\n"
+    # 메모장에서도 바로 열리도록 UTF-8(BOM)과 Windows 줄바꿈으로 쓴다
+    text = f"{head}{body}\n\n---\n작성: {stamp} (커리어원장에서 입력)\n"
     with path.open("x", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(text)
     return path
