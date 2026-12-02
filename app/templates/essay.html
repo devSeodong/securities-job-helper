@@ -26,7 +26,7 @@
   <section class="card">
     {% set jk = v.posting.id ~ ":" ~ v.q.id %}
     <div class="card__head"><div class="ans-head"><h2 class="card__title">답안 작성</h2>
-      {% if v.current %}<span class="ans-meta"><b>{{ v.current.version }}번째 버전</b> · {{ v.current.created_at|when }} {{ "AI가 씀" if v.current.source == "ai" else "저장" }}{% if v.last_draft %} · AI 초안 {{ v.last_draft.created_at|when }}{% if v.last_draft.version != v.current.version %} ({{ v.last_draft.version }}번째){% endif %}{% else %} · AI 초안 아직 안 씀{% endif %}</span>{% endif %}</div>
+      {% if v.current %}<span class="ans-meta"><b>{{ v.current.version }}번째 버전</b>{% if v.current.restored_from %} <span class="ans-restored">{{ v.current.kind }}</span>{% endif %} · {{ v.current.created_at|when }} {{ "AI가 씀" if v.current.source == "ai" else "불러옴" if v.current.restored_from else "저장" }}{% if v.last_draft %} · AI 초안 {{ v.last_draft.created_at|when }}{% if v.last_draft.version != v.current.version %} ({{ v.last_draft.version }}번째){% endif %}{% else %} · AI 초안 아직 안 씀{% endif %}</span>{% endif %}</div>
       {% if v.q.char_limit %}{% set over = v.counts.with_spaces - v.q.char_limit %}<span class="fit-slot" id="fit-slot"{% if over <= 0 and not busy("fit:" ~ jk) %} hidden{% endif %}>{% if busy("fit:" ~ jk) %}<span class="btn btn--white btn--sm is-busy" data-job="{{ "fit:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>줄이는 중</span>{% else %}<button class="btn btn--warn btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/fit"><span id="fit-over">{{ "{:,}".format(over if over > 0 else 0) }}자 넘음</span> · 글자 수 맞추기</button>{% endif %}</span>{% endif %}
       <span class="counter" id="counter" data-limit="{{ v.q.char_limit or '' }}">
         <span><strong id="c-with">{{ "{:,}".format(v.counts.with_spaces) }}</strong>{% if v.q.char_limit %} / {{ "{:,}".format(v.q.char_limit) }}자{% else %}자{% endif %}</span>
@@ -45,6 +45,8 @@
       {% if v.rules %}<ol class="rulebar__list">{% for r in v.rules %}{% set bad = v.violations|selectattr("rule", "equalto", r)|list %}
         <li{% if bad %} class="is-bad"{% endif %}>{{ r }}{% for x in bad %} <em>「{{ x.mark }}」가 {{ x.count }}군데 있어요</em>{% endfor %}</li>{% endfor %}</ol>{% endif %}
     </details>
+    <input type="hidden" name="restored_from" id="restored-from" value="">
+    <p class="loaded" id="loaded" hidden><span id="loaded-say"></span> <button class="link" type="button" id="loaded-undo">불러오기 전 글로</button></p>
     <textarea class="input textarea essay-text" id="text" name="text" rows="18" placeholder="여기에 답을 적어요. 오른쪽 「쓸 경험」을 보며 직접 쓰거나, 위 「AI 초안 쓰기」로 시작해도 돼요. 저장할 때마다 버전이 남아요.">{{ v.current.text if v.current else "" }}</textarea>
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
@@ -185,8 +187,9 @@
       <li class="item ver-row{% if loop.index > 3 %} is-more{% endif %}"{% if loop.index > 3 %} hidden{% endif %}><span class="item__body"><strong>{{ r.version }}번째 · {{ "{:,}".format(r.char_count) }}자{% if r.kind %} · {{ r.kind }}{% endif %}</strong>
         <small>{{ r.created_at|when }}{% if r.experience_ids %} · 경험 {{ r.experience_ids|length }}개{% endif %}</small></span>
         {% if not loop.first %}<button class="btn btn--ghost btn--sm" type="button" data-diff="{{ r.version }}:{{ v.versions[0].version }}">비교</button>
-        <button class="btn btn--ghost btn--sm" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/restore" name="version" value="{{ r.version }}">다시 불러오기</button>
+        <button class="btn btn--ghost btn--sm" type="button" data-load="{{ r.version }}">다시 불러오기</button>
         {% else %}<span class="tag tag--gray">지금</span>{% endif %}
+        {% if v.current.restored_from == r.version %}<span class="tag tag--blue">지금 글</span>{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -287,6 +290,23 @@
     document.getElementById("dirty").hidden = t.value === saved;
   };
   t.addEventListener("input", upd);
+  // 「다시 불러오기」: 옛 버전 글을 답 칸에 넣기만 한다. 「저장」을 눌러야 새 버전이 생긴다
+  const from = document.getElementById("restored-from"), bar = document.getElementById("loaded");
+  let before = null, beforeExp = null;
+  const setExp = ids => document.querySelectorAll('input[name="exp"]').forEach(c => { c.checked = ids.includes(+c.value); });
+  document.querySelectorAll("[data-load]").forEach(b => b.addEventListener("click", async () => {
+    const r = await fetch(`/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/versions/${b.dataset.load}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (before === null) { before = t.value; beforeExp = [...document.querySelectorAll('input[name="exp"]:checked')].map(c => +c.value); }
+    t.value = d.text; setExp(d.experience_ids); from.value = d.version; upd();
+    document.getElementById("loaded-say").textContent = `${d.version}번째 버전을 답 칸에 불러왔어요. 「저장」을 눌러야 이 글로 바뀌어요.`;
+    bar.hidden = false; t.scrollIntoView({block: "center", behavior: "smooth"});
+  }));
+  document.getElementById("loaded-undo").addEventListener("click", () => {
+    if (before === null) return;
+    t.value = before; setExp(beforeExp); from.value = ""; before = null; bar.hidden = true; upd();
+  });
   window.addEventListener("beforeunload", e => { if (t.value !== saved && !t.form.dataset.submitting) e.preventDefault(); });
   t.form.addEventListener("submit", () => { t.form.dataset.submitting = "1"; });
   upd();

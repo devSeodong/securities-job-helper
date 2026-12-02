@@ -32,7 +32,10 @@ def versions(conn, qid: int) -> list[dict]:
         d = dict(r)
         d["experience_ids"] = json.loads(d["experience_ids_json"] or "[]")
         d["notes"] = json.loads(d["notes_json"]) if d.get("notes_json") else None
-        d["kind"] = ("AI 글자 수 맞춤" if (d["notes"] or {}).get("fit") else "AI 초안") if d["source"] == "ai" else ""
+        d["restored_from"] = (d["notes"] or {}).get("restored_from")
+        d["kind"] = (("AI 글자 수 맞춤" if (d["notes"] or {}).get("fit") else "AI 초안") if d["source"] == "ai"
+                     else f"{d['restored_from']}번째를 불러와 고침" if d["restored_from"] and d["notes"].get("edited")
+                     else f"{d['restored_from']}번째를 다시 불러옴" if d["restored_from"] else "")
         out.append(d)
     return out
 
@@ -69,15 +72,14 @@ def keep_typed(conn: sqlite3.Connection, pid: int, qid: int, text: str | None, e
         pass
 
 
-def restore(conn: sqlite3.Connection, pid: int, qid: int, version: int) -> int:
-    """옛 버전을 새 버전으로 다시 쌓는다(기록은 지우지 않는다)."""
+def version_of(conn: sqlite3.Connection, pid: int, qid: int, version: int) -> dict:
+    """「다시 불러오기」: 옛 버전 글을 답 칸에 넣기만 한다(저장은 동생이 「저장」을 눌러야, 새 버전이 마구 쌓이지 않게)."""
     _question(conn, pid, qid)
-    r = conn.execute("SELECT text, experience_ids_json FROM essay_answers WHERE essay_question_id = ? AND version = ?",
+    r = conn.execute("SELECT version, text, experience_ids_json FROM essay_answers WHERE essay_question_id = ? AND version = ?",
                      (qid, version)).fetchone()
     if r is None:
         raise KeyError(version)
-    v, _ = save(conn, pid, qid, r["text"], json.loads(r["experience_ids_json"] or "[]"))
-    return v
+    return {"version": r["version"], "text": r["text"], "experience_ids": json.loads(r["experience_ids_json"] or "[]")}
 
 
 def _grams(text: str) -> set[str]:
