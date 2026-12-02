@@ -107,7 +107,7 @@ flowchart LR
 | **내 경험 · 이력서 항목** | 경험 카드와 이력서 줄이 서로 묶여 있어요. 한쪽에만 있는 것은 짚어 주고, ⭐ 즐겨찾기한 줄은 지원서에 먼저 들어가요. |
 | **답변할 질문** | 카드의 빈 칸마다 질문 하나. 아는 것만 답하면 그 칸에 들어가요. AI를 부르지 않아요. |
 | **공고** | 주소 · 붙여 넣기 · 크롬 확장으로 넣으면 요건 카드로 요약해요. 빠진 칸은 직접 고칠 수 있어요. 사람인 오픈 API로 새 공고도 찾아요. |
-| **회사 분석** | 뉴스 · DART 공시 · 재무를 앱이 먼저 읽고 AI가 SWOT과 자소서 포인트를 키워드로 정리해요. 합격 수기도 회사 옆에 모아요. |
+| **회사 분석** | 「기업 분석」은 DART 재무제표 · 직원 · 주주 · 배당과 주가를 앱이 직접 계산해 차트로 보여 주고(연간 · 분기, 기간 고르기, PDF 저장), 경제지 · 자본시장 기사와 AI 키워드 · 면접 질문을 한 화면에 모아요. 「SWOT」은 따로 정리하고, 최근 30일 소식은 채팅처럼 옆에 떠요. 합격 수기도 회사 옆에 모아요. |
 | **자소서** | 문항마다 경험을 겹치지 않게 나눠 초안을 써요. 문장마다 근거를 달고, 모르는 사실은 지어내지 않고 물어요. 구절을 드래그해 피드백을 달면 그 부분만 고쳐 써요. |
 | **모의 심사** | 2~15명의 심사위원이 여러 모델로 역할을 나눠 읽고, 서로 반박하고, 남은 지적만 고쳐요. 실시간으로 흘러나와요. |
 | **양식 채우기** | 회사 DOCX · HWPX(HWP는 변환) 지원서 양식의 표 칸을 찾아 장부 값으로 채워요. |
@@ -141,11 +141,11 @@ flowchart LR
 <table>
   <tr>
     <td width="50%"><img src="docs/images/essay.png" alt="자소서 편집기"></td>
-    <td width="50%"><img src="docs/images/company.png" alt="회사 분석"></td>
+    <td width="50%"><img src="docs/images/company.png" alt="기업 분석"></td>
   </tr>
   <tr>
     <td align="center"><b>자소서</b> · 쓰기 → 빠른 검토 → 모의 심사 → 마무리</td>
-    <td align="center"><b>회사 분석</b> · 근거 링크가 달린 SWOT</td>
+    <td align="center"><b>기업 분석</b> · DART 숫자로 그린 차트와 최근 30일 소식</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/posting.png" alt="공고 요건 카드"></td>
@@ -154,6 +154,14 @@ flowchart LR
   <tr>
     <td align="center"><b>공고</b> · 요건 카드와 회사 분석 키워드</td>
     <td align="center"><b>답변할 질문</b> · 아는 것만 답하면 장부로</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/panel_live.png" alt="모의 심사 실시간 토론"></td>
+    <td width="50%"><img src="docs/images/panel.png" alt="모의 심사 결과"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>모의 심사</b> · 심사위원 15명이 지적하고 서로 반박해요</td>
+    <td align="center"><b>심사 결과</b> · 남은 지적마다 고친 문장이나 물어볼 것 하나</td>
   </tr>
 </table>
 
