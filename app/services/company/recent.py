@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from app.services.company import swot
 from app.services.llm import client
 
-VERSION = "recent-1"
+VERSION = "recent-2"
 DAYS = 30
 KINDS = ("기사", "커뮤니티", "공시", "리포트", "회사")
 TONES = ("좋음", "보통", "나쁨")
@@ -21,7 +21,7 @@ PROMPT = """취업 준비생이 「{company}」에 지원하려고 해요. 최�
 
 찾을 곳
 - 기사: 국내 경제지·통신사 기사(실적, 사업, 인사, 사고·제재, 채용)
-- 커뮤니티: 블라인드·잡플래닛·네이버 카페·종목 토론방·X·유튜브 같은 곳에서 사람들이 이 회사를 어떻게 말하는지
+- 커뮤니티: 블라인드·잡플래닛·네이버 카페(독금사 등 취업 카페)·종목 토론방·X·유튜브 같은 곳에서 사람들이 이 회사를 어떻게 말하는지
 - 공시·리포트: DART 공시, 증권사·신용평가 리포트 요약
 
 지킬 것

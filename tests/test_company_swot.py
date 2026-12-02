@@ -107,7 +107,7 @@ def test_pages(client, monkeypatch):
     monkeypatch.setattr(sources, "_get", fake_get)
     monkeypatch.setattr(llm_client, "pick_provider", lambda conn, purpose: FakeSwotLLM())
     r = client.post("/companies/open", data={"company": "가나증권", "refresh": "1"}, follow_redirects=True)
-    assert "가나증권 분석" in r.text and "IB 최대 실적" in r.text and "DART 공시 ↗" in r.text
+    assert "가나증권 SWOT" in r.text and "IB 최대 실적" in r.text and "DART 공시 ↗" in r.text
     assert "dart.fss.or.kr" in r.text
     r = client.get("/companies")
     assert "가나증권" in r.text and "IB 최대 실적" in r.text
@@ -252,3 +252,71 @@ def test_recent_30_days(client, monkeypatch):
     assert "chat__bubble--up" in r.text and "chat__bubble--down" in r.text and "야근이 많다는 반응" in r.text
     assert "다시 찾기" in r.text and "IB 실적" in r.text
     assert sw["md"] == ""                                                       # SWOT 글과 따로
+
+
+class ReportLLM(FakeSwotLLM):
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        item = lambda p, s: {"point": p, "detail": p + " 설명", "src": s}
+        return Reply(text=json.dumps({
+            "one_line": "IB에 강한 중형 증권사",
+            "business": [{"name": "IB", "detail": "인수·주선 수수료", "share": "영업수익 40%", "src": ["B1"]}, {"name": "리테일", "detail": "위탁매매"}],
+            "peers": ["다라증권", "마바증권"],
+            "position": [item("중형사 상위", ["일반"])], "results": [item("영업이익 증가", ["K"])],
+            "drivers": [item("DCM 확대", ["B1"])], "risks": [item("PF 충당금", ["N3"])], "deals": [item("회사채 대표 주관", ["B1", "D1"])],
+            "finance_view": [item("IB 비중 큼", ["K"])],
+            "interview": [{"q": "우리 회사 IB 강점은?", "point": "DCM 주관 실적"}], "check": ["리그테이블 순위"]}, ensure_ascii=False))
+
+
+def test_metrics_from_accounts():
+    from app.services.company import report
+    fin = {"year": 2025, "accounts": [
+        {"account": "영업수익", "now": 1_200_000_000_000, "prev": 1_000_000_000_000, "prev2": 900_000_000_000},
+        {"account": "영업이익", "now": 150_000_000_000, "prev": 100_000_000_000, "prev2": None},
+        {"account": "당기순이익", "now": 100_000_000_000, "prev": 80_000_000_000, "prev2": None},
+        {"account": "부채총계", "now": 8_000_000_000_000, "prev": None, "prev2": None},
+        {"account": "자본총계", "now": 1_000_000_000_000, "prev": None, "prev2": None}]}
+    k = report.metrics(fin)
+    assert k[0].startswith("매출(영업수익) 1.2조 · 전년보다 +20.0%") and "2023년 9,000억" in k[0]
+    assert "영업이익률 12.5%" in k[1] and "부채비율 800%" in k[3] and "ROE(순이익 ÷ 기말 자본) 10.0%" in k[4]
+    assert report.metrics(None) == []
+    assert report.is_financial("가나증권") and not report.is_financial("다라전자")
+
+
+def test_company_report_tab(client, monkeypatch):
+    """「기업 분석」은 SWOT 과 따로: 자본시장 매체 기사(site:)를 더 읽고, 금융사면 금융업 관점을 묻고, 기록도 따로."""
+    from app.services.company import report
+    urls = []
+
+    def get(url, params=None, timeout=15):
+        urls.append(url)
+        return fake_get(url, params, timeout)
+    monkeypatch.setattr(sources, "_get", get)
+    llm = ReportLLM()
+    client.app.state.llm_provider = llm
+    client.post("/companies/open", data={"company": "가나증권"})
+    page = client.get("/companies/1?tab=report").text
+    assert "기업 분석 만들기" in page and "딜사이트 ↗" in page and "dealsite.co.kr/search?LIKE=" in page and "더벨 ↗" in page
+    assert "금융업 관점" in page                                                   # 금융사 안내
+    r = client.post("/companies/1/report", follow_redirects=True)
+    assert any("site%3Athebell.co.kr" in u for u in urls)
+    p = llm.prompts[0]
+    assert "finance_view" in p and "목표 주가는 내지 마요" in p and "B1." in p
+    for s in ("사업 구조", "금융업 관점", "업계 위치·경쟁", "최근 딜·자본시장 소식", "면접에서 나올 질문", "다라증권 · 마바증권", "영업수익 40%"):
+        assert s in r.text, s
+    assert "https://news.example/1" in r.text                                    # B1 근거 링크
+    sw = swot.get(client.app.state.db, 1)
+    assert sw["md"] == "" and sw["report_md"].startswith("# 가나증권 기업 분석")   # SWOT 글과 따로
+    assert "SWOT 분석 전" in client.get("/companies/1").text
+    # 고치기·기록·되돌리기도 기업 분석 쪽만
+    r = client.post("/companies/1/report/md", data={"md": "# 가나증권 기업 분석\n- 직접 씀"}, follow_redirects=True)
+    assert "직접 씀" in r.text and "이전 버전 1개" in r.text
+    assert "이전 버전" not in client.get("/companies/1").text
+    hid = swot.history(client.app.state.db, 1, "report")[0]["id"]
+    r = client.post(f"/companies/1/restore/{hid}", follow_redirects=True)
+    assert "회사채 대표 주관" in r.text and "기업 분석" in r.text
+    assert report.view_sources(swot.get(client.app.state.db, 1))["deals"]
+    # 금융사가 아니면 금융업 관점을 묻지 않는다
+    client.post("/companies/open", data={"company": "다라전자"})
+    client.post("/companies/2/report")
+    assert "finance_view" not in llm.prompts[-1]

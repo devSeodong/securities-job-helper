@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services import jobs as bg, stories
-from app.services.company import recent, sources, swot
+from app.services.company import recent, report, sources, swot
 
 router = APIRouter()
 BACK = "/companies"
@@ -47,19 +47,23 @@ def open_company(request: Request, company: str = Form(...), refresh: str = Form
 
 
 @router.get(BACK + "/{sid}", response_class=HTMLResponse)
-def company_page(request: Request, sid: int, edit: int = 0):
+def company_page(request: Request, sid: int, edit: int = 0, tab: str = "swot"):
     conn = request.app.state.db
     try:
         sw = swot.get(conn, sid)
     except KeyError:
         return RedirectResponse(BACK, status_code=303)
     page = dict(nav_page(BACK))
-    page["headline"] = f"{sw['company']} 분석" if sw["md"] else f"{sw['company']}은 아직 분석 전이에요"
+    tab = "report" if tab == "report" else "swot"
+    made = sw["report_md"] if tab == "report" else sw["md"]
+    page["headline"] = f"{sw['company']} {'기업 분석' if tab == 'report' else 'SWOT'}" if made else f"{sw['company']}은 아직 {'기업 분석' if tab == 'report' else 'SWOT 분석'} 전이에요"
     n = sw["norm"]
     posts = [dict(r) for r in conn.execute("SELECT id, company, title FROM postings ORDER BY id DESC") if swot.key(conn, r["company"]) == n]
     others = [c["company"] for c in swot.all_companies(conn) if swot.key(conn, c["company"]) != n]
     return templates.TemplateResponse(request, "company.html", {
-        "nav": NAV, "page": page, "sw": sw, "links": swot.links(sw["company"]), "history": swot.history(conn, sid),
+        "nav": NAV, "page": page, "sw": sw, "tab": tab, "history": swot.history(conn, sid, tab),
+        "links": report.links(sw["company"]) if tab == "report" else swot.links(sw["company"]),
+        "rsrc": report.view_sources(sw), "financial": report.is_financial(sw["company"]),
         "postings": posts, "edit": bool(edit), "stories": stories.all_stories(conn, sw["company"]), "others": others, "merged": swot.names_of(conn, sid),
         "has_dart": bool(get_setting(conn, sources.DART_KEY)), "recent": recent.view(sw), "message": _flash(request)})
 
@@ -98,6 +102,41 @@ def deep(request: Request, sid: int):
     return RedirectResponse(f"{BACK}/{sid}", status_code=303)
 
 
+def _start_report(request: Request, sid: int, web: bool = False) -> None:
+    data_dir = request.app.state.paths.data_dir
+    provider = getattr(request.app.state, "llm_provider", None)
+    if web:
+        bg.start_for(request, f"report:{sid}", "AI가 웹을 직접 찾아 읽으며 기업 분석을 만들고 있어요",
+                     lambda conn: report.make(conn, data_dir, sid, provider, web=True),
+                     hint="리포트·자본시장 기사를 여러 번 찾아 읽어요. 보통 3~10분", short="기업 분석 웹 서치 중")
+        return
+    bg.start_for(request, f"report:{sid}", "기업 분석을 만들고 있어요",
+                 lambda conn: report.make(conn, data_dir, sid, provider),
+                 hint="뉴스·자본시장 기사·공시·재무를 읽고 AI가 정리해요. 보통 30초~1분", short="기업 분석 중")
+
+
+@router.post(BACK + "/{sid}/report")
+def make_report(request: Request, sid: int):
+    _start_report(request, sid)
+    return RedirectResponse(f"{BACK}/{sid}?tab=report", status_code=303)
+
+
+@router.post(BACK + "/{sid}/report/deep")
+def deep_report(request: Request, sid: int):
+    _start_report(request, sid, web=True)
+    return RedirectResponse(f"{BACK}/{sid}?tab=report", status_code=303)
+
+
+@router.post(BACK + "/{sid}/report/md")
+def save_report_md(request: Request, sid: int, md: str = Form("")):
+    try:
+        changed = report.save_md(request.app.state.db, sid, md)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    request.app.state.flash = "고친 기업 분석을 저장했어요. 앞 글은 기록에 남겼어요." if changed else "바뀐 곳이 없어요."
+    return RedirectResponse(f"{BACK}/{sid}?tab=report", status_code=303)
+
+
 @router.post(BACK + "/{sid}/md")
 def save_md(request: Request, sid: int, md: str = Form("")):
     try:
@@ -111,11 +150,11 @@ def save_md(request: Request, sid: int, md: str = Form("")):
 @router.post(BACK + "/{sid}/restore/{hid}")
 def restore(request: Request, sid: int, hid: int):
     try:
-        swot.restore(request.app.state.db, sid, hid)
+        part = swot.restore(request.app.state.db, sid, hid)
     except KeyError:
         return RedirectResponse(f"{BACK}/{sid}", status_code=303)
     request.app.state.flash = "그 버전으로 되돌렸어요. 지금 글은 기록에 남겼어요."
-    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+    return RedirectResponse(f"{BACK}/{sid}" + ("?tab=report" if part == "report" else ""), status_code=303)
 
 
 @router.post(BACK + "/dart-key")

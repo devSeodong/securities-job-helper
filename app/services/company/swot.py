@@ -68,6 +68,7 @@ def links(company: str) -> list[dict]:
         {"label": "증권사 리포트", "url": f"https://consensus.hankyung.com/analysis/list?search_text={q}", "tip": "한경 컨센서스: 증권사 애널리스트 리포트"},
         {"label": "기업 리뷰", "url": f"https://www.jobplanet.co.kr/search?query={q}", "tip": "잡플래닛: 현직자 리뷰·면접 후기"},
         {"label": "채용·기업정보", "url": f"https://www.saramin.co.kr/zf_user/search/company?searchword={q}", "tip": "사람인 기업정보: 업력·사원수·연봉 정보"},
+        {"label": "독금사 카페", "url": "https://cafe.naver.com/dokkm", "tip": "취업 카페: 회사 이름으로 합격 수기·면접 후기를 찾아보세요(연 글은 확장 「합격 수기」로 저장)"},
         {"label": "공공기관이면", "url": "https://www.alio.go.kr/", "tip": "알리오: 공공기관 경영 공시"},
     ]
 
@@ -115,10 +116,11 @@ def merge(conn, sid: int, other: str) -> None:
     al[o] = target
     al.pop(target, None)
     set_setting(conn, ALIAS, al)
-    row = conn.execute("SELECT id, md FROM company_swot WHERE norm = ?", (o,)).fetchone()
+    row = conn.execute("SELECT id, md, report_md FROM company_swot WHERE norm = ?", (o,)).fetchone()
     if row:
         conn.execute("UPDATE company_swot_history SET swot_id = ? WHERE swot_id = ?", (sid, row["id"]))
         _keep(conn, sid, row["md"] or "", "ai")
+        _keep(conn, sid, row["report_md"] or "", "report")
         conn.execute("DELETE FROM company_swot WHERE id = ?", (row["id"],))
     conn.commit()
 
@@ -183,16 +185,24 @@ def save_md(conn: sqlite3.Connection, sid: int, md: str) -> bool:
     return True
 
 
-def history(conn: sqlite3.Connection, sid: int) -> list[dict]:
+def history(conn: sqlite3.Connection, sid: int, part: str = "swot") -> list[dict]:
+    """part: swot(kind ai·edit) 또는 report(기업 분석, kind report·report-edit)."""
+    op = "LIKE" if part == "report" else "NOT LIKE"
     return [dict(r) for r in conn.execute(
-        "SELECT id, kind, created_at, length(md) AS n FROM company_swot_history WHERE swot_id = ? ORDER BY id DESC", (sid,))]
+        f"SELECT id, kind, created_at, length(md) AS n FROM company_swot_history WHERE swot_id = ? AND kind {op} 'report%' ORDER BY id DESC", (sid,))]
 
 
-def restore(conn: sqlite3.Connection, sid: int, hid: int) -> None:
-    row = conn.execute("SELECT md FROM company_swot_history WHERE id = ? AND swot_id = ?", (hid, sid)).fetchone()
+def restore(conn: sqlite3.Connection, sid: int, hid: int) -> str:
+    """그 버전으로 되돌린다. 돌려주는 값은 되돌린 쪽(swot·report)."""
+    row = conn.execute("SELECT md, kind FROM company_swot_history WHERE id = ? AND swot_id = ?", (hid, sid)).fetchone()
     if row is None:
         raise KeyError(hid)
-    save_md(conn, sid, row[0])
+    if row["kind"].startswith("report"):
+        from app.services.company import report
+        report.save_md(conn, sid, row["md"])
+        return "report"
+    save_md(conn, sid, row["md"])
+    return "swot"
 
 
 def all_companies(conn: sqlite3.Connection) -> list[dict]:

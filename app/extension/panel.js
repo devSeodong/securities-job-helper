@@ -407,14 +407,20 @@ const SITES = [
   ["잡플래닛", "https://www.jobplanet.co.kr"], ["인크루트", "https://www.incruit.com"], ["슈퍼루키", "https://www.superookie.com"],
   ["고용24", "https://www.work24.go.kr"], ["잡알리오", "https://job.alio.go.kr"], ["피플앤잡", "https://www.peoplenjob.com"],
 ];
-for (const [name, url] of SITES) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.textContent = name;
-  b.title = url;
-  b.onclick = () => chrome.tabs.create({ url });
-  $("sites").appendChild(b);
+// 합격 수기를 많이 보는 카페(동생이 직접 열어 한 건씩 저장)
+const STORY_SITES = [["독금사 카페", "https://cafe.naver.com/dokkm"]];
+function addSites(box, list) {
+  for (const [name, url] of list) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    b.title = url;
+    b.onclick = () => chrome.tabs.create({ url });
+    $(box).appendChild(b);
+  }
 }
+addSites("sites", SITES);
+addSites("story-sites", STORY_SITES);
 
 // ---------------------------------------------------------------- 공고 저장
 async function save() {
