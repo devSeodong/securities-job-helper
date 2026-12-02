@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}한눈에 · 커리어원장{% endblock %}
+{% block content %}
+{# T-00 한눈에: 숫자는 장부·공고·질문에서 바로 센다. AI 호출 없음 #}
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">{{ d.today.month }}월 {{ d.today.day }}일 · 경험 {{ d.ex.total }}개 · 이력서 줄 {{ d.resume_n }}개 · 보고 있는 공고 {{ d.po.open }}개</p>
+  </div>
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+{% if d.empty %}
+<section class="lsection home-start">
+  <h2 class="lsection__head">처음이면 이렇게 시작해요</h2>
+  <ol class="home-steps">
+    <li><a href="/materials">내 자료</a>에서 취업 폴더를 연결해요</li>
+    <li>왼쪽 아래 「장부 새로 정리」를 누르면 경험과 이력서 항목이 정리돼요</li>
+    <li><a href="/">오늘의 공고</a>에 지원할 공고를 넣어요</li>
+  </ol>
+</section>
+{% else %}
+<section class="xsum">
+  <div class="xsum__stats">
+    <a class="xstat" href="/experiences"><span>경험</span><b>{{ d.ex.total }}<small>개</small></b><em>숫자로 남은 성과 {{ d.ex.metrics }}개</em></a>
+    <a class="xstat{% if d.ex.todo_n %} is-warn{% endif %}" href="/experiences"><span>채울 칸 있는 경험</span><b>{{ d.ex.todo_n }}<small>개</small></b></a>
+    <a class="xstat{% if d.one %} is-warn{% endif %}" href="/resume"><span>한쪽에만 있는 것 {{ tip("이력서 줄은 있는데 경험 이야기가 없거나, 이야기엔 수상·수료가 나오는데 이력서 줄이 없는 것") }}</span><b>{{ d.one }}<small>개</small></b></a>
+    <a class="xstat{% if d.q_open %} is-warn{% endif %}" href="/questions"><span>답할 질문</span><b>{{ d.q_open }}<small>개</small></b>{% if d.q_essay %}<em>자소서 초안용 {{ d.q_essay }}개</em>{% endif %}</a>
+    <a class="xstat" href="/applications"><span>쓰는 중 · 검토 중</span><b>{{ d.po.applying }}<small>곳</small></b>{% if d.po.waiting %}<em>발표 기다림 {{ d.po.waiting }}곳</em>{% endif %}</a>
+    <a class="xstat{% if d.po.soon_n %} is-warn{% endif %}" href="/"><span>7일 안 마감</span><b>{{ d.po.soon_n }}<small>곳</small></b></a>
+  </div>
+</section>
+
+<section class="lsection">
+  <h2 class="lsection__head">지금 할 일 <span class="muted">급한 것부터</span></h2>
+  {% if d.todo %}
+  <ul class="home-todo">
+    {% for t in d.todo %}
+    <li class="home-todo__row{% if t.tone == 'warn' %} is-warn{% endif %}">
+      <a href="{{ t.href }}">
+        <span class="home-todo__text">{% if t.badge %}<b class="home-todo__dday">{{ t.badge }}</b>{% endif %}{{ t.text }}</span>
+        <span class="home-todo__act">{{ t.act }} →</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted home-none">마감 가까운 공고도, 답할 질문도 없어요.</p>{% endif %}
+</section>
+
+<div class="home-cols">
+  <section class="lsection">
+    <h2 class="lsection__head">경험 분류 <span class="muted">{{ d.ex.cats|length }}가지</span></h2>
+    {% if d.ex.cats %}
+    <ul class="home-bars">
+      {% for c in d.ex.cats %}
+      <li><span class="home-bars__name"><i class="cdot" data-c="{{ c.name }}"></i>{{ c.name }}</span><span class="home-bars__bar"><i style="width: {{ c.pct }}%"></i></span><b>{{ c.n }}</b></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted home-none">아직 정리된 경험이 없어요.</p>{% endif %}
+  </section>
+
+  <section class="lsection">
+    <h2 class="lsection__head">채울 칸이 많은 경험 {% if d.ex.todo_n > d.ex.todo|length %}<span class="muted">외 {{ d.ex.todo_n - d.ex.todo|length }}개</span>{% endif %}</h2>
+    {% if d.ex.todo %}
+    <table class="ltable home-gaps">
+      <tbody>
+      {% for e in d.ex.todo %}
+      <tr class="xrow" data-href="/questions/exp/{{ e.id }}">
+        <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}</b></a><span>{{ e.missing[:3]|join(" · ") }}{% if e.missing|length > 3 %} 외 {{ e.missing|length - 3 }}개{% endif %}</span></td>
+        <td class="lt-gap"><a href="/questions/exp/{{ e.id }}">{{ e.missing|length }}칸 채우기</a></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted home-none">빈 칸이 있는 경험이 없어요.</p>{% endif %}
+  </section>
+</div>
+
+<div class="home-cols">
+  <section class="lsection">
+    <h2 class="lsection__head">2주 안 일정</h2>
+    {% if d.po.schedule %}
+    <ul class="sched home-sched">
+      {% for s in d.po.schedule %}<li><span class="sched__date{% if s.soon %} is-red{% endif %}">{{ s.date }}</span><span>{{ s.text }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted home-none">2주 안에 마감이나 발표가 없어요.</p>{% endif %}
+  </section>
+
+  <section class="lsection">
+    <h2 class="lsection__head">관심 직무에 더 필요한 경험</h2>
+    {% if d.gaps %}
+    <ul class="home-jobs">
+      {% for g in d.gaps %}
+      <li><a href="/experiences#gap-{{ g.job }}"><b>{{ g.job }}</b>
+        {% if g.words %}<span>{{ g.words|join(" · ") }}</span>{% elif g.done %}<span class="muted">더 필요한 경험이 없어요</span>{% else %}<span class="muted">아직 안 살펴봤어요</span>{% endif %}
+        {% if g.stale %}<em>경험이 바뀌었어요</em>{% endif %}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted home-none">설정에서 관심 직무를 넣으면 여기에 보여요.</p>{% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}
