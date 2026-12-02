@@ -1,0 +1,20 @@
+{# MD 에디터 하나: 쓰기·미리 보기 탭, 제목·굵게·목록·번호(·틀 넣기) 버튼. 동작은 app.js 의 [data-mdedit] #}
+{% macro mdedit(name, value="", rows=6, placeholder="", frame="", frame_label="", required=False) %}
+<div class="mdedit__box" data-mdedit{% if frame %} data-frame="{{ frame }}"{% endif %}>
+  <div class="mdedit__bar">
+    <div class="segtabs mdedit__tabs" role="tablist">
+      <button type="button" class="is-on" data-mdtab="write">쓰기</button>
+      <button type="button" data-mdtab="view">미리 보기</button>
+    </div>
+    <div class="mdedit__tools" data-mdtools>
+      <button type="button" data-md="h" title="제목 (## )">제목</button>
+      <button type="button" data-md="b" title="굵게 (Ctrl+B)"><strong>B</strong></button>
+      <button type="button" data-md="ul" title="목록 (- )">• 목록</button>
+      <button type="button" data-md="ol" title="번호 목록 (1. )">1. 번호</button>
+      {% if frame %}<button type="button" data-md="frame" title="{{ frame_label }} 넣기">{{ frame_label }}</button>{% endif %}
+    </div>
+  </div>
+  <textarea class="input textarea mdedit__text" name="{{ name }}" rows="{{ rows }}" placeholder="{{ placeholder }}"{% if required %} required{% endif %}>{{ value or '' }}</textarea>
+  <div class="mdedit__view md-view" hidden></div>
+</div>
+{% endmacro %}

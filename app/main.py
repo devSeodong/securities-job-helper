@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import ThreadDB, open_db
-from app.routes import applications, apply, collect, ext, experiences, forms, materials, pages, postings, questions, resume, reviews, settings
+from app.routes import applications, apply, collect, companies, ext, experiences, forms, materials, pages, postings, questions, resume, reviews, settings
 from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
@@ -72,6 +72,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(reviews.router)
     app.include_router(forms.router)
     app.include_router(applications.router)
+    app.include_router(companies.router)
     app.include_router(apply.router)
     app.include_router(ext.router)
     app.middleware("http")(ext.guard)   # 크롬 확장 창구는 우리 확장에서 온 요청만

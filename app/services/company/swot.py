@@ -1,0 +1,237 @@
+"""회사 분석(SWOT). 회사마다 하나, 공고 여러 개가 같이 쓴다.
+
+「최신화」: 앱이 뉴스·DART 공시·재무를 먼저 읽고(sources.gather) → AI 1번(공급자 기본 모델)으로 S·W·O·T 를
+키워드와 한 문장, 근거 번호로 받아 → 앱이 마크다운으로 그린다. 동생은 MD 에디터에서 고칠 수 있다.
+최신화하거나 고치면 앞 글은 `company_swot_history` 에 남는다. 개인 정보는 보내지 않는다(회사·공고 직무 이름만).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from app.services.company import sources
+from app.services.llm import client
+
+VERSION = "swot-1"
+KINDS = (("S", "강점"), ("W", "약점"), ("O", "기회"), ("T", "위협"))
+
+PROMPT = """취업 준비생이 「{company}」에 지원하려고 해요. 아래 최신 자료로 이 회사의 SWOT 을 정리해 주세요.
+지원하는 공고·직무: {roles}
+
+지킬 것
+- 아래 자료(뉴스 N번, 공시 D번, 재무 F)에 있는 사실을 먼저 써요. 각 항목에 근거 번호를 달아요(예: ["N3", "F"]).
+- 자료에 없는 업계 일반 지식은 꼭 필요할 때만, 근거를 ["일반"]으로 달아요. 숫자·날짜는 자료에 있는 것만.
+- point 는 15자 안 키워드, detail 은 50자 안 한 문장. 항목마다 2~4개.
+- for_essay: 이 회사 자소서·면접에서 지원자가 연결해 쓸 만한 회사 쪽 포인트(최근 사업·전략) 2~4개.
+- check: 자료만으로는 알 수 없어 면접 전에 직접 확인하면 좋은 것 1~3개.
+- 오래된 기사보다 최근 기사를 더 무겁게 봐요. 오늘은 {today}.
+
+JSON 하나로만 답해 주세요:
+{{"one_line": "회사 한 줄 요약(40자 안)",
+  "S": [{{"point": "", "detail": "", "src": ["N1"]}}], "W": [], "O": [], "T": [],
+  "for_essay": [{{"point": "", "detail": "", "src": []}}], "check": [""]}}
+
+자료
+{material}
+"""
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def links(company: str) -> list[dict]:
+    """SWOT 할 때 늘 보는 곳 바로 가기(새 탭). 검색 주소가 바뀌어도 사이트 첫 화면은 열린다."""
+    q = quote(company)
+    return [
+        {"label": "DART 공시", "url": f"https://dart.fss.or.kr/dsab007/main.do?option=corp&textCrpNm={q}", "tip": "사업보고서의 「사업의 내용」·「이사의 경영진단」이 SWOT 재료예요"},
+        {"label": "뉴스", "url": f"https://search.naver.com/search.naver?where=news&query={q}&sort=1", "tip": "네이버 뉴스 최신순"},
+        {"label": "주가·재무", "url": f"https://search.naver.com/search.naver?query={q}+%EC%A3%BC%EA%B0%80", "tip": "상장사면 네이버 증권으로 이어져요"},
+        {"label": "증권사 리포트", "url": f"https://consensus.hankyung.com/analysis/list?search_text={q}", "tip": "한경 컨센서스: 증권사 애널리스트 리포트"},
+        {"label": "기업 리뷰", "url": f"https://www.jobplanet.co.kr/search?query={q}", "tip": "잡플래닛: 현직자 리뷰·면접 후기"},
+        {"label": "채용·기업정보", "url": f"https://www.saramin.co.kr/zf_user/search/company?searchword={q}", "tip": "사람인 기업정보: 업력·사원수·연봉 정보"},
+        {"label": "공공기관이면", "url": "https://www.alio.go.kr/", "tip": "알리오: 공공기관 경영 공시"},
+    ]
+
+
+# ---------------------------------------------------------------- 저장
+
+def get_or_create(conn: sqlite3.Connection, company: str) -> int:
+    company = (company or "").strip()
+    if not company:
+        raise ValueError("회사 이름이 없어요.")
+    n = sources.norm(company)
+    row = conn.execute("SELECT id FROM company_swot WHERE norm = ?", (n,)).fetchone()
+    if row:
+        return row[0]
+    sid = conn.execute("INSERT INTO company_swot(company, norm) VALUES (?, ?)", (company, n)).lastrowid
+    conn.commit()
+    return sid
+
+
+def find(conn: sqlite3.Connection, company: str) -> dict | None:
+    row = conn.execute("SELECT * FROM company_swot WHERE norm = ?", (sources.norm(company),)).fetchone()
+    return _row(row) if row else None
+
+
+def _row(row) -> dict:
+    d = dict(row)
+    d["data"] = json.loads(d["data_json"]) if d.get("data_json") else None
+    d["sources"] = json.loads(d["sources_json"]) if d.get("sources_json") else None
+    return d
+
+
+def get(conn: sqlite3.Connection, sid: int) -> dict:
+    row = conn.execute("SELECT * FROM company_swot WHERE id = ?", (sid,)).fetchone()
+    if row is None:
+        raise KeyError(sid)
+    return _row(row)
+
+
+def _keep(conn, sid: int, md: str, kind: str) -> None:
+    if md.strip():
+        conn.execute("INSERT INTO company_swot_history(swot_id, md, kind) VALUES (?, ?, ?)", (sid, md, kind))
+
+
+def save_md(conn: sqlite3.Connection, sid: int, md: str) -> bool:
+    """동생이 고친 글. 같으면 안 늘린다."""
+    cur = get(conn, sid)
+    md = md.replace("\r\n", "\n").strip()
+    if md == (cur["md"] or "").strip():
+        return False
+    _keep(conn, sid, cur["md"], "edit" if cur["edited_at"] else "ai")
+    conn.execute("UPDATE company_swot SET md = ?, edited_at = ? WHERE id = ?", (md, _now(), sid))
+    conn.commit()
+    return True
+
+
+def history(conn: sqlite3.Connection, sid: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, kind, created_at, length(md) AS n FROM company_swot_history WHERE swot_id = ? ORDER BY id DESC", (sid,))]
+
+
+def restore(conn: sqlite3.Connection, sid: int, hid: int) -> None:
+    row = conn.execute("SELECT md FROM company_swot_history WHERE id = ? AND swot_id = ?", (hid, sid)).fetchone()
+    if row is None:
+        raise KeyError(hid)
+    save_md(conn, sid, row[0])
+
+
+def all_companies(conn: sqlite3.Connection) -> list[dict]:
+    """공고에 나온 회사 + 분석을 만든 회사. 이름이 같은 회사는 하나로."""
+    out: dict[str, dict] = {}
+    for r in conn.execute("SELECT id, company, title, status, deadline_at FROM postings WHERE company != '' ORDER BY id DESC"):
+        n = sources.norm(r["company"])
+        c = out.setdefault(n, {"company": r["company"], "postings": [], "swot": None})
+        c["postings"].append(dict(r))
+    for r in conn.execute("SELECT * FROM company_swot"):
+        c = out.setdefault(r["norm"], {"company": r["company"], "postings": [], "swot": None})
+        c["swot"] = _row(r)
+    return sorted(out.values(), key=lambda c: (c["swot"] is None or not c["swot"]["md"], c["company"]))
+
+
+# ---------------------------------------------------------------- 최신화(AI 1번)
+
+def _material(src: dict) -> str:
+    lines = []
+    for i, n in enumerate(src.get("news") or [], 1):
+        lines.append(f"N{i}. {n['date']} {n['title']} ({n['source']})")
+    d = src.get("dart") or {}
+    for i, f in enumerate(d.get("filings") or [], 1):
+        lines.append(f"D{i}. {f['date']} 공시: {f['title']}")
+    fin = d.get("fin")
+    if fin:
+        lines.append(f"F. {fin['year']}년 사업보고서 주요 계정(원, 당기 / 전기 / 전전기)")
+        for a in fin["accounts"]:
+            lines.append(f"   {a['account']}: {a['now']} / {a['prev']} / {a['prev2']}")
+    return "\n".join(lines) or "(읽은 자료가 없어요. 일반 지식으로만, 근거는 [\"일반\"])"
+
+
+def _roles(conn, company: str) -> str:
+    n = sources.norm(company)
+    rows = [r for r in conn.execute("SELECT company, title, job_family, role FROM postings") if sources.norm(r["company"]) == n]
+    names = [" · ".join(x for x in (r["title"], r["job_family"], r["role"]) if x) for r in rows]
+    return ", ".join(dict.fromkeys(x for x in names if x))[:300] or "(아직 없음)"
+
+
+def _items(data: dict, k: str) -> list[dict]:
+    out = []
+    for x in (data.get(k) or [])[:6]:
+        if isinstance(x, dict) and str(x.get("point") or "").strip():
+            out.append({"point": str(x["point"]).strip()[:30], "detail": str(x.get("detail") or "").strip()[:120],
+                        "src": [str(s) for s in (x.get("src") or []) if s][:4]})
+    return out
+
+
+def render(company: str, data: dict, src: dict) -> str:
+    """AI 답(키워드·한 문장·근거) → 마크다운. 근거 번호는 출처 목록의 링크로."""
+    news, d = src.get("news") or [], src.get("dart") or {}
+    filings = d.get("filings") or []
+
+    def cite(ids: list[str]) -> str:
+        out = []
+        for s in ids:
+            s = s.strip().upper()
+            if s.startswith("N") and s[1:].isdigit() and 0 < int(s[1:]) <= len(news):
+                out.append(f"[{s}]({news[int(s[1:]) - 1]['url']})" if news[int(s[1:]) - 1]["url"] else s)
+            elif s.startswith("D") and s[1:].isdigit() and 0 < int(s[1:]) <= len(filings):
+                out.append(f"[{s}]({filings[int(s[1:]) - 1]['url']})")
+            elif s == "F" and d.get("fin"):
+                out.append("재무")
+            elif s in ("일반", "GENERAL"):
+                out.append("일반")
+        return f" · {' '.join(out)}" if out else ""
+
+    day = (src.get("at") or _now())[:10]
+    parts = [f"# {company} SWOT", "", f"> {data.get('one_line') or ''}".rstrip(), "",
+             f"*최신화 {day} · 뉴스 {len(news)}건 · 공시 {len(filings)}건" + (f" · {d['fin']['year']}년 재무" if d.get("fin") else "") + "*", ""]
+    for k, name in KINDS:
+        parts.append(f"## {k} {name}")
+        items = _items(data, k)
+        parts += [f"- **{x['point']}** — {x['detail']}{cite(x['src'])}" for x in items] or ["- (자료에서 찾지 못했어요)"]
+        parts.append("")
+    if fe := _items(data, "for_essay"):
+        parts.append("## 자소서·면접에 쓸 포인트")
+        parts += [f"- **{x['point']}** — {x['detail']}{cite(x['src'])}" for x in fe]
+        parts.append("")
+    checks = [str(c).strip() for c in (data.get("check") or []) if str(c).strip()][:3]
+    if checks:
+        parts.append("## 더 확인할 것")
+        parts += [f"- {c[:80]}" for c in checks]
+        parts.append("")
+    if src.get("notes"):
+        parts += ["## 못 읽은 자료", *[f"- {n}" for n in src["notes"]], ""]
+    return "\n".join(parts).strip() + "\n"
+
+
+def refresh(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None) -> str:
+    """최신 자료를 읽고 AI 1번으로 다시 만든다. 앞 글은 기록에 남긴다. 돌려주는 글은 끝났을 때 알림."""
+    cur = get(conn, sid)
+    company = cur["company"]
+    src = sources.gather(conn, data_dir, company)
+    prompt = PROMPT.format(company=company, roles=_roles(conn, company), today=datetime.now().strftime("%Y-%m-%d"),
+                           material=_material(src))
+    provider = provider or client.pick_provider(conn, "swot")
+    data = client.complete_json(conn, provider, "swot", VERSION, prompt)
+    if not isinstance(data, dict) or not any(_items(data, k) for k, _ in KINDS):
+        raise client.LLMError("AI 답에 SWOT 이 없어요. 잠시 뒤 다시 해 주세요.")
+    md = render(company, data, src)
+    _keep(conn, sid, cur["md"] or "", "edit" if cur["edited_at"] else "ai")
+    conn.execute("UPDATE company_swot SET md = ?, data_json = ?, sources_json = ?, ai_at = ?, edited_at = NULL WHERE id = ?",
+                 (md, json.dumps(data, ensure_ascii=False), json.dumps(src, ensure_ascii=False), _now(), sid))
+    conn.commit()
+    got = f"뉴스 {len(src['news'])}건" + (f"·공시 {len((src['dart'] or {}).get('filings') or [])}건" if src.get("dart") else "")
+    return f"{company} 분석을 최신 자료({got})로 새로 만들었어요." + (" " + src["notes"][0] if src["notes"] else "")
+
+
+def chips(sw: dict | None) -> dict | None:
+    """공고 화면용: S·W·O·T 키워드만."""
+    if not sw or not sw.get("data"):
+        return None
+    d = sw["data"]
+    return {"one_line": d.get("one_line") or "", "kinds": [(k, name, [x["point"] for x in _items(d, k)][:3]) for k, name in KINDS],
+            "at": sw.get("ai_at")}

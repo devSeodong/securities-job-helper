@@ -1,0 +1,13 @@
+{# DART 인증키 칸(회사 분석 목록·상세) #}
+{% macro dart_key_form(has_dart, back) %}
+<details class="setmore dartkey"{% if not has_dart %} open{% endif %}>
+  <summary>DART 인증키 {% if has_dart %}<span class="tag tag--green">있음</span>{% else %}<span class="tag tag--gray">없음</span>{% endif %}</summary>
+  <p class="muted small">금융감독원 <a class="link" href="https://opendart.fss.or.kr/uss/umt/EgovMberInsertView.do" target="_blank" rel="noopener">OpenDART</a>에서 무료로 받을 수 있어요(회원 가입 → 인증키 신청 → 메일로 받은 40자). 넣어 두면 최신화할 때 최근 공시와 사업보고서 재무도 같이 읽어요.</p>
+  <form method="post" action="/companies/dart-key" class="row-form" data-nobusy>
+    <input type="hidden" name="back" value="{{ back }}">
+    <input class="input" name="key" type="password" autocomplete="off" placeholder="{{ '새 인증키로 바꾸려면 넣어 주세요' if has_dart else 'DART 인증키' }}">
+    <button class="btn btn--weak btn--sm" type="submit">저장</button>
+    {% if has_dart %}<button class="link muted" type="submit" name="clear" value="1">지우기</button>{% endif %}
+  </form>
+</details>
+{% endmacro %}

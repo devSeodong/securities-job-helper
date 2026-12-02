@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ sw.company }} 분석 · 커리어원장{% endblock %}
+{% block content %}
+<a class="back" href="/companies">‹ 회사 분석</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">{% if sw.ai_at %}마지막 최신화 {{ sw.ai_at|when }}{% if sw.edited_at %} · 직접 고침 {{ sw.edited_at|when }}{% endif %}{% else %}「최신화」를 누르면 뉴스·공시를 읽고 AI가 정리해요{% endif %}</p>
+  </div>
+  <div class="pagehead__actions">
+    {% if sw.md and not edit %}<a class="btn btn--weak" href="/companies/{{ sw.id }}?edit=1">직접 고치기</a>{% endif %}
+    {% if busy("swot:" ~ sw.id) %}<span class="btn btn--primary is-busy" data-job="swot:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>최신 자료로 만드는 중</span>
+    {% else %}<form method="post" action="/companies/{{ sw.id }}/refresh"{% if sw.edited_at %} data-confirm="직접 고친 글은 기록에 남기고, 최신 자료로 새로 만들어요." data-confirm-ok="최신화"{% endif %}>
+      <button class="btn btn--primary" type="submit">{{ "최신화" if sw.md else "분석 만들기" }} · AI 1번</button></form>{% endif %}
+  </div>
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+<nav class="swlinks" aria-label="분석할 때 보는 곳">
+  {% for l in links %}<a class="swlinks__a" href="{{ l.url }}" target="_blank" rel="noopener" title="{{ l.tip }}">{{ l.label }} ↗</a>{% endfor %}
+</nav>
+
+<div class="swgrid">
+  <section class="card swdoc">
+    {% if edit %}
+    <form method="post" action="/companies/{{ sw.id }}/md" class="memo">
+      {% from "_mdedit.html" import mdedit %}
+      {{ mdedit("md", sw.md, 28, "# 회사 SWOT\n## S 강점\n- ", "## S 강점\n- \n## W 약점\n- \n## O 기회\n- \n## T 위협\n- \n", "SWOT 틀") }}
+      <div class="mdedit__foot"><button class="btn btn--primary" type="submit">저장</button><a class="btn btn--ghost" href="/companies/{{ sw.id }}">그만 고치기</a></div>
+    </form>
+    {% elif sw.md %}
+    <div class="swdoc__view">{{ sw.md|md_plain }}</div>
+    {% else %}
+    <p class="muted">아직 분석이 없어요. 위 「분석 만들기」를 누르면 최근 뉴스{% if has_dart %}·DART 공시·재무{% endif %}를 읽고 S·W·O·T 를 키워드로 정리해요.</p>
+    {% endif %}
+  </section>
+  <aside class="swside">
+    {% if postings %}
+    <section class="lsection">
+      <h2 class="lsection__head">이 회사 공고</h2>
+      <ul class="swlist">{% for p in postings %}<li><a href="/postings/{{ p.id }}">{{ p.title }}</a></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    {% if sw.sources %}
+    <section class="lsection">
+      <h2 class="lsection__head">읽은 자료 {{ tip("최신화할 때 앱이 먼저 읽어 AI에 넘긴 것이에요. AI는 인터넷을 직접 보지 않아요.") }}</h2>
+      <details class="swsrc"><summary>뉴스 {{ sw.sources.news|length }}건</summary>
+        <ol>{% for n in sw.sources.news %}<li><a class="link" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a> <small class="muted">{{ n.source }} · {{ n.date }}</small></li>{% endfor %}</ol></details>
+      {% if sw.sources.dart %}<details class="swsrc"><summary>공시 {{ sw.sources.dart.filings|length }}건{% if sw.sources.dart.fin %} · {{ sw.sources.dart.fin.year }}년 재무{% endif %}</summary>
+        <ol>{% for f in sw.sources.dart.filings %}<li><a class="link" href="{{ f.url }}" target="_blank" rel="noopener">{{ f.title }}</a> <small class="muted">{{ f.date }}</small></li>{% endfor %}</ol></details>{% endif %}
+    </section>
+    {% endif %}
+    {% if history %}
+    <section class="lsection">
+      <h2 class="lsection__head">이전 버전 {{ history|length }}개</h2>
+      <ul class="swlist">{% for h in history %}<li{% if loop.index > 3 %} class="find-more" hidden{% endif %}><span>{{ "직접 고친 글" if h.kind == "edit" else "AI 분석" }} · {{ h.created_at|when }}</span>
+        <form method="post" action="/companies/{{ sw.id }}/restore/{{ h.id }}" data-confirm="이 버전으로 되돌릴까요? 지금 글은 기록에 남아요." data-confirm-ok="되돌리기"><button class="link" type="submit">되돌리기</button></form></li>{% endfor %}</ul>
+      {% if history|length > 3 %}<button class="link muted" type="button" onclick="this.previousElementSibling.querySelectorAll('.find-more').forEach(x => x.hidden = false); this.remove()">더 보기</button>{% endif %}
+    </section>
+    {% endif %}
+    <section class="lsection">{% from "_dart_key.html" import dart_key_form %}{{ dart_key_form(has_dart, "/companies/" ~ sw.id) }}</section>
+  </aside>
+</div>
+{% endblock %}

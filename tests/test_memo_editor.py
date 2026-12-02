@@ -59,6 +59,6 @@ def test_draft_without_ai_keeps_memo(client, tmp_path):
 
 
 def test_preview_renders_headings(client):
-    r = client.post("/materials/memo/preview", data={"body": "## 한 일\n- **화면**\n---\n<script>x</script>"})
+    r = client.post("/md/preview", data={"body": "## 한 일\n- **화면**\n---\n<script>x</script>"})
     assert 'md-h2' in r.text and "<strong>화면</strong>" in r.text and "<hr>" in r.text
     assert "<script>" not in r.text

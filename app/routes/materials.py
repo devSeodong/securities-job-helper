@@ -299,8 +299,9 @@ def draft_memo(request: Request, title: str = Form(""), body: str = Form("")):
     )
 
 
-@router.post("/materials/memo/preview")
-def preview_memo(body: str = Form("")):
+@router.post("/md/preview")
+def preview_md(body: str = Form("")):
+    """MD 에디터 미리 보기(메모·회사 분석). 모든 글을 먼저 이스케이프한다."""
     from app.routes.markdown import md
     return HTMLResponse(str(md(body)) or '<p class="muted">적은 내용이 없어요.</p>')
 

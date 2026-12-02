@@ -110,6 +110,7 @@
     [/\/postings\/found\/run$/, "새 공고를 찾고 있어요", "모을 곳마다 몇 초씩 걸려요"],
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
     [/\/materials\/memo\/draft$/, "AI가 메모를 경험 초안으로 정리하고 있어요", "보통 10~30초 걸려요"],
+    [/\/companies\/(\d+\/refresh|open)$/, "뉴스·공시를 읽고 회사 분석을 시작하고 있어요", "AI 정리는 뒤에서 이어져요"],
     [/\/resume\/(re)?build$/, "AI가 자료를 읽어 장부를 정리하고 있어요", "자료 양에 따라 몇 분에서 수십 분 걸려요"],
   ];
   const toast = document.getElementById("busy");
@@ -244,5 +245,53 @@
     t.addEventListener("click", () => t.remove());
     setTimeout(() => t.classList.add("is-leaving"), t.classList.contains("toast--error") ? 7000 : 4000);
     setTimeout(() => t.remove(), t.classList.contains("toast--error") ? 7400 : 4400);
+  });
+})();
+
+// MD 에디터([data-mdedit], 템플릿 _mdedit.html): 쓰기·미리 보기, 기호 넣기, 목록 이어 쓰기
+(() => {
+  document.querySelectorAll("[data-mdedit]").forEach(box => {
+    const ta = box.querySelector(".mdedit__text"), view = box.querySelector(".mdedit__view");
+    const tools = box.querySelector("[data-mdtools]");
+    const wrap = (a, b) => {
+      const [s, e] = [ta.selectionStart, ta.selectionEnd];
+      ta.setRangeText(a + (ta.value.slice(s, e) || "굵게") + b, s, e, "select");
+    };
+    const prefix = (p) => {
+      const s = ta.value.lastIndexOf("\n", ta.selectionStart - 1) + 1;
+      let n = 0;
+      const lines = ta.value.slice(s, ta.selectionEnd).split("\n")
+        .map(l => (typeof p === "function" ? p(++n) : p) + l.replace(/^(#{1,4}\s+|[-*]\s+|\d+[.)]\s+)/, ""));
+      ta.setRangeText(lines.join("\n"), s, ta.selectionEnd, "end");
+    };
+    const act = {
+      h: () => prefix("## "), b: () => wrap("**", "**"), ul: () => prefix("- "), ol: () => prefix(n => n + ". "),
+      frame: () => {
+        const at = ta.selectionStart, pre = at && ta.value[at - 1] !== "\n" ? "\n\n" : "";
+        ta.setRangeText(pre + (box.dataset.frame || ""), at, ta.selectionEnd, "end");
+      },
+    };
+    tools.addEventListener("click", e => { const b = e.target.closest("[data-md]"); if (!b) return; ta.focus(); act[b.dataset.md](); });
+    ta.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); act.b(); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {   // 목록 줄에서 Enter: 다음 줄에도 같은 기호
+        const s = ta.value.lastIndexOf("\n", ta.selectionStart - 1) + 1;
+        const m = ta.value.slice(s, ta.selectionStart).match(/^(\s*)([-*]|(\d+)[.)])\s+(.*)$/);
+        if (!m) return;
+        e.preventDefault();
+        if (!m[4]) { ta.setRangeText("", s, ta.selectionStart, "end"); return; }   // 빈 목록 줄이면 목록을 끝낸다
+        ta.setRangeText("\n" + m[1] + (m[3] ? (Number(m[3]) + 1) + "." : m[2]) + " ", ta.selectionStart, ta.selectionEnd, "end");
+      }
+    });
+    const show = async (on) => {
+      box.querySelectorAll("[data-mdtab]").forEach(x => x.classList.toggle("is-on", (x.dataset.mdtab === "view") === on));
+      ta.hidden = on; view.hidden = !on; tools.hidden = on;
+      if (!on) return;
+      const fd = new FormData(); fd.append("body", ta.value);
+      try { view.innerHTML = await (await fetch("/md/preview", {method: "POST", body: fd})).text(); }
+      catch (_) { view.textContent = "미리 보기를 그리지 못했어요."; }
+    };
+    box.querySelectorAll("[data-mdtab]").forEach(t => t.addEventListener("click", () => show(t.dataset.mdtab === "view")));
+    if (box.dataset.start === "view") show(true);
   });
 })();

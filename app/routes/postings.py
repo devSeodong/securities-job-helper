@@ -69,8 +69,10 @@ def detail_page(request: Request, pid: int):
         page["headline"] = f"{p['company'] or '이 공고'} 공고를 요건 카드로 정리했어요"
     else:
         page["headline"] = "요건 카드를 아직 만들지 못했어요"
+    from app.services.company import swot
+    sw = swot.find(request.app.state.db, p["company"]) if p["company"] else None
     return templates.TemplateResponse(request, "posting.html",
-                                      {"nav": NAV, "page": page, "p": p, "message": _flash(request)})
+                                      {"nav": NAV, "page": page, "p": p, "message": _flash(request), "sw": sw})
 
 
 @router.post("/postings/{pid}/refresh")

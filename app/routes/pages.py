@@ -219,7 +219,9 @@ def _busy(key: str) -> bool:
     return bg.running(key)
 
 
-templates.env.globals["busy"] = _busy   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
+templates.env.globals["busy"] = _busy
+from app.services.company.swot import chips as _swot_chips   # noqa: E402
+templates.env.globals["swot_chips"] = _swot_chips   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
 
 
 def ledger_state(request) -> dict:
@@ -255,6 +257,7 @@ NAV = [
     {"path": "/resume", "label": "이력서 항목", "screen": "T-01", "headline": "이력서 항목을 정리할 차례예요"},
     {"path": "/questions", "label": "답변할 질문", "screen": "T-04", "headline": "아직 답할 질문이 없어요"},
     {"path": "/applications", "label": "지원 현황", "screen": "T-07", "headline": "아직 지원한 곳이 없어요"},
+    {"path": "/companies", "label": "회사 분석", "screen": "T-03", "headline": "아직 분석한 회사가 없어요"},
     {"path": "/settings", "label": "설정", "screen": "T-08", "headline": "AI와 수집 설정"},
 ]
 

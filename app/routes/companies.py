@@ -1,0 +1,113 @@
+"""회사 분석(SWOT). 회사마다 하나 만들고, 「최신화」로 뉴스·공시를 다시 읽어 새로 만든다."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.db.settings import get_setting, set_setting
+from app.routes.pages import NAV, nav_page, templates
+from app.services import jobs as bg
+from app.services.company import sources, swot
+
+router = APIRouter()
+BACK = "/companies"
+
+
+def _flash(request: Request):
+    msg = getattr(request.app.state, "flash", None)
+    request.app.state.flash = None
+    return msg
+
+
+@router.get(BACK, response_class=HTMLResponse)
+def companies_page(request: Request):
+    conn = request.app.state.db
+    items = swot.all_companies(conn)
+    page = dict(nav_page(BACK))
+    made = sum(1 for c in items if c["swot"] and c["swot"]["md"])
+    if items:
+        page["headline"] = f"회사 {len(items)}곳 중 {made}곳을 분석했어요" if made else f"공고에 나온 회사가 {len(items)}곳 있어요"
+    return templates.TemplateResponse(request, "companies.html", {
+        "nav": NAV, "page": page, "items": items, "message": _flash(request),
+        "has_dart": bool(get_setting(conn, sources.DART_KEY))})
+
+
+@router.post(BACK + "/open")
+def open_company(request: Request, company: str = Form(...), refresh: str = Form("")):
+    """공고 화면·목록에서: 회사 분석 화면으로(없으면 만든다). refresh 면 바로 최신화도."""
+    try:
+        sid = swot.get_or_create(request.app.state.db, company)
+    except ValueError as e:
+        request.app.state.flash = str(e)
+        return RedirectResponse(BACK, status_code=303)
+    if refresh:
+        _start(request, sid)
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.get(BACK + "/{sid}", response_class=HTMLResponse)
+def company_page(request: Request, sid: int, edit: int = 0):
+    conn = request.app.state.db
+    try:
+        sw = swot.get(conn, sid)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    page = dict(nav_page(BACK))
+    page["headline"] = f"{sw['company']} 분석" if sw["md"] else f"{sw['company']}은 아직 분석 전이에요"
+    n = sources.norm(sw["company"])
+    posts = [dict(r) for r in conn.execute("SELECT id, company, title FROM postings ORDER BY id DESC") if sources.norm(r["company"]) == n]
+    return templates.TemplateResponse(request, "company.html", {
+        "nav": NAV, "page": page, "sw": sw, "links": swot.links(sw["company"]), "history": swot.history(conn, sid),
+        "postings": posts, "edit": bool(edit),
+        "has_dart": bool(get_setting(conn, sources.DART_KEY)), "message": _flash(request)})
+
+
+def _start(request: Request, sid: int) -> None:
+    data_dir = request.app.state.paths.data_dir
+    provider = getattr(request.app.state, "llm_provider", None)
+    bg.start_for(request, f"swot:{sid}", "회사 분석을 최신 자료로 만들고 있어요",
+                 lambda conn: swot.refresh(conn, data_dir, sid, provider),
+                 hint="뉴스·공시를 읽고 AI가 정리해요. 보통 30초~1분", short="회사 분석 중")
+
+
+@router.post(BACK + "/{sid}/refresh")
+def refresh(request: Request, sid: int):
+    _start(request, sid)
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/{sid}/md")
+def save_md(request: Request, sid: int, md: str = Form("")):
+    try:
+        changed = swot.save_md(request.app.state.db, sid, md)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    request.app.state.flash = "고친 분석을 저장했어요. 앞 글은 기록에 남겼어요." if changed else "바뀐 곳이 없어요."
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/{sid}/restore/{hid}")
+def restore(request: Request, sid: int, hid: int):
+    try:
+        swot.restore(request.app.state.db, sid, hid)
+    except KeyError:
+        return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+    request.app.state.flash = "그 버전으로 되돌렸어요. 지금 글은 기록에 남겼어요."
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/dart-key")
+def dart_key(request: Request, key: str = Form(""), clear: str = Form(""), back: str = Form(BACK)):
+    conn = request.app.state.db
+    if clear:
+        set_setting(conn, sources.DART_KEY, "")
+        msg = "DART 인증키를 지웠어요."
+    elif key.strip():
+        set_setting(conn, sources.DART_KEY, key.strip())
+        msg = "DART 인증키를 저장했어요. 다음 최신화부터 공시·재무도 읽어요."
+    else:
+        msg = "인증키를 넣어 주세요."
+    conn.commit()
+    request.app.state.flash = msg
+    return RedirectResponse(back if back.startswith("/companies") else BACK, status_code=303)
