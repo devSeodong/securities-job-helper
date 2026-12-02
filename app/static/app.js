@@ -315,3 +315,10 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-reload]");
   if (b) location.reload();
 });
+// 표 줄(tr data-href) 어디를 눌러도 그 상세로. 줄 안의 링크·버튼·칸·글 고르기는 그대로
+document.addEventListener("click", (e) => {
+  const r = e.target.closest("tr[data-href]");
+  if (!r || e.defaultPrevented || e.target.closest("a, button, form, input, select, textarea, label, summary, details")) return;
+  if (String(window.getSelection && window.getSelection()) !== "") return;
+  if (e.ctrlKey || e.metaKey) window.open(r.dataset.href, "_blank"); else location.href = r.dataset.href;
+});

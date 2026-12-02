@@ -943,7 +943,9 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rtable__row > summary::-webkit-details-marker { display: none; }
 .rtable__row > summary:hover { background: var(--t-gray50); border-radius: 10px; }
 .rtable__row > summary span, .rtable__line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rtable__row > summary span:first-child { font-weight: 600; }
+.rtable__row > summary span:first-of-type { font-weight: 600; }
+/* ⭐ 는 줄 맨 앞 칸 */
+.rtable__row > summary .starf { display: flex; }
 .rtable__row .is-blank { color: var(--t-gray400); }
 .rtable__tags { display: flex; gap: 4px; justify-content: flex-end; }
 .rtable__tags .chip { font-style: normal; }
@@ -1315,7 +1317,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .side__led { display: flex; align-items: center; gap: 6px; color: var(--t-gray700); }
 
 /* 이력서 항목 줄 끝 표시(경험 보기·고침·빈 칸): 잘리지 않게 넓히고 링크 밑줄은 뺀다 */
-.rtable__head, .rtable__row > summary, .rtable__line { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) 220px; }
+.rtable__head, .rtable__row > summary, .rtable__line { grid-template-columns: 22px repeat(var(--cols), minmax(0, 1fr)) 220px; }
 .rtable__row > summary .rtable__tags { overflow: visible; white-space: nowrap; }
 .rtable__tags .chip { white-space: nowrap; text-decoration: none; }
 .rtable__tags a.chip:hover { background: var(--t-gray200, var(--t-gray100)); color: var(--t-gray900); }
@@ -1443,10 +1445,13 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 
 /* 즐겨찾기 ⭐ */
 .starf { display: inline; margin: 0; }
-.star { border: 0; background: none; padding: 0 6px 0 0; font-size: 16px; line-height: 1; color: var(--t-gray400); cursor: pointer; }
-.star:hover { color: var(--t-orange-ink); }
-.star.is-on { color: var(--t-orange-ink); }
-.rtable__tags .starf { order: -1; }
+.starb { border: 0; background: none; padding: 0 6px 0 0; font-size: 16px; line-height: 1; color: var(--t-gray400); cursor: pointer; }
+.starb:hover { color: var(--t-orange-ink); }
+.starb.is-on { color: var(--t-orange-ink); }
+/* 내 경험 표: ⭐ 는 기간 앞에 */
+.lt-when:has(.starf) { display: table-cell; }
+.lt-when .starf { float: left; margin: 1px 6px 0 0; }
+.lt-when__d { overflow: hidden; }
 .rside__star { border: 0; background: none; width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .rside__star.is-on { color: var(--t-orange-ink); }
 
@@ -1486,8 +1491,10 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rchg { display: block; font-size: 12px; color: var(--t-gray600); margin-top: 2px; }
 .rchg.up { color: var(--t-blue); }
 .rchg.down { color: var(--t-orange-ink); }
-.rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 1100px) { .rgrid { grid-template-columns: 1fr; } }
+/* 카드 높이가 달라도 빈칸이 안 남게: 4px 줄 + 카드마다 줄 수(rchart.js pack) */
+.rdash .rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; grid-auto-flow: row dense; gap: 0 16px; align-items: start; }
+.rdash .rgrid > .rcard { margin-bottom: 16px; }
+@media (max-width: 1100px) { .rdash .rgrid { grid-template-columns: 1fr; } }
 .rcard { background: var(--t-white); border: 1px solid var(--t-line); border-radius: var(--t-radius); padding: 16px 18px 12px; min-width: 0; break-inside: avoid; }
 .rcard--wide { grid-column: 1 / -1; }
 .rcard__t { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; font-size: 15px; font-weight: 700; color: var(--t-gray900); }
@@ -1496,6 +1503,12 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rcard__t .segtabs__item { padding: 4px 0; font-size: 13px; }
 .rsvg { display: block; overflow: visible; }
 .rgrid-l { stroke: var(--t-line); stroke-width: 1; }
+/* 차트 말풍선: 칸에 올리면 그 칸 숫자를 모두 */
+.rhit { fill: transparent; cursor: crosshair; }
+.rbar.is-hot { filter: brightness(.88); }
+.rtip { position: fixed; z-index: 60; pointer-events: none; min-width: 120px; max-width: 260px; padding: 8px 10px; border-radius: 8px; background: var(--t-ink); color: var(--t-on-ink); font-size: 12px; line-height: 1.55; font-variant-numeric: tabular-nums; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.rtip b { display: block; font-size: 13px; margin-bottom: 2px; }
+.rtip[hidden] { display: none; }
 .rax { font-size: 11px; fill: var(--t-gray500); }
 .rax--lab { fill: var(--t-gray700); font-size: 12px; }
 .rax--val { fill: var(--t-gray900); font-size: 12px; font-weight: 600; }
@@ -1525,14 +1538,15 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rpeers__t { margin: 0 0 4px; font-size: 13px; color: var(--t-gray600); }
 .kw { display: inline-block; margin: 0 6px 6px 0; padding: 3px 0; border-bottom: 1px solid var(--t-gray400); font-size: 14px; color: var(--t-gray900); cursor: default; }
 .kw + .kw::before { content: ""; }
-.rkeys { border-top: 1px solid var(--t-gray900); padding-top: 12px; }
+.rkeys, .rnews { background: var(--t-white); border: 1px solid var(--t-line); border-radius: var(--t-radius); padding: 16px 20px 18px; }
+.rkeys > .lsection__head, .rnews__head .lsection__head { font-size: 16px; }
+.rkeys > .lsection__head { margin: 0 0 12px; }
 .rkeys .lsection__head { display: flex; align-items: center; gap: 8px; }
 .rkeys .lsection__head .link { margin-left: auto; font-weight: 500; }
 .rkeys__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 24px; }
 .rkeys__n { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--t-gray600); }
 .rkeys__qa { margin-top: 14px; }
 .rkeys__qa ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
-.rnews { border-top: 1px solid var(--t-gray900); padding-top: 12px; }
 .rnews__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 4px; }
 .rnews__head .lsection__head { margin: 0; }
 .rnews__head .segtabs { margin: 0; gap: 14px; }
@@ -1565,9 +1579,12 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   .rdash, .rprint-doc { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .side, .back, .pagehead__actions, .swtabs, .swlinks, .swside, .toast, .rdash__go, .rnews__head .segtabs, [data-rmode], [data-rspan], [data-prange], .progress, .tip { display: none !important; }
   .swgrid { display: block; }
-  .rgrid { grid-template-columns: 1fr 1fr; }
+  .rdash .rgrid { grid-template-columns: 1fr 1fr; grid-auto-rows: auto; gap: 16px; }
+  .rdash .rgrid > .rcard { grid-row-end: auto !important; margin-bottom: 0; }
   .rcard, .rkeys, .rnews { break-inside: avoid; }
+  .rtip { display: none !important; }
   .rnews__i[hidden] { display: grid !important; }
   .rprint-doc { margin-top: 24px; break-before: page; }
   main, .main { padding: 0 !important; margin: 0 !important; }
 }
+tr[data-href] { cursor: pointer; }

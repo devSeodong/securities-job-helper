@@ -59,8 +59,8 @@
   {% for grp in groups %}{% set gi = loop.index %}
   {% for e in grp.exps %}
   <tr class="xrow" data-href="/experiences/{{ e.id }}" data-group="cat-{{ gi }}" data-org="{{ e.org }}"{% if e.star %} data-star{% endif %}{% if e.missing or e.open_conflicts %} data-todo{% endif %}>
-    <td class="lt-when">{% for x in e.period|period_lines %}<span>{% set m = x|period_split %}{% if m[0] %}<small>{{ m[0] }}</small>{% endif %}{{ m[1] }}</span>{% else %}기간 없음{% endfor %}</td>
-    <td class="lt-what"><form method="post" action="/experiences/{{ e.id }}/star" class="starf" data-nobusy><input type="hidden" name="next" value="/experiences#cards"><button class="star{% if e.star %} is-on{% endif %}" type="submit" title="{{ '즐겨찾기 풀기' if e.star else '즐겨찾기' }}" aria-pressed="{{ 'true' if e.star else 'false' }}">{{ '★' if e.star else '☆' }}</button></form><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.org or e.brief %}<span>{% if e.org %}<em class="lt-org">{{ e.org }}</em>{% endif %}{{ e.brief }}</span>{% endif %}</td>
+    <td class="lt-when"><form method="post" action="/experiences/{{ e.id }}/star" class="starf" data-nobusy><input type="hidden" name="next" value="/experiences#cards"><button class="starb{% if e.star %} is-on{% endif %}" type="submit" title="{{ '즐겨찾기 풀기' if e.star else '즐겨찾기' }}" aria-pressed="{{ 'true' if e.star else 'false' }}">{{ '★' if e.star else '☆' }}</button></form><div class="lt-when__d">{% for x in e.period|period_lines %}<span>{% set m = x|period_split %}{% if m[0] %}<small>{{ m[0] }}</small>{% endif %}{{ m[1] }}</span>{% else %}기간 없음{% endfor %}</div></td>
+    <td class="lt-what"><a href="/experiences/{{ e.id }}"><b>{{ e.title }}{% if e.recent %}<i>최근 갱신</i>{% endif %}{% if e.status == "orphan" %}<i>파일 없음</i>{% endif %}</b></a>{% if e.org or e.brief %}<span>{% if e.org %}<em class="lt-org">{{ e.org }}</em>{% endif %}{{ e.brief }}</span>{% endif %}</td>
     <td class="lt-cat">{{ grp.name }}</td>
     <td class="lt-num">{% for n in e.nums %}<span>{{ n|numbold }}</span>{% endfor %}{% if e.nums_more %}<small>외 {{ e.nums_more }}개</small>{% endif %}</td>
     <td class="lt-kw">{{ e.tags[:3]|join(", ") }}</td>
@@ -132,9 +132,6 @@
   };
   btns.forEach((b) => b.addEventListener("click", () => show(b.dataset.filter)));
   if (orgSel) orgSel.addEventListener("change", () => show(cur));
-  document.querySelectorAll("#cards .xrow").forEach((r) => r.addEventListener("click", (ev) => {
-    if (!ev.target.closest("a, form")) location.href = r.dataset.href;
-  }));
   let saved = null; try { saved = sessionStorage.getItem("exp:filter"); } catch (e) {}
   if (saved && document.querySelector(`[data-filter="${saved}"]`)) show(saved);
 })();

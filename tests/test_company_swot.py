@@ -495,3 +495,33 @@ def test_essay_report_toggle(client, monkeypatch):
     assert report.essay_lines(db, "가나증권", q2)
     from app.services.postings import draft
     assert any("기업 분석 (R" in x for x in draft._swot(db, db.execute("SELECT * FROM postings WHERE id = 1").fetchone(), q2))
+
+
+def test_prices_v2_then_old_and_key_error(db, monkeypatch):
+    """주가는 V2 주소를 먼저, 안 되면 옛 주소. 키 오류(XML)는 까닭과 신청할 곳을 알려 준다. Encoding 키는 풀어서 보낸다."""
+    import httpx
+    from app.db.settings import set_setting
+    from app.services.company import fin
+    from app.services.company.sources import SourceError
+    set_setting(db, fin.PRICE_KEY, "ab%2Bcd")
+    calls = []
+    bad = '<OpenAPI_ServiceResponse><cmmMsgHeader><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg></cmmMsgHeader></OpenAPI_ServiceResponse>'
+
+    def get(url, params=None, timeout=15):
+        calls.append((url, params["serviceKey"]))
+        req = httpx.Request("GET", url)
+        if "_V2" in url:
+            return httpx.Response(200, text=bad, request=req)
+        return httpx.Response(200, json={"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
+            {"basDt": "20261130", "srtnCd": "000001", "clpr": "10500", "mrktTotAmt": "7"}]}}}}, request=req)
+
+    monkeypatch.setattr(fin, "_get", get)
+    assert fin.prices(db, "000001") == [["2026-11-30", 10500, 7]]
+    assert [u for u, _ in calls] == [fin.PRICE_API, fin.PRICE_API_OLD] and calls[0][1] == "ab+cd"
+
+    monkeypatch.setattr(fin, "_get", lambda url, params=None, timeout=15: httpx.Response(200, text=bad, request=httpx.Request("GET", url)))
+    try:
+        fin.prices(db, "000001")
+        raise AssertionError("키 오류가 나야 해요")
+    except SourceError as e:
+        assert "SERVICE_KEY_IS_NOT_REGISTERED" in str(e) and "금융위원회_주식시세정보" in str(e)
