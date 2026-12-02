@@ -273,19 +273,25 @@
 (() => {
   const ta = document.getElementById("text"), btn = document.getElementById("fbbtn"), pop = document.getElementById("fbpop");
   if (!ta || !btn || !pop) return;
-  let quote = "";
+  let quote = "", at = null;
+  // 드래그를 끝낸 자리 바로 아래에 띄운다(답 칸 위 규칙 줄과 겹치지 않게). 키보드로 고르면 답 칸 아래쪽에
   const place = (el) => {
     const r = ta.getBoundingClientRect();
-    el.style.top = (window.scrollY + r.top - 44) + "px";
-    el.style.left = (window.scrollX + r.left + 12) + "px";
+    const x = at ? at.x : r.left + 16, y = at ? at.y + 18 : r.bottom - 48;
+    const w = el.offsetWidth || 120;
+    el.style.left = (window.scrollX + Math.max(8, Math.min(x - 20, window.innerWidth - w - 16))) + "px";
+    el.style.top = (window.scrollY + y) + "px";
   };
-  const check = () => {
+  const check = (e) => {
+    at = e && e.type === "mouseup" ? {x: e.clientX, y: e.clientY} : null;
     quote = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
     btn.hidden = quote.length < 2 || !pop.hidden;
     if (!btn.hidden) place(btn);
   };
   ta.addEventListener("mouseup", check);
-  ta.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") check(); });
+  ta.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") check(e); });
+  ta.addEventListener("input", () => { btn.hidden = true; });
+  ta.addEventListener("scroll", () => { btn.hidden = true; });
   btn.addEventListener("click", () => {
     pop.quote.value = quote;
     pop.text.value = ta.value;
