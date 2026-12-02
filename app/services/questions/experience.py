@@ -13,6 +13,7 @@ import json
 import sqlite3
 from datetime import datetime
 
+from app.services.josa import attach
 from app.services.ledger.update import MISSING_WORDS, _filled, _rebuild_card, field_label
 from app.services.profile.store import known_names
 from app.services.refine.mask import mask_text
@@ -43,15 +44,7 @@ def reason_for(title: str, field: str, step: str) -> str:
         what = {"why": "그렇게 한 이유", "evidence": "근거 자료"}.get(step, "자세한 내용")
     else:
         what = field_label(field)
-    return f"「{title}」 카드에 {what}{_iga(what)} 비어 있어요. 자기소개서와 면접에서 이 경험을 쓰려면 필요해요."
-
-
-def _iga(word: str) -> str:
-    """받침이 있으면 「이」, 없으면 「가」."""
-    ch = word[-1] if word else ""
-    if "가" <= ch <= "힣":
-        return "이" if (ord(ch) - 0xAC00) % 28 else "가"
-    return "이"
+    return f"「{title}」 카드에 {attach(what, "이")} 비어 있어요. 자기소개서와 면접에서 이 경험을 쓰려면 필요해요."
 
 
 def sync(conn: sqlite3.Connection) -> int:

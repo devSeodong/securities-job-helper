@@ -14,6 +14,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from app.services.josa import attach
 from app.services.forms import doc, mapping
 from app.services.forms.doc import FormError, FormField
 
@@ -188,11 +189,11 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
             name = "증명사진" if fd.kind == "photo" else "서명 이미지"
             img = image_path(conn, fd.kind)
             if not img_ok:
-                state, note = "stop", f"HWPX 양식에는 아직 {name}을 못 넣어요. 작성본을 연 뒤 직접 붙여 주세요"
+                state, note = "stop", f"HWPX 양식에는 아직 {attach(name, '을')} 못 넣어요. 작성본을 연 뒤 직접 붙여 주세요"
             elif img:
                 state, note = "filled", ""
             else:
-                state, note = "stop", f"설정에서 {name}을 한 번 올려 두면 들어가요"
+                state, note = "stop", f"설정에서 {attach(name, '을')} 한 번 올려 두면 들어가요"
             rows.append({**fd.to_dict(), "key": fd.kind, "key_label": name, "value": None, "image": bool(img and img_ok),
                          "source": "image", "state": state, "note": note, "anchor": anchor(fd.id), "group": "사진·서명"})
             continue

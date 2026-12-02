@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
+from app.services.josa import attach
 from app.db.settings import get_setting, set_setting
 from app.services.forms import mapping
 from app.services.forms.doc import FormField, QUESTION_RE
@@ -534,7 +535,7 @@ def _not_in_history(res_items: dict, key: str | None) -> str:
     have = len(resume.rows_of(res_items, sec))
     if n <= have or (cred and not have):   # 자격·어학은 장부 줄이 없으면 기본 정보 목록을 보므로 모른다
         return ""
-    return f"내 이력에 {sec}이 없어요" if not have else f"내 이력의 {sec}은 {have}개예요"
+    return f"내 이력에 {attach(sec, '이')} 없어요" if not have else f"내 이력의 {attach(sec, '은')} {have}개예요"
 
 
 SENSITIVE_RE = re.compile(r"비밀|password|주민|외국인\s*등록|계좌|카드\s*번호|인증\s*번호|보안\s*문자", re.I)

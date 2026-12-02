@@ -26,6 +26,7 @@ from app.db.settings import get_setting
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 DART = "https://opendart.fss.or.kr/api"
 DART_KEY = "company.dart_key"
+DART_PICK = "company.dart_pick"   # 앱이 못 찾은 회사를 동생이 고른 DART 회사 {norm(이름): 고유번호}
 NEWS_MAX = 25
 FILINGS_MAX = 25
 CORP_TTL = 30 * 24 * 3600
@@ -90,7 +91,9 @@ def _corp_list(data_dir: Path, key: str) -> list[dict]:
     path = data_dir / "dart_corp.json"
     if path.exists() and time.time() - path.stat().st_mtime < CORP_TTL:
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if not rows or "eng" in rows[0]:   # 영문 이름이 없던 예전 목록은 다시 받는다
+                return rows
         except (OSError, json.JSONDecodeError):
             pass
     r = _get(f"{DART}/corpCode.xml", {"crtfc_key": key}, timeout=60)
@@ -100,19 +103,78 @@ def _corp_list(data_dir: Path, key: str) -> list[dict]:
     except (zipfile.BadZipFile, IndexError, etree.XMLSyntaxError) as e:
         # 인증키가 틀리면 zip 대신 오류 JSON·XML 이 온다
         raise SourceError("DART 인증키를 확인해 주세요. 회사 목록을 받지 못했어요") from e
-    rows = [{"code": x.findtext("corp_code") or "", "name": x.findtext("corp_name") or "", "stock": (x.findtext("stock_code") or "").strip()}
-            for x in root.iter("list")]
+    rows = [{"code": x.findtext("corp_code") or "", "name": x.findtext("corp_name") or "", "stock": (x.findtext("stock_code") or "").strip(),
+             "eng": (x.findtext("corp_eng_name") or "").strip()} for x in root.iter("list")]
     path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     return rows
 
 
+def _eng(name: str) -> str:
+    """영문 회사 이름 비교용: 「KT&G Corporation」「Dozn Co., Ltd.」 → 「kt&g」「dozn」."""
+    s = re.sub(r"\b(co|ltd|inc|corp|corporation|company|limited|holdings?)\b\.?", "", (name or "").lower())
+    return re.sub(r"[\s·.,()]+", "", s)
+
+
+def _names(company: str) -> list[str]:
+    """찾아볼 이름들: 그대로, 괄호를 뺀 것, 괄호 안 이름(「더즌(dozn)」 → 더즌·dozn)."""
+    out = [company]
+    base = re.sub(r"\([^)]*\)", " ", company).strip()
+    out += [base] + re.findall(r"\(([^)]*)\)", company)
+    return [x for i, x in enumerate(out) if x and x.strip() and x not in out[:i] and not re.fullmatch(r"\s*(주|유|사|재)\s*", x)]
+
+
 def find_corp(rows: list[dict], company: str) -> dict | None:
-    """이름이 같은 회사. 여럿이면 상장사 먼저."""
-    n = norm(company)
-    hits = [r for r in rows if norm(r["name"]) == n]
-    if not hits:
-        return None
-    return sorted(hits, key=lambda r: (not r["stock"], r["name"]))[0]
+    """이름이 같은 회사(공시 한글 이름 → 영문 이름, 괄호 안팎 이름도). 여럿이면 상장사 먼저. 비슷한 이름으로 짐작하지 않는다."""
+    for nm in _names(company):
+        n, e = norm(nm), _eng(nm)
+        hits = [r for r in rows if norm(r["name"]) == n] or ([r for r in rows if r.get("eng") and _eng(r["eng"]) == e] if e else [])
+        if hits:
+            return sorted(hits, key=lambda r: (not r["stock"], r["name"]))[0]
+    return None
+
+
+def resolve(conn, rows: list[dict], company: str) -> dict | None:
+    """동생이 고른 DART 회사가 있으면 그것, 없으면 이름으로 찾는다."""
+    try:
+        picked = json.loads(get_setting(conn, DART_PICK) or "{}").get(norm(company))
+    except (json.JSONDecodeError, AttributeError):
+        picked = None
+    if picked:
+        hit = next((r for r in rows if r["code"] == picked), None)
+        if hit:
+            return hit
+    return find_corp(rows, company)
+
+
+def pick(conn, company: str, code: str) -> None:
+    try:
+        d = json.loads(get_setting(conn, DART_PICK) or "{}")
+    except json.JSONDecodeError:
+        d = {}
+    if code:
+        d[norm(company)] = code
+    else:
+        d.pop(norm(company), None)
+    from app.db.settings import set_setting
+    set_setting(conn, DART_PICK, json.dumps(d, ensure_ascii=False))
+    conn.commit()
+
+
+def candidates(rows: list[dict], query: str, n: int = 8) -> list[dict]:
+    """DART 회사 고르기 보기: 한글·영문 이름에 낱말이 들어간 회사, 상장사·짧은 이름 먼저."""
+    keys = [k for k in (norm(x) for x in _names(query)) if len(k) >= 2]
+    engs = [e for e in (_eng(x) for x in _names(query)) if len(e) >= 2 and e.isascii()]
+    hits = [r for r in rows if any(k in norm(r["name"]) or (len(norm(r["name"])) >= 2 and norm(r["name"]) in k) for k in keys)
+            or (r.get("eng") and any(e in _eng(r["eng"]) for e in engs))]
+    return sorted(hits, key=lambda r: (not r["stock"], len(r["name"]), r["name"]))[:n]
+
+
+def cached_corps(data_dir: Path) -> list[dict]:
+    """화면을 그릴 때는 받지 않고 받아 둔 목록만 본다."""
+    try:
+        return json.loads((data_dir / "dart_corp.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
 
 
 def _amount(s) -> int | None:
@@ -126,9 +188,9 @@ def dart(conn, data_dir: Path, company: str) -> dict:
     key = (get_setting(conn, DART_KEY) or "").strip()
     if not key:
         raise SourceError("DART 인증키가 없어서 공시·재무는 빼고 봤어요")
-    corp = find_corp(_corp_list(data_dir, key), company)
+    corp = resolve(conn, _corp_list(data_dir, key), company)
     if not corp:
-        raise SourceError(f"DART 에서 「{company}」를 찾지 못했어요(회사 이름이 공시 이름과 다를 수 있어요)")
+        raise SourceError(f"DART 에서 「{company}」를 찾지 못했어요. 공시 이름이 다를 수 있어요(오른쪽 「DART 회사」에서 골라 주세요)")
     out = {"name": corp["name"], "stock": corp["stock"], "filings": [], "fin": None}
     start = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
     d = _get(f"{DART}/list.json", {"crtfc_key": key, "corp_code": corp["code"], "bgn_de": start, "page_count": 100}).json()

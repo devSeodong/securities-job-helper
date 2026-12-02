@@ -1588,3 +1588,5 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 }
 tr[data-href] { cursor: pointer; }
 .lt-make { display: flex; flex-wrap: wrap; gap: 6px; }
+.dpick__list { list-style: none; margin: 6px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.dpick__list small { margin-left: 4px; }
