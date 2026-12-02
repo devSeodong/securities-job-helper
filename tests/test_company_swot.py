@@ -584,3 +584,81 @@ def test_josa():
     from app.services.josa import attach
     assert [attach(w, "은") for w in ("삼성전자", "현대퓨처넷", "KT&G", "SK")] == ["삼성전자는", "현대퓨처넷은", "KT&G는", "SK는"]
     assert attach("서울", "으로") == "서울로" and attach("부산", "로") == "부산으로" and attach("한글", "을") == "한글을"
+
+
+AUDIT_DOC = """<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT><BODY>
+<P>우리는 별첨된 주식회사 가나충전의 재무제표를 감사하였습니다. 해당 재무제표는 2024년 12월 31일 현재의 재무상태표, 동일로 종료되는 보고기간의 포괄손익계산서로 구성되어 있습니다.</P>
+<TITLE ATOC="Y">재 무 상 태 표</TITLE>
+<TABLE><TR><TD>제 5 기 2024년 12월 31일 현재</TD></TR><TR><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE>
+<TR><TH>과 목</TH><TH>주석</TH><TH colspan="2">제 5(당) 기</TH><TH colspan="2">제 4(전) 기</TH></TR>
+<TR><TD>자 산 총 계</TD><TD></TD><TD></TD><TD>5,000,000,000</TD><TD></TD><TD>4,000,000,000</TD></TR>
+<TR><TD>부 채 총 계</TD><TD></TD><TD></TD><TD>3,000,000,000</TD><TD></TD><TD>2,500,000,000</TD></TR>
+<TR><TD>자 본 총 계</TD><TD></TD><TD></TD><TD>2,000,000,000</TD><TD></TD><TD>1,500,000,000</TD></TR>
+</TABLE>
+<TITLE ATOC="Y">포 괄 손 익 계 산 서</TITLE>
+<TABLE><TR><TD>(단위 : 천원)</TD></TR></TABLE>
+<TABLE>
+<TR><TH>과 목</TH><TH>주석</TH><TH>제 5(당) 기</TH><TH>제 4(전) 기</TH></TR>
+<TR><TD>Ⅰ. 매출액</TD><TD>3,24</TD><TD>8,000,000</TD><TD>6,000,000</TD></TR>
+<TR><TD>Ⅲ. 영업이익(손실)</TD><TD></TD><TD>(500,000)</TD><TD>(900,000)</TD></TR>
+<TR><TD>Ⅶ. 당기순이익(손실)</TD><TD></TD><TD>(700,000)</TD><TD>-</TD></TR>
+</TABLE>
+<TITLE ATOC="Y">현 금 흐 름 표</TITLE>
+<TABLE><TR><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE>
+<TR><TH>과 목</TH><TH colspan="2">당기</TH><TH colspan="2">전기</TH></TR>
+<TR><TD>Ⅰ. 영업활동으로 인한 현금흐름</TD><TD></TD><TD>(100,000,000)</TD><TD></TD><TD>50,000,000</TD></TR>
+</TABLE>
+<TITLE>주석</TITLE><P>1. 일반사항 매출액 100</P>
+</BODY></DOCUMENT>"""
+
+
+def test_audit_annual_from_report(monkeypatch):
+    """사업보고서가 없는 비상장사는 감사보고서 원문 표에서 당기·전기를 읽는다(단위 곱하기, 주석 칸 빼기, 괄호는 음수)."""
+    from app.services.company import fin
+
+    v = fin.parse_audit(AUDIT_DOC)
+    assert v["assets"] == (5_000_000_000, 4_000_000_000) and v["equity"] == (2_000_000_000, 1_500_000_000)
+    assert v["sales"] == (8_000_000_000, 6_000_000_000) and v["op"] == (-500_000_000, -900_000_000)
+    assert v["net"] == (-700_000_000, None) and v["ocf"] == (-100_000_000, 50_000_000)
+    # 제목이 머리 표 칸 안에 있고 음수를 △ 로 쓴 보고서
+    d = AUDIT_DOC.replace('<TITLE ATOC="Y">포 괄 손 익 계 산 서</TITLE>\n<TABLE><TR><TD>(단위 : 천원)',
+                          '<TABLE><TR><TD>포 괄 손 익 계 산 서</TD></TR><TR><TD>(단위 : 천원)').replace("(500,000)", "△500,000")
+    assert fin.parse_audit(d)["op"] == (-500_000_000, -900_000_000)
+
+    asked = []
+
+    def fake_dart(path, params):
+        asked.append(params["pblntf_detail_ty"])
+        if params["pblntf_detail_ty"] == "F002":
+            return []
+        return [{"report_nm": "감사보고서 (2024.12)", "rcept_no": "b", "rcept_dt": "20250401"},
+                {"report_nm": "감사보고서 (2023.12)", "rcept_no": "a", "rcept_dt": "20240401"}]
+    monkeypatch.setattr(fin, "_dart", fake_dart)
+    monkeypatch.setattr(fin, "_audit_doc", lambda key, no: AUDIT_DOC.replace("8,000,000", "9,000,000") if no == "a" else AUDIT_DOC)
+    rows = fin.audit_annual("k", "0001")
+    assert asked == ["F002", "F001"]
+    assert [r["p"] for r in rows] == ["2022", "2023", "2024"]
+    by = {r["p"]: r for r in rows}
+    assert by["2024"]["sales"] == 8_000_000_000          # 최신 보고서 값이 먼저
+    assert by["2023"]["sales"] == 6_000_000_000          # 2024 보고서의 전기가 2023 보고서 당기보다 먼저
+    assert by["2022"]["sales"] == 6_000_000_000
+
+
+def test_fin_collect_falls_back_to_audit(db, paths, monkeypatch):
+    """사업보고서 재무가 없으면 감사보고서로 그리고, 사업보고서에만 있는 직원·배당은 묻지 않는다."""
+    from app.db.settings import set_setting
+    from app.services.company import fin
+
+    monkeypatch.setattr(sources, "_get", fake_fin)
+    monkeypatch.setattr(fin, "_get", fake_fin)
+    set_setting(db, sources.DART_KEY, "k")
+    monkeypatch.setattr(fin, "annual", lambda key, corp: ([], []))
+    monkeypatch.setattr(fin, "quarterly", lambda key, corp: [])
+    monkeypatch.setattr(fin, "audit_annual", lambda key, corp: [{"p": "2024", "sales": 5 * B}])
+    monkeypatch.setattr(fin, "employees", lambda *a: (_ for _ in ()).throw(AssertionError("안 불러야 함")))
+    f = fin.collect(db, paths.data_dir, "가나증권")
+    assert f["basis"] == "audit" and f["annual"][0]["sales"] == 5 * B and f["employees"] == []
+    assert any("감사보고서" in n for n in f["notes"])
