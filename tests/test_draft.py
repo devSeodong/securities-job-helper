@@ -219,3 +219,26 @@ def test_draft_skips_experience_used_in_earlier_question(db, posting):
     v = essays.editor(db, pid, q2)
     e1 = next(e for e in v["experiences"] if e["id"] == 1)
     assert e1["used_in"] == 1 and not e1["linked"] and v["experiences"][-1]["id"] == 1   # 「1번에 씀」으로 맨 아래
+
+
+def test_swot_reaches_draft_and_review_prompts(db, posting):
+    """회사 분석이 있으면 초안·빠른 검토·심사 프롬프트에 짧게 들어간다(없으면 안 들어감)."""
+    from app.services.company import swot
+    from app.services.review import panel, quick
+    pid, q2 = posting
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm)
+    assert "회사 분석(SWOT" not in llm.prompts[-1]
+    company = db.execute("SELECT company FROM postings WHERE id = ?", (pid,)).fetchone()[0]
+    sid = swot.get_or_create(db, company)
+    item = lambda p: {"point": p, "detail": "근거 한 줄", "src": ["N1"]}
+    data = {"one_line": "", "S": [item("IB 최대 실적")], "W": [item("리테일 약세")], "O": [], "T": [],
+            "for_essay": [item("IB 확대 전략")], "check": []}
+    db.execute("UPDATE company_swot SET data_json = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), sid))
+    db.commit()
+    draft.write_draft(db, pid, q2, llm)
+    p = llm.prompts[-1]
+    assert "자소서 포인트: IB 확대 전략(근거 한 줄)" in p and "S 강점: IB 최대 실적" in p and "W 약점: 리테일 약세" in p
+    ans = db.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()
+    assert "IB 확대 전략" in quick.build_prompt(db, pid, q2, ans)
+    assert "IB 확대 전략" in panel.shared_prefix(db, ans)

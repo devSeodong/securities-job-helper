@@ -297,3 +297,34 @@ def chips(sw: dict | None) -> dict | None:
     d = sw["data"]
     return {"one_line": d.get("one_line") or "", "kinds": [(k, name, [x["point"] for x in _items(d, k)][:3]) for k, name in KINDS],
             "at": sw.get("ai_at")}
+
+
+ESSAY_CHARS = 600   # 자소서 프롬프트에 넣는 회사 분석 길이(전송량을 지키려고 짧게)
+
+
+def essay_lines(conn: sqlite3.Connection, company: str | None) -> list[str]:
+    """자소서 초안·검토 프롬프트에 넣는 회사 분석 몇 줄. 분석이 없으면 []. AI 호출 없음.
+    약점·위협은 회사를 깎는 데 쓰지 말고 지원자가 기여할 곳으로만 쓰라고 함께 적는다."""
+    if not company:
+        return []
+    try:
+        sw = find(conn, company)
+    except sqlite3.Error:
+        return []
+    if not sw or not sw.get("data"):
+        return []
+    d = sw["data"]
+    lines = ["회사 분석(SWOT, 참고용. 지원 동기·포부·직무 이해에 맞으면 한두 군데만 잇고, 약점·위협은 회사를 깎지 말고 기여할 곳으로만):"]
+    if fe := _items(d, "for_essay"):
+        lines.append("자소서 포인트: " + " / ".join(f"{x['point']}({x['detail'][:50]})" if x["detail"] else x["point"] for x in fe[:4]))
+    for k, name in KINDS:
+        pts = [x["point"] for x in _items(d, k)][:3]
+        if pts:
+            lines.append(f"{k} {name}: " + ", ".join(pts))
+    out, n = [], 0
+    for ln in lines:
+        if n + len(ln) > ESSAY_CHARS:
+            break
+        out.append(ln)
+        n += len(ln) + 1
+    return out if len(out) > 1 else []

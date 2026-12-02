@@ -17,8 +17,8 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v3"   # v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
-DRAFT_VERSION = "essay-draft-v4"   # v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석(SWOT) 몇 줄, v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
+DRAFT_VERSION = "essay-draft-v5"   # v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -42,13 +42,16 @@ def _posting(conn, pid: int):
     return p, card_mod.load(conn, pid)
 
 
-def _posting_block(p, card: dict) -> str:
+def _posting_block(p, card: dict, conn=None) -> str:
     lines = [f"회사: {p['company'] or '미정'} / 공고: {p['title']} / 직무: {p['job_family'] or '미정'}"]
     for key, label in (("duties", "하는 일"), ("qualifications", "자격"), ("preferred", "우대"), ("keywords", "핵심 낱말")):
         if card.get(key):
             lines.append(f"{label}: " + ", ".join(card[key][:8]))
     if card.get("summary"):
         lines.append(f"요약: {card['summary']}")
+    if conn is not None:
+        from app.services.company import swot
+        lines += swot.essay_lines(conn, p["company"])
     return "\n".join(lines)
 
 
@@ -125,7 +128,7 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
     if todo:
         title = {e["id"]: e["title"] for e in exps}
         prompt = "\n".join([
-            PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card), "", "답할 문항:",
+            PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card, conn), "", "답할 문항:",
             *[f"{q['no']}. {q['text']}" + (f" ({q['char_limit']}자)" if q["char_limit"] else "") for q in todo],
             "", "이미 정한 문항(바꾸지 않음):",
             *([f"{q['no']}. {q['text']} → " + ", ".join(f"E{i} {title[i]}" for i in fixed[q['id']]) for q in qs if q["id"] in fixed]
@@ -231,7 +234,7 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict]) -> st
     lim = f"{q['char_limit']}자 이내(공백 포함)" if q["char_limit"] else "제한 없음(700자 안팎)"
     from app.services.postings import rules
     return "\n".join([
-        DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card), "",
+        DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card, conn), "",
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
     ])
