@@ -139,7 +139,7 @@ def test_map_fill_and_checks(db, seeded, paths, tmp_path):
     assert by["희망 근무지"]["key"] == "address"
     assert by["자격증명 1"]["value"] == "투자자산운용사" and by["발급기관 1"]["value"] == "금융투자협회"
     assert by["외국어 시험명 1"]["value"] == "TOEIC" and by["점수 1"]["value"] == "905"
-    assert by["자격증명 2"]["state"] == "stop"
+    assert by["자격증명 2"]["state"] == "none" and "1개" in by["자격증명 2"]["note"]   # 장부에 자격증이 1개뿐이면 비워 둔다
     essay = next(r for r in v["rows"] if r["kind"] == "essay")
     assert essay["key"] == f"essay.{qid}" and essay["state"] == "over"
     assert {g["name"] for g in v["groups"]} >= {"기본 정보·학력", "자격·어학", "자소서 2번"}
@@ -246,3 +246,72 @@ def test_high_school_section_maps_to_high_school_values(db):
           doc.FormField(id="e", label="입학일", header="대학원 > 재학기간", kind="text")]
     m = mapping.rule_map(db, 0, fs)
     assert m == {"a": "high_school", "b": "hs_admission", "c": "hs_graduation", "d": "admission"}
+
+
+def _grid_form(path):
+    """표 앞 제목·격자 학력 표·한 칸 기간·왼쪽 합친 제목·표 안 제목 줄이 섞인 흔한 양식."""
+    d = docx.Document()
+    d.add_paragraph("입 사 지 원 서")
+
+    def table(rows):
+        t = d.add_table(rows=len(rows), cols=max(len(r) for r in rows))
+        for i, r in enumerate(rows):
+            for j, v in enumerate(r):
+                t.cell(i, j).text = v
+        d.add_paragraph("")
+        return t
+    d.add_paragraph("2. 학력사항")
+    table([["구분", "학교명", "전공", "입학년월", "졸업년월", "학점"], ["고등학교", "", "", "", "", ""],
+           ["대학교", "", "", "", "", ""], ["대학원", "", "", "", "", ""]])
+    d.add_paragraph("3. 경력사항")
+    table([["회사명", "근무기간", "직위", "담당업무"], ["", "", "", ""], ["", "", "", ""]])
+    d.add_paragraph("8. 대외활동")
+    table([["활동명", "기관", "기간"], ["", "", ""]])
+    # 왼쪽 첫 칸이 세로로 합쳐진 제목(「병역」), 그 안에 가로 칸
+    t = table([["병역", "군별", "", "계급", ""], ["", "복무기간", "", "면제사유", ""]])
+    t.cell(0, 0).merge(t.cell(1, 0))
+    # 표 안 한 칸짜리 제목 줄
+    t2 = d.add_table(rows=2, cols=1)
+    t2.cell(0, 0).text = "교육이수"
+    inner = t2.cell(1, 0).add_table(rows=1, cols=1)
+    t3 = d.add_table(rows=3, cols=3)
+    for c, v in enumerate(["교육명", "교육기관", "기간"]):
+        t3.cell(1, c).text = v
+    t3.cell(0, 0).merge(t3.cell(0, 2)).text = "교육이수"
+    d.save(path)
+    return path
+
+
+def test_grid_form_reads_ledger_rows(db, tmp_path, paths):
+    pid, _ = _setup(db)
+
+    def R(sec, data):
+        db.execute("INSERT INTO resume_items(section, data_json, source) VALUES (?, ?, 'ai')", (sec, json.dumps(data, ensure_ascii=False)))
+    R("고등학교", {"학교명": "가나고등학교", "입학일": "2015-03", "졸업일": "2018-02"})
+    R("대학교", {"학교명": "다라대학교", "전공": "경영학과", "평점": "3.8", "만점": "4.5", "입학일": "2018-03", "졸업일": "2024-02"})
+    R("직장경력", {"회사명": "가나테크", "입사일": "2024-03", "퇴사일": "2025-02", "직급": "사원", "담당업무": "백엔드 개발"})
+    R("대외활동", {"활동명": "금융 동아리", "주최기관": "다라대학교", "시작일": "2021-03", "종료일": "2022-02"})
+    R("교육이수", {"과정명": "빅데이터 분석", "교육기관": "가나아카데미", "시작일": "2022-09", "종료일": "2023-02"})
+    R("병역사항", {"병역구분": "군필", "군별": "육군", "계급": "병장", "복무 시작일": "2019-01", "복무 종료일": "2020-08"})
+    db.commit()
+    data = _grid_form(tmp_path / "양식.docx").read_bytes()
+
+    class NoAI(MapLLM):
+        def run(self, prompt):
+            from app.services.llm.providers import LLMError
+            raise LLMError("x")
+    fid = store.add_form(db, paths.data_dir, pid, "양식.docx", data, NoAI())
+    v = store.view(db, fid)
+    by = {r["label"]: r for r in v["rows"]}
+    assert by["고등학교 학교명"]["value"] == "가나고등학교" and by["대학교 학교명"]["value"] == "다라대학교"
+    assert by["대학교 전공"]["value"] == "경영학과" and by["대학교 학점"]["value"] == "3.8 / 4.5"
+    assert not by["고등학교 전공"]["value"] and not by["고등학교 학점"]["value"]       # 대학교 값이 고등학교 칸에 안 간다
+    assert by["대학원 학교명"]["state"] == "none"                                         # 장부에 없는 줄은 묻지 않는다
+    assert by["회사명 1"]["value"] == "가나테크" and by["근무기간 1"]["value"] == "2024-03 ~ 2025-02"
+    assert by["회사명 2"]["state"] == "none"
+    act = {r["label"]: r for r in v["rows"] if "대외활동" in r["section"]}
+    assert act["기관 1"]["value"] == "다라대학교" and act["기간 1"]["value"] == "2021-03 ~ 2022-02"   # 자격증 발급기관이 아니라 대외활동 기관
+    assert by["군별"]["value"] == "육군" and by["복무기간"]["value"] == "2019-01 ~ 2020-08"
+    edu = {r["label"]: r for r in v["rows"] if "교육이수" in r["section"]}
+    assert edu["교육명 1"]["value"] == "빅데이터 분석" and edu["기간 1"]["value"] == "2022-09 ~ 2023-02"
+    assert [g["name"] for g in v["groups"]][:2] == ["학력사항", "경력사항"]
