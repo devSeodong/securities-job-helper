@@ -193,6 +193,7 @@
   }
 
   function draw() {
+    pack();
     const rs = rows(), labs = rs.map((r) => r.p.replace(/^20/, "'"));
     const get = (k) => rs.map((r) => (r[k] === undefined ? null : r[k]));
     const box = (name) => root.querySelector(`[data-chart="${name}"]`);
@@ -224,17 +225,22 @@
     peer("peer-margin", (x) => pct(x.op, x.sales), (v) => v + "%");
     peer("peer-roe", (x) => pct(x.net, x.equity), (v) => v + "%");
     drawPrice();
-    pack();
   }
 
-  // 두 줄 격자에서 카드 높이만큼 4px 줄을 차지하게 해 빈칸 없이 쌓는다(인쇄 땐 CSS 가 끔)
+  // 두 줄 격자: 같은 키 카드끼리 짝을 지어 한 줄에 둘(큰 막대·선 차트끼리, 낮은 가로 막대 data-short 끼리).
+  // 짝이 없는 카드는 한 줄을 다 쓴다(rcard--wide). 짝마다 높이가 같아서 빈칸이 안 생긴다
+  let packed = false;
   function pack() {
     const g = root.querySelector(".rgrid");
-    if (!g) return;
-    g.querySelectorAll(":scope > .rcard").forEach((c) => {
-      c.style.gridRowEnd = "";
-      c.style.gridRowEnd = "span " + Math.ceil((c.getBoundingClientRect().height + 16) / 4);
-    });
+    if (!g || packed) return;
+    packed = true;
+    const cards = [...g.querySelectorAll(":scope > .rcard")];
+    const tall = cards.filter((c) => !c.hasAttribute("data-short")), short = cards.filter((c) => c.hasAttribute("data-short"));
+    const rows = [];
+    for (const list of [tall, short])
+      for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2));
+    rows.sort((x, y) => cards.indexOf(x[0]) - cards.indexOf(y[0]));
+    rows.forEach((r) => { if (r.length === 1) r[0].classList.add("rcard--wide"); r.forEach((c) => g.appendChild(c)); });
   }
 
   function drawPrice() {
@@ -283,8 +289,6 @@
   if (more) more.addEventListener("click", () => { more.remove(); filterNews(); });
 
   draw();
-  window.addEventListener("load", pack);
-  if (document.fonts) document.fonts.ready.then(pack);
   let t;
   window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(draw, 150); });
   if (root.hasAttribute("data-print")) {

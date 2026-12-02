@@ -35,6 +35,11 @@
   </div></div>
   {% endif %}
 
+  {% if f.prices %}
+    <section class="rcard rcard--wide"><h3 class="rcard__t">주가 <small class="muted" data-pinfo></small>
+      <nav class="segtabs rcard__tabs" data-prange>{% for k, l in (("1m","1개월"),("3m","3개월"),("1y","1년"),("3y","3년")) %}<button class="segtabs__item{% if k == '1y' %} is-on{% endif %}" type="button" data-range="{{ k }}">{{ l }}</button>{% endfor %}</nav></h3>
+      <div class="rchart" data-chart="price"></div></section>
+    {% endif %}
   <div class="rgrid">
     {% if f.annual %}
     <section class="rcard"><h3 class="rcard__t">실적 추이 {{ tip("막대는 매출(영업수익), 선은 영업이익률이에요. 분기는 3개월 값이에요.") }}</h3><div class="rchart" data-chart="perf"></div></section>
@@ -42,32 +47,27 @@
     <section class="rcard"><h3 class="rcard__t">재무 건전성 {{ tip("부채·자본을 쌓은 막대가 자산이고, 선은 부채비율이에요.") }}</h3><div class="rchart" data-chart="bs"></div></section>
     {% endif %}
     {% if f.mix %}
-    <section class="rcard"><h3 class="rcard__t">영업수익 구성 {{ f.annual[-1].p if f.annual else "" }} {{ tip("손익계산서의 수수료·이자·금융상품 이익 같은 줄이에요. 회사가 어디서 돈을 버는지 보여 줘요.") }}</h3><div class="rchart" data-chart="mix"></div></section>
+    <section class="rcard" data-short><h3 class="rcard__t">영업수익 구성 {{ f.annual[-1].p if f.annual else "" }} {{ tip("손익계산서의 수수료·이자·금융상품 이익 같은 줄이에요. 회사가 어디서 돈을 버는지 보여 줘요.") }}</h3><div class="rchart" data-chart="mix"></div></section>
     {% elif d.biz %}
-    <section class="rcard"><h3 class="rcard__t">사업 구조 <span class="tag tag--gray">AI 정리</span></h3>
+    <section class="rcard" data-short><h3 class="rcard__t">사업 구조 <span class="tag tag--gray">AI 정리</span></h3>
       <ul class="rbiz">{% for x in d.biz %}<li><b>{{ x.name }}</b>{% if x.share %} <span class="rbiz__share">{{ x.share }}</span>{% endif %}<span class="muted small">{{ x.detail }}</span></li>{% endfor %}</ul></section>
-    {% endif %}
-    {% if f.prices %}
-    <section class="rcard rcard--wide"><h3 class="rcard__t">주가 <small class="muted" data-pinfo></small>
-      <nav class="segtabs rcard__tabs" data-prange>{% for k, l in (("1m","1개월"),("3m","3개월"),("1y","1년"),("3y","3년")) %}<button class="segtabs__item{% if k == '1y' %} is-on{% endif %}" type="button" data-range="{{ k }}">{{ l }}</button>{% endfor %}</nav></h3>
-      <div class="rchart" data-chart="price"></div></section>
     {% endif %}
     {% if f.employees %}
     <section class="rcard"><h3 class="rcard__t">직원 · 급여 {% if s and s.tenure %}<small class="muted">평균 근속 {{ s.tenure }}년</small>{% endif %} {{ tip("사업보고서 직원 현황이에요. 막대는 직원 수, 선은 1인 평균 급여예요.") }}</h3><div class="rchart" data-chart="people"></div></section>
     {% endif %}
     {% if f.holders %}
-    <section class="rcard"><h3 class="rcard__t">주요 주주 지분 {{ tip("최대주주와 특수관계인의 기말 지분율이에요. 개인 특수관계인은 하나로 묶었어요.") }}</h3><div class="rchart" data-chart="holders"></div></section>
+    <section class="rcard" data-short><h3 class="rcard__t">주요 주주 지분 {{ tip("최대주주와 특수관계인의 기말 지분율이에요. 개인 특수관계인은 하나로 묶었어요.") }}</h3><div class="rchart" data-chart="holders"></div></section>
     {% endif %}
     {% if f.dividends %}
     <section class="rcard"><h3 class="rcard__t">배당 {{ tip("막대는 보통주 1주당 현금배당, 선은 배당성향(순이익 중 배당 비율)이에요.") }}</h3><div class="rchart" data-chart="div"></div></section>
     {% endif %}
+  </div>
     {% if f.peers and f.peers|length > 1 %}
     <section class="rcard rcard--wide"><h3 class="rcard__t">비교할 회사 {{ f.annual[-1].p if f.annual else "" }} {{ tip("AI가 고른 비교 회사의 DART 숫자예요. 연결 재무 기준이라 사업 범위가 다르면 크기 차이가 날 수 있어요.") }}</h3>
       <div class="rpeers"><div><p class="rpeers__t">매출</p><div class="rchart" data-chart="peer-sales"></div></div>
         <div><p class="rpeers__t">영업이익률</p><div class="rchart" data-chart="peer-margin"></div></div>
         <div><p class="rpeers__t">ROE</p><div class="rchart" data-chart="peer-roe"></div></div></div></section>
     {% endif %}
-  </div>
 
   {% if d.groups or d.interview %}
   <section class="rkeys">
