@@ -1,0 +1,104 @@
+{# 기업 분석 탭: 숫자·차트·기사·AI 키워드를 한 화면에. 차트는 /static/rchart.js 가 rdata 로 그린다(인터넷 없이) #}
+{% set d = rd %}{% set s = d.sum %}{% set f = d.fin %}
+{% if not d.has_fin and not d.has_ai %}
+<section class="card swdoc">
+  <p class="muted">아직 기업 분석이 없어요. 위 「기업 분석 만들기」를 누르면 DART 재무(연간·분기)·직원·주주·배당{% if has_price %}·주가{% endif %}와 뉴스·더벨·딜사이트·IB토마토 기사를 모아 차트로 보여 주고, AI가 성장 포인트·리스크·최근 딜·면접 질문을 키워드로 뽑아요.{% if financial %} 금융회사라 영업수익 구성·리그테이블 같은 금융업 관점도 봐요.{% endif %}</p>
+  {% if not has_dart %}<p class="muted small">숫자와 차트는 DART 인증키가 있어야 나와요. 오른쪽 아래에 넣어 주세요.</p>{% endif %}
+</section>
+{% else %}
+<div class="rdash" id="rdash"{% if print %} data-print{% endif %}>
+  <div class="rdash__bar">
+    <nav class="segtabs" data-rmode aria-label="연간·분기">
+      <button class="segtabs__item is-on" type="button" data-mode="y">연간</button>
+      <button class="segtabs__item" type="button" data-mode="q"{% if not f.quarterly %} disabled title="분기 자료가 없어요"{% endif %}>분기</button>
+    </nav>
+    <nav class="segtabs" data-rspan aria-label="기간">
+      {% for n in (2, 3, 5) %}<button class="segtabs__item{% if n == 5 %} is-on{% endif %}" type="button" data-span="{{ n }}">{{ n }}년</button>{% endfor %}
+    </nav>
+    <span class="rdash__src">{% if s %}{{ s.year }}년 사업보고서 · DART{% if f.prices %} · 주가 금융위원회{% endif %}{% endif %}</span>
+    {% if not print %}<span class="rdash__go">
+      <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&full=1">자세히 보기</a>
+      <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&print=1" target="_blank" rel="noopener">PDF로 저장</a></span>{% endif %}
+  </div>
+  {% if d.one_line %}<p class="rdash__line">{{ d.one_line }}</p>{% endif %}
+
+  {% if s %}
+  <div class="xsum"><div class="xsum__stats">
+    {% macro chg(v) %}{% if v is not none %}<small class="rchg {{ 'up' if v >= 0 else 'down' }}">{{ "▲" if v >= 0 else "▼" }} {{ "%.1f"|format(v|abs) }}%</small>{% endif %}{% endmacro %}
+    <div class="xstat"><span class="xstat__label">매출 {{ s.year }}</span><b class="xstat__num">{{ s.sales|won }}</b>{{ chg(s.sales_chg) }}</div>
+    <div class="xstat"><span class="xstat__label">영업이익 · 이익률</span><b class="xstat__num">{{ s.op|won }}</b><small class="rchg">{{ s.margin if s.margin is not none else "-" }}%</small>{{ chg(s.op_chg) }}</div>
+    <div class="xstat"><span class="xstat__label">순이익</span><b class="xstat__num">{{ s.net|won }}</b>{{ chg(s.net_chg) }}</div>
+    <div class="xstat"><span class="xstat__label">ROE {{ tip("순이익 ÷ 기말 자본. 자본으로 얼마나 벌었는지") }}</span><b class="xstat__num">{{ s.roe if s.roe is not none else "-" }}%</b></div>
+    <div class="xstat"><span class="xstat__label">부채비율 {{ tip("부채 ÷ 자본. 금융회사는 고객 예탁금 같은 부채가 커서 높게 나와요") }}</span><b class="xstat__num">{{ s.debt|int if s.debt is not none else "-" }}%</b></div>
+    <div class="xstat"><span class="xstat__label">직원 · 1인 평균 급여</span><b class="xstat__num">{{ "{:,}".format(s.head) ~ "명" if s.head else "-" }}</b>{% if s.pay %}<small class="rchg">{{ s.pay|won }}원</small>{% endif %}</div>
+    {% if s.cap %}<div class="xstat"><span class="xstat__label">시가총액 · PER · PBR</span><b class="xstat__num">{{ s.cap|won }}</b><small class="rchg">{{ s.per ~ "배" if s.per else "-" }} · {{ s.pbr ~ "배" if s.pbr else "-" }}</small></div>{% endif %}
+  </div></div>
+  {% endif %}
+
+  <div class="rgrid">
+    {% if f.annual %}
+    <section class="rcard"><h3 class="rcard__t">실적 추이 {{ tip("막대는 매출(영업수익), 선은 영업이익률이에요. 분기는 3개월 값이에요.") }}</h3><div class="rchart" data-chart="perf"></div></section>
+    <section class="rcard"><h3 class="rcard__t">이익과 현금 {{ tip("영업이익·순이익과 영업활동으로 실제 들어온 현금이에요. 이익보다 현금이 계속 적으면 짚어 볼 만해요.") }}</h3><div class="rchart" data-chart="profit"></div></section>
+    <section class="rcard"><h3 class="rcard__t">재무 건전성 {{ tip("부채·자본을 쌓은 막대가 자산이고, 선은 부채비율이에요.") }}</h3><div class="rchart" data-chart="bs"></div></section>
+    {% endif %}
+    {% if f.mix %}
+    <section class="rcard"><h3 class="rcard__t">영업수익 구성 {{ f.annual[-1].p if f.annual else "" }} {{ tip("손익계산서의 수수료·이자·금융상품 이익 같은 줄이에요. 회사가 어디서 돈을 버는지 보여 줘요.") }}</h3><div class="rchart" data-chart="mix"></div></section>
+    {% elif d.biz %}
+    <section class="rcard"><h3 class="rcard__t">사업 구조 <span class="tag tag--gray">AI 정리</span></h3>
+      <ul class="rbiz">{% for x in d.biz %}<li><b>{{ x.name }}</b>{% if x.share %} <span class="rbiz__share">{{ x.share }}</span>{% endif %}<span class="muted small">{{ x.detail }}</span></li>{% endfor %}</ul></section>
+    {% endif %}
+    {% if f.prices %}
+    <section class="rcard rcard--wide"><h3 class="rcard__t">주가 <small class="muted" data-pinfo></small>
+      <nav class="segtabs rcard__tabs" data-prange>{% for k, l in (("1m","1개월"),("3m","3개월"),("1y","1년"),("3y","3년")) %}<button class="segtabs__item{% if k == '1y' %} is-on{% endif %}" type="button" data-range="{{ k }}">{{ l }}</button>{% endfor %}</nav></h3>
+      <div class="rchart" data-chart="price"></div></section>
+    {% endif %}
+    {% if f.employees %}
+    <section class="rcard"><h3 class="rcard__t">직원 · 급여 {% if s and s.tenure %}<small class="muted">평균 근속 {{ s.tenure }}년</small>{% endif %} {{ tip("사업보고서 직원 현황이에요. 막대는 직원 수, 선은 1인 평균 급여예요.") }}</h3><div class="rchart" data-chart="people"></div></section>
+    {% endif %}
+    {% if f.holders %}
+    <section class="rcard"><h3 class="rcard__t">주요 주주 지분 {{ tip("최대주주와 특수관계인의 기말 지분율이에요. 개인 특수관계인은 하나로 묶었어요.") }}</h3><div class="rchart" data-chart="holders"></div></section>
+    {% endif %}
+    {% if f.dividends %}
+    <section class="rcard"><h3 class="rcard__t">배당 {{ tip("막대는 보통주 1주당 현금배당, 선은 배당성향(순이익 중 배당 비율)이에요.") }}</h3><div class="rchart" data-chart="div"></div></section>
+    {% endif %}
+    {% if f.peers and f.peers|length > 1 %}
+    <section class="rcard rcard--wide"><h3 class="rcard__t">비교할 회사 {{ f.annual[-1].p if f.annual else "" }} {{ tip("AI가 고른 비교 회사의 DART 숫자예요. 연결 재무 기준이라 사업 범위가 다르면 크기 차이가 날 수 있어요.") }}</h3>
+      <div class="rpeers"><div><p class="rpeers__t">매출</p><div class="rchart" data-chart="peer-sales"></div></div>
+        <div><p class="rpeers__t">영업이익률</p><div class="rchart" data-chart="peer-margin"></div></div>
+        <div><p class="rpeers__t">ROE</p><div class="rchart" data-chart="peer-roe"></div></div></div></section>
+    {% endif %}
+  </div>
+
+  {% if d.groups or d.interview %}
+  <section class="rkeys">
+    <h2 class="lsection__head">AI 정리 {{ tip("앱이 모은 기사·공시·숫자를 보고 AI가 뽑은 키워드예요. 키워드에 올리면 한 줄 설명이 보여요. 투자 의견은 내지 않아요.") }}
+      {% if not print %}<a class="link small" href="/companies/{{ sw.id }}?tab=report&full=1">자세히 보기 ›</a>{% endif %}</h2>
+    <div class="rkeys__grid">
+      {% for name, xs in d.groups %}<div class="rkeys__g"><p class="rkeys__n">{{ name }}</p>{% for x in xs %}<span class="kw" title="{{ x.detail }}">{{ x.point }}</span>{% endfor %}</div>{% endfor %}
+    </div>
+    {% if d.interview %}<div class="rkeys__qa"><p class="rkeys__n">면접에서 나올 질문</p>
+      <ol>{% for x in d.interview %}<li><b>{{ x.q }}</b>{% if x.point %} <span class="muted">— {{ x.point }}</span>{% endif %}</li>{% endfor %}</ol></div>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if d.news %}
+  <section class="rnews" id="news">
+    <header class="rnews__head"><h2 class="lsection__head">최근 기사 {{ d.news|length }}건 {{ tip("최신 기사가 맨 위예요. 자본시장은 더벨·딜사이트·IB토마토 기사예요. 한 줄은 AI가 지원자 입장에서 짚은 점이에요.") }}</h2>
+      {% if not print %}<nav class="segtabs" data-nkind>{% for k, l in (("all","전체"),("news","경제지"),("deal","자본시장")) %}<button class="segtabs__item{% if k == 'all' %} is-on{% endif %}" type="button" data-kind="{{ k }}">{{ l }}</button>{% endfor %}</nav>
+      <nav class="segtabs" data-ndays>{% for k, l in ((7,"1주"),(30,"1개월"),(90,"3개월"),(0,"전체")) %}<button class="segtabs__item{% if k == 0 %} is-on{% endif %}" type="button" data-days="{{ k }}">{{ l }}</button>{% endfor %}</nav>{% endif %}</header>
+    <ol class="rnews__list">
+      {% for n in d.news %}<li class="rnews__i{% if loop.index > 8 and not print %} rnews__more{% endif %}" data-kind="{{ n.kind }}" data-date="{{ n.date }}"{% if loop.index > 8 and not print %} hidden{% endif %}>
+        <span class="rnews__d">{{ n.date[5:]|replace("-", ".") }}</span>
+        <div><a class="rnews__t" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a>
+          {% if n.say %}<p class="rnews__s">{{ n.say }}</p>{% endif %}
+          <small class="muted">{{ n.source }}{% if n.kind == "deal" %} · 자본시장{% endif %}</small></div></li>{% endfor %}
+    </ol>
+    {% if d.news|length > 8 and not print %}<button class="link muted" type="button" data-nmore>{{ d.news|length - 8 }}건 더 보기</button>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if d.notes %}<details class="rnotes"><summary class="muted small">못 받은 자료 {{ d.notes|length }}개</summary><ul class="muted small">{% for n in d.notes %}<li>{{ n }}</li>{% endfor %}</ul></details>{% endif %}
+</div>
+<script type="application/json" id="rdata">{{ f|tojson }}</script>
+<script src="/static/rchart.js"></script>
+{% endif %}

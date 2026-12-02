@@ -15,17 +15,18 @@
   {% if items|length > 1 %}{{ finder("#companies", "tr", "회사 찾기") }}{% endif %}
 </div>
 <table class="ltable" id="companies">
-  <thead><tr><th>회사</th><th>한 줄</th><th>강점 · 약점 · 기회 · 위협</th><th>최신화</th></tr></thead>
+  <thead><tr><th>회사</th><th>실적</th><th>한 줄</th><th>강점 · 약점 · 기회 · 위협</th><th>분석</th></tr></thead>
   <tbody>
-  {% for c in items %}{% set sw = c.swot %}{% set ch = swot_chips(sw) %}
+  {% for c in items %}{% set sw = c.swot %}{% set ch = swot_chips(sw) %}{% set rs = report_sum(sw) %}
   <tr{% if sw %} data-href="/companies/{{ sw.id }}"{% endif %} data-q="{{ c.company }} {{ c.postings|map(attribute='title')|join(' ') }}">
     <td class="lt-what">{% if sw %}<a href="/companies/{{ sw.id }}"><b>{{ c.company }}</b></a>{% else %}<b>{{ c.company }}</b>{% endif %}
       <span>{% if c.postings %}공고 {{ c.postings|length }}개{% else %}공고 없음{% endif %}</span></td>
+    <td class="lt-num">{% if rs %}<b>{{ rs.sales|won }}</b> <span>{{ rs.year }} 매출</span><br><b>{{ rs.margin if rs.margin is not none else "-" }}%</b> <span>영업이익률</span>{% else %}<span class="muted">—</span>{% endif %}</td>
     <td class="lt-kw">{{ ch.one_line if ch else "" }}</td>
     <td class="lt-swot">{% if ch %}{% for k, name, pts in ch.kinds %}<span><i>{{ k }}</i>{{ pts[:2]|join(", ") or "—" }}</span>{% endfor %}{% else %}<span class="is-none">아직 없어요</span>{% endif %}</td>
-    <td class="lt-when">{% if sw and sw.ai_at %}{{ sw.ai_at|when }}{% else %}
-      <form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ c.company }}"><input type="hidden" name="refresh" value="1">
-        <button class="btn btn--weak btn--sm" type="submit">분석 만들기 · AI 1번</button></form>{% endif %}</td>
+    <td class="lt-when">{% if sw and (sw.report_at or sw.ai_at) %}{{ (sw.report_at or sw.ai_at)|when }}{% else %}
+      <form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ c.company }}"><input type="hidden" name="report" value="1">
+        <button class="btn btn--weak btn--sm" type="submit">기업 분석 만들기 · AI 1번</button></form>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

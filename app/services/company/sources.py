@@ -54,9 +54,12 @@ def _get(url: str, params: dict | None = None, timeout: float = 15) -> httpx.Res
 
 # ---------------------------------------------------------------- 뉴스
 
-def news(company: str, days: int = 120) -> list[dict]:
-    """최근 뉴스 제목. 같은 제목은 하나만, 최신부터."""
-    q = quote(f'"{company}"')
+DEAL_SITES = ("thebell.co.kr", "dealsite.co.kr", "ibtomato.com")   # 자본시장·IB 전문 매체(기업 분석의 딜 소식)
+
+
+def news(company: str, days: int = 120, sites: tuple[str, ...] = ()) -> list[dict]:
+    """최근 뉴스 제목. 같은 제목은 하나만, 최신부터. sites 를 주면 그 매체 기사만(구글 뉴스 site: 검색)."""
+    q = quote(f'"{company}"' + (" (" + " OR ".join(f"site:{x}" for x in sites) + ")" if sites else ""))
     r = _get(f"https://news.google.com/rss/search?q={q}+when:{days}d&hl=ko&gl=KR&ceid=KR:ko")
     try:
         root = etree.fromstring(r.content)

@@ -144,8 +144,12 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     sw = swot.find(conn, p["company"]) if p["company"] else None
     swot_view = {"company": p["company"] or "", "sid": sw["id"] if sw else None, "has": bool(sw and sw.get("md")),
                  "on": swot.wanted(q), "auto": q.get("use_swot") is None}
+    from app.services.company import report as report_mod
+    rd = report_mod.dashboard(sw) if sw and (sw.get("report_md") or sw.get("report_sources_json")) else None
+    report_view = {"company": p["company"] or "", "sid": sw["id"] if sw else None, "has": bool(rd), "on": report_mod.wanted(q),
+                   "auto": q.get("use_report") is None, "d": rd}
     from app.services.postings.draft import open_feedback
-    return {"posting": dict(p), "q": q, "keywords": keywords, "swot": swot_view, "feedback": open_feedback(conn, qid), "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
+    return {"posting": dict(p), "q": q, "keywords": keywords, "swot": swot_view, "report": report_view, "feedback": open_feedback(conn, qid), "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
             "gaps": gaps, "gaps_done": gaps_done, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
             "rules": (rl := rules.get_rules(conn, pid)),

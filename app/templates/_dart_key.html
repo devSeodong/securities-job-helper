@@ -11,3 +11,16 @@
   </form>
 </details>
 {% endmacro %}
+
+{% macro price_key_form(has_price, back) %}
+<details class="setmore dartkey"{% if not has_price %} open{% endif %}>
+  <summary>주가 키 {% if has_price %}<span class="tag tag--green">있음</span>{% else %}<span class="tag tag--gray">없음</span>{% endif %}</summary>
+  <p class="muted small">공공데이터포털에서 <a class="link" href="https://www.data.go.kr/data/15094806/openapi.do" target="_blank" rel="noopener">금융위원회_주식시세정보</a>를 「활용신청」하면 바로 받는 무료 키(일반 인증키)예요. 넣어 두면 기업 분석에 3년 주가·시가총액·PER·PBR 이 나와요.</p>
+  <form method="post" action="/companies/price-key" class="row-form" data-nobusy>
+    <input type="hidden" name="back" value="{{ back }}">
+    <input class="input" name="key" type="password" autocomplete="off" placeholder="{{ '새 키로 바꾸려면 넣어 주세요' if has_price else '주가 키' }}">
+    <button class="btn btn--weak btn--sm" type="submit">저장</button>
+    {% if has_price %}<button class="link muted" type="submit" name="clear" value="1">지우기</button>{% endif %}
+  </form>
+</details>
+{% endmacro %}

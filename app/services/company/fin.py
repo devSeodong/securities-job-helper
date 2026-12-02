@@ -1,0 +1,401 @@
+"""기업 분석 숫자. 모두 공식 API 에서 받고 앱이 계산한다(AI 는 숫자를 만들지 않는다).
+
+- OpenDART(설정 `company.dart_key`, 무료):
+  · 단일회사 전체 재무제표(`fnlttSinglAcntAll`): 연간 사업보고서 2번(최근 6년), 분기·반기 보고서(최근 3년) → 매출·영업이익·순이익·
+    자산·부채·자본·영업활동현금흐름. 분기 손익은 3개월 값, 4분기는 연간 − 3분기 누적. 연결재무제표가 있으면 그것.
+  · 금융회사는 손익계산서의 수수료·이자·금융상품 이익 같은 줄로 「영업수익 구성」을 만든다.
+  · 직원 현황(`empSttus`) 3년: 직원 수·평균 근속·1인 평균 급여. 최대주주(`hyslrSttus`), 배당(`alotMatter`).
+  · 다중회사 주요계정(`fnlttMultiAcnt`): 비교할 회사의 매출·영업이익·순이익·자본.
+- 금융위원회 주식시세정보(공공데이터포털, 설정 `company.price_key`, 무료, 없으면 건너뜀): 3년 종가·시가총액.
+받지 못한 자료는 빼고 까닭만 `notes` 에 남긴다. 상장사가 아니면 주가·배당이 없을 수 있다.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from app.db.settings import get_setting
+from app.services.company import sources
+from app.services.company.sources import DART, SourceError, _get
+
+PRICE_KEY = "company.price_key"
+PRICE_API = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+
+ANNUAL, Q1, H1, Q3 = "11011", "11013", "11012", "11014"
+
+# 계정 열쇠 → (account_id, 이름들). 이름은 띄어쓰기를 빼고 비교한다.
+ACC = {
+    "sales": (("ifrs-full_Revenue",), ("매출액", "수익(매출액)", "영업수익", "매출", "수익")),
+    "op": (("dart_OperatingIncomeLoss",), ("영업이익", "영업이익(손실)", "영업손실")),
+    "net": (("ifrs-full_ProfitLoss",), ("당기순이익", "당기순이익(손실)", "분기순이익", "반기순이익", "분기순이익(손실)", "반기순이익(손실)", "연결당기순이익")),
+    "assets": (("ifrs-full_Assets",), ("자산총계",)),
+    "liab": (("ifrs-full_Liabilities",), ("부채총계",)),
+    "equity": (("ifrs-full_Equity",), ("자본총계",)),
+    "ocf": (("ifrs-full_CashFlowsFromUsedInOperatingActivities",), ("영업활동현금흐름", "영업활동으로인한현금흐름", "영업활동으로부터의현금흐름")),
+}
+FLOW = ("sales", "op", "net", "ocf")          # 기간 값(분기는 3개월로 바꿔야 함)
+MIX_RE = re.compile(r"수수료수익|이자수익|배당금?수익|금융상품.*(이익|수익)|파생.*(이익|수익)|외환.*(이익|수익)|대출채권.*(이익|수익)|보험.*수익|유가증권.*(이익|수익)|기타의?영업수익")
+
+
+def _n(v) -> int | None:
+    s = str(v if v is not None else "").replace(",", "").strip()
+    if s in ("", "-"):
+        return None
+    neg = s.startswith("(") and s.endswith(")")
+    try:
+        x = int(float(s.strip("()")))
+    except ValueError:
+        return None
+    return -x if neg else x
+
+
+def _f(v) -> float | None:
+    m = re.search(r"-?\d+(\.\d+)?", str(v or "").replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def _key(conn) -> str:
+    k = (get_setting(conn, sources.DART_KEY) or "").strip()
+    if not k:
+        raise SourceError("DART 인증키가 없어서 재무·직원·주주 숫자는 빼고 봤어요")
+    return k
+
+
+def _dart(path: str, params: dict) -> list[dict]:
+    d = _get(f"{DART}/{path}", params).json()
+    if d.get("status") == "000":
+        return d.get("list") or []
+    if d.get("status") == "013":   # 자료 없음
+        return []
+    raise SourceError(f"DART: {d.get('message') or path}")
+
+
+def _statement(key: str, corp: str, year: int, reprt: str) -> list[dict]:
+    """연결(CFS) 먼저, 없으면 별도(OFS)."""
+    for fs in ("CFS", "OFS"):
+        rows = _dart("fnlttSinglAcntAll.json", {"crtfc_key": key, "corp_code": corp, "bsns_year": year, "reprt_code": reprt, "fs_div": fs})
+        if rows:
+            return rows
+    return []
+
+
+def _pick(rows: list[dict], k: str) -> dict | None:
+    ids, names = ACC[k]
+    want_sj = ("CF",) if k == "ocf" else ("BS",) if k in ("assets", "liab", "equity") else ("IS", "CIS")
+    cands = [r for r in rows if r.get("sj_div") in want_sj]
+    cands.sort(key=lambda r: (r.get("sj_div") != "IS", _n(r.get("ord")) or 0))
+    for r in cands:
+        if r.get("account_id") in ids:
+            return r
+    for nm in names:
+        for r in cands:
+            if re.sub(r"\s", "", r.get("account_nm") or "") == nm:
+                return r
+    return None
+
+
+def _mix(rows: list[dict]) -> list[dict]:
+    """금융회사 영업수익 구성: 손익계산서의 수수료·이자·금융상품 이익 같은 줄(같은 이름은 하나)."""
+    out, seen = [], set()
+    for r in rows:
+        if r.get("sj_div") not in ("IS", "CIS"):
+            continue
+        nm = re.sub(r"\s", "", r.get("account_nm") or "")
+        v = _n(r.get("thstrm_amount"))
+        if not MIX_RE.search(nm) or nm in seen or not v or v <= 0:
+            continue
+        seen.add(nm)
+        out.append({"name": nm[:20], "value": v})
+    total = sum(x["value"] for x in out)
+    return sorted(out, key=lambda x: -x["value"])[:8] if total else []
+
+
+def annual(key: str, corp: str) -> tuple[list[dict], list[dict]]:
+    """최근 사업보고서 두 번으로 6년 연간 값. [{"p": "2025", 열쇠: 값}] 옛것부터, 금융회사 수익 구성."""
+    this = date.today().year
+    rows, latest = [], None
+    for y in (this - 1, this - 2):   # 사업보고서는 다음 해 3월쯤
+        rows = _statement(key, corp, y, ANNUAL)
+        if rows:
+            latest = y
+            break
+    if not latest:
+        return [], []
+    years: dict[int, dict] = {}
+
+    def take(rs, y0):
+        for k in ACC:
+            r = _pick(rs, k)
+            if not r:
+                continue
+            for off, col in ((0, "thstrm_amount"), (1, "frmtrm_amount"), (2, "bfefrmtrm_amount")):
+                v = _n(r.get(col))
+                if v is not None:
+                    years.setdefault(y0 - off, {}).setdefault(k, v)
+    take(rows, latest)
+    mix = _mix(rows)
+    older = _statement(key, corp, latest - 3, ANNUAL)
+    take(older, latest - 3)
+    return [{"p": str(y), **years[y]} for y in sorted(years)][-6:], mix
+
+
+def quarterly(key: str, corp: str, years: int = 3) -> list[dict]:
+    """최근 3년 분기 값. 손익·현금흐름은 3개월, 재무상태는 분기 말. [{"p": "2025.3Q", …}] 옛것부터."""
+    this = date.today().year
+    out = []
+    for y in range(this - years + 1, this + 1):
+        cum: dict[str, int] = {}
+        for qn, rp in ((1, Q1), (2, H1), (3, Q3), (4, ANNUAL)):
+            rows = _statement(key, corp, y, rp)
+            if not rows:
+                continue
+            q = {"p": f"{y}.{qn}Q"}
+            for k in ACC:
+                r = _pick(rows, k)
+                if not r:
+                    continue
+                if k in FLOW:
+                    # 누적 값(add, 현금흐름·연간은 thstrm 이 누적) − 앞 분기까지 누적
+                    tot = _n(r.get("thstrm_add_amount")) if k != "ocf" and qn in (2, 3) else _n(r.get("thstrm_amount"))
+                    if tot is None and k != "ocf" and qn in (2, 3) and k in cum:   # 누적 칸이 빈 보고서: 3개월 값을 그대로
+                        three = _n(r.get("thstrm_amount"))
+                        if three is not None:
+                            q[k], cum[k] = three, cum[k] + three
+                        continue
+                    if tot is None:
+                        continue
+                    if qn == 1:
+                        q[k] = tot
+                    elif k in cum:
+                        q[k] = tot - cum[k]
+                    cum[k] = tot
+                else:
+                    v = _n(r.get("thstrm_amount"))
+                    if v is not None:
+                        q[k] = v
+            if len(q) > 1:
+                out.append(q)
+    return out[-12:]
+
+
+def employees(key: str, corp: str, last_year: int) -> list[dict]:
+    """직원 수·평균 근속(년)·1인 평균 급여(원), 3년."""
+    out = []
+    for y in range(last_year - 2, last_year + 1):
+        rows = _dart("empSttus.json", {"crtfc_key": key, "corp_code": corp, "bsns_year": y, "reprt_code": ANNUAL})
+        if not rows:
+            continue
+        tot = [r for r in rows if re.search(r"합\s*계|총\s*계|전\s*체", f"{r.get('fo_bbm', '')}{r.get('sexdstn', '')}")]
+        use = tot or rows
+        head = sum(_n(r.get("sm")) or 0 for r in use)
+        pay = sum(_n(r.get("fyer_salary_totamt")) or 0 for r in use)
+        ten = [(_f(r.get("avrg_cnwk_sdytrn")), _n(r.get("sm")) or 0) for r in use]
+        ten = [(t, w) for t, w in ten if t is not None and w]
+        avg_pay = round(pay / head) if head and pay else None
+        if avg_pay is None:   # 총액이 없으면 1인 평균 급여를 사람 수로 가중 평균
+            ps = [(_n(r.get("jan_salary_am")), _n(r.get("sm")) or 0) for r in use]
+            ps = [(p, w) for p, w in ps if p and w]
+            avg_pay = round(sum(p * w for p, w in ps) / sum(w for _, w in ps)) if ps else None
+        out.append({"p": str(y), "head": head or None, "pay": avg_pay,
+                    "tenure": round(sum(t * w for t, w in ten) / sum(w for _, w in ten), 1) if ten else None})
+    return out
+
+
+def holders(key: str, corp: str, year: int) -> list[dict]:
+    rows = _dart("hyslrSttus.json", {"crtfc_key": key, "corp_code": corp, "bsns_year": year, "reprt_code": ANNUAL})
+    out = []
+    for r in rows:
+        nm = (r.get("nm") or "").strip()
+        pct = _f(r.get("trmend_posesn_stock_qota_rt"))
+        if not nm or pct is None or re.search(r"^계$|합\s*계", nm):
+            continue
+        out.append({"name": nm[:20], "rel": (r.get("relate") or "").strip()[:10], "pct": pct})
+    out.sort(key=lambda x: -x["pct"])
+    # 개인 이름은 지원자에게 필요 없고 그대로 둘 까닭도 없어서, 최대주주 본인 외의 개인(특수관계인)은 묶는다
+    keep = out[:1] + [x for x in out[1:] if not re.fullmatch(r"[가-힣]{2,4}", x["name"])][:5]
+    rest = round(sum(x["pct"] for x in out) - sum(x["pct"] for x in keep), 2)
+    if rest > 0.01:
+        keep.append({"name": "특수관계인 등", "rel": "", "pct": rest})
+    return keep
+
+
+def dividends(key: str, corp: str, year: int) -> list[dict]:
+    rows = _dart("alotMatter.json", {"crtfc_key": key, "corp_code": corp, "bsns_year": year, "reprt_code": ANNUAL})
+    dps = next((r for r in rows if "주당" in (r.get("se") or "") and "현금" in (r.get("se") or "") and "보통" in (r.get("stock_knd") or "보통")), None)
+    pay = next((r for r in rows if "배당성향" in (r.get("se") or "")), None)
+    out = []
+    for off, col in ((2, "lwfr"), (1, "frmtrm"), (0, "thstrm")):
+        d = _n(dps.get(col)) if dps else None
+        p = _f(pay.get(col)) if pay else None
+        if d is not None or p is not None:
+            out.append({"p": str(year - off), "dps": d, "payout": p})
+    return out
+
+
+def peers(key: str, names: list[str], data_dir: Path, year: int) -> list[dict]:
+    """비교할 회사 주요계정(다중회사 API 1번)."""
+    rows = sources._corp_list(data_dir, key)
+    found = []
+    for nm in names[:5]:
+        c = sources.find_corp(rows, nm)
+        if c and c["code"] not in {f["code"] for f in found}:
+            found.append({"code": c["code"], "name": c["name"]})
+    if not found:
+        return []
+    data = _dart("fnlttMultiAcnt.json", {"crtfc_key": key, "corp_code": ",".join(f["code"] for f in found), "bsns_year": year, "reprt_code": ANNUAL})
+    out = []
+    for f in found:
+        mine = [r for r in data if r.get("corp_code") == f["code"]]
+        cfs = [r for r in mine if r.get("fs_div") == "CFS"] or mine
+        v = {}
+        for k in ("sales", "op", "net", "equity"):
+            names_ = ACC[k][1]
+            r = next((r for r in cfs if re.sub(r"\s", "", r.get("account_nm") or "") in names_), None)
+            if r and _n(r.get("thstrm_amount")) is not None:
+                v[k] = _n(r.get("thstrm_amount"))
+        if v:
+            out.append({"name": f["name"], **v})
+    return out
+
+
+def prices(conn, stock: str) -> list[list]:
+    """최근 3년 종가·시가총액 [["2026-11-30", 종가, 시가총액], …] 옛것부터. 키가 없으면 SourceError."""
+    k = (get_setting(conn, PRICE_KEY) or "").strip()
+    if not k:
+        raise SourceError("주가 키가 없어서 주가는 빼고 봤어요(공공데이터포털 「금융위원회_주식시세정보」 무료 키)")
+    begin = (date.today() - timedelta(days=3 * 366)).strftime("%Y%m%d")
+    d = _get(PRICE_API, {"serviceKey": k, "resultType": "json", "numOfRows": 1000, "pageNo": 1, "likeSrtnCd": stock, "beginBasDt": begin}, timeout=30).json()
+    try:
+        items = d["response"]["body"]["items"]["item"] or []
+    except (KeyError, TypeError):
+        raise SourceError("주가를 받지 못했어요(주가 키를 확인해 주세요)")
+    if isinstance(items, dict):
+        items = [items]
+    out = []
+    for it in items:
+        if str(it.get("srtnCd") or "").lstrip("A") != stock:
+            continue
+        b = str(it.get("basDt") or "")
+        c, m = _n(it.get("clpr")), _n(it.get("mrktTotAmt"))
+        if len(b) == 8 and c:
+            out.append([f"{b[:4]}-{b[4:6]}-{b[6:]}", c, m])
+    return sorted(out)
+
+
+def collect(conn, data_dir: Path, company: str) -> dict:
+    """{"name", "stock", "annual", "quarterly", "mix", "employees", "holders", "dividends", "prices", "notes"}"""
+    out: dict = {"annual": [], "quarterly": [], "mix": [], "employees": [], "holders": [], "dividends": [], "prices": [], "peers": [],
+                 "notes": [], "at": datetime.now().isoformat(timespec="seconds")}
+    try:
+        key = _key(conn)
+        corp = sources.find_corp(sources._corp_list(data_dir, key), company)
+        if not corp:
+            raise SourceError(f"DART 에서 「{company}」를 찾지 못했어요(회사 이름이 공시 이름과 다를 수 있어요)")
+    except SourceError as e:
+        out["notes"].append(str(e))
+        return out
+    out.update(name=corp["name"], stock=corp["stock"], code=corp["code"])
+    for name, fn in (("annual", lambda: annual(key, corp["code"])), ("quarterly", lambda: quarterly(key, corp["code"]))):
+        try:
+            r = fn()
+            if name == "annual":
+                out["annual"], out["mix"] = r
+            else:
+                out["quarterly"] = r
+        except SourceError as e:
+            out["notes"].append(f"{'연간' if name == 'annual' else '분기'} 재무: {e}")
+    last = int(out["annual"][-1]["p"]) if out["annual"] else date.today().year - 1
+    for name, fn, label in (("employees", lambda: employees(key, corp["code"], last), "직원 현황"),
+                            ("holders", lambda: holders(key, corp["code"], last), "최대주주"),
+                            ("dividends", lambda: dividends(key, corp["code"], last), "배당")):
+        try:
+            out[name] = fn()
+        except SourceError as e:
+            out["notes"].append(f"{label}: {e}")
+    if corp["stock"]:
+        try:
+            out["prices"] = prices(conn, corp["stock"])
+        except SourceError as e:
+            out["notes"].append(str(e))
+    return out
+
+
+def add_peers(conn, data_dir: Path, fin: dict, names: list[str]) -> None:
+    if not names or not fin.get("annual"):
+        return
+    try:
+        out = peers(_key(conn), [n for n in names if sources.norm(n) != sources.norm(fin.get("name") or "")], data_dir, int(fin["annual"][-1]["p"]))
+    except SourceError as e:
+        fin["notes"].append(f"비교할 회사: {e}")
+        return
+    me = fin["annual"][-1]
+    fin["peers"] = [{"name": fin.get("name") or "이 회사", "me": True, **{k: me.get(k) for k in ("sales", "op", "net", "equity")}}] + out
+
+
+# ---------------------------------------------------------------- 화면·AI 에 쓰는 계산
+
+def ratio(a, b, scale: float = 100) -> float | None:
+    return None if a is None or not b else round(a / b * scale, 1)
+
+
+def summary(fin: dict | None) -> dict | None:
+    """최근 연간 기준 큰 숫자(전년 대비). 화면 첫 줄·자소서 요약·회사 목록이 쓴다."""
+    if not fin or not fin.get("annual"):
+        return None
+    a = fin["annual"]
+    cur, prev = a[-1], (a[-2] if len(a) > 1 else {})
+
+    def chg(k):
+        return ratio((cur.get(k) or 0) - prev[k], abs(prev[k])) if cur.get(k) is not None and prev.get(k) else None
+    emp = (fin.get("employees") or [{}])[-1]
+    out = {"year": cur["p"], "sales": cur.get("sales"), "sales_chg": chg("sales"), "op": cur.get("op"), "op_chg": chg("op"),
+           "margin": ratio(cur.get("op"), cur.get("sales")), "net": cur.get("net"), "net_chg": chg("net"),
+           "roe": ratio(cur.get("net"), cur.get("equity")), "debt": ratio(cur.get("liab"), cur.get("equity"), 100),
+           "head": emp.get("head"), "pay": emp.get("pay"), "tenure": emp.get("tenure")}
+    pr = fin.get("prices") or []
+    if pr and pr[-1][2]:
+        cap = pr[-1][2]
+        out.update(cap=cap, price=pr[-1][1], price_at=pr[-1][0], per=ratio(cap, cur.get("net"), 1) if (cur.get("net") or 0) > 0 else None,
+                   pbr=ratio(cap, cur.get("equity"), 1))
+    return out
+
+
+def money(v) -> str:
+    """원 → 「1.2조」「3,456억」「-12억」."""
+    if v is None:
+        return "-"
+    if abs(v) >= 10 ** 12:
+        return f"{v / 10 ** 12:,.1f}조"
+    if abs(v) >= 10 ** 8:
+        return f"{round(v / 10 ** 8):,}억"
+    if abs(v) >= 10 ** 4:
+        return f"{round(v / 10 ** 4):,}만"
+    return f"{v:,}"
+
+
+def lines(fin: dict | None) -> list[str]:
+    """AI·자소서에 넣을 숫자 줄(근거 K)."""
+    s = summary(fin)
+    if not s:
+        return []
+    a = fin["annual"]
+    out = ["연간 실적(원): " + " / ".join(f"{x['p']} 매출 {money(x.get('sales'))}·영업이익 {money(x.get('op'))}·순이익 {money(x.get('net'))}" for x in a[-4:])]
+    pct = lambda v: "-" if v is None else f"{v:+.1f}%"
+    out.append(f"{s['year']}년: 매출 전년비 {pct(s['sales_chg'])}, 영업이익률 {s['margin'] if s['margin'] is not None else '-'}%, "
+               f"ROE {s['roe'] if s['roe'] is not None else '-'}%, 부채비율 {s['debt'] if s['debt'] is not None else '-'}%")
+    q = fin.get("quarterly") or []
+    if q:
+        out.append("최근 분기: " + " / ".join(f"{x['p']} 매출 {money(x.get('sales'))}·영업이익 {money(x.get('op'))}" for x in q[-4:]))
+    if fin.get("mix"):
+        tot = sum(x["value"] for x in fin["mix"])
+        out.append("영업수익 구성: " + ", ".join(f"{x['name']} {x['value'] / tot * 100:.0f}%" for x in fin["mix"][:6]))
+    if s.get("head"):
+        out.append(f"직원 {s['head']:,}명" + (f", 평균 근속 {s['tenure']}년" if s.get("tenure") else "") + (f", 1인 평균 급여 {money(s['pay'])}원" if s.get("pay") else ""))
+    if s.get("cap"):
+        out.append(f"시가총액 {money(s['cap'])}원 ({s['price_at']})" + (f", PER {s['per']}배" if s.get("per") else "") + (f", PBR {s['pbr']}배" if s.get("pbr") else ""))
+    if fin.get("dividends"):
+        d = fin["dividends"][-1]
+        out.append(f"배당: {d['p']}년 주당 {d['dps'] if d['dps'] is not None else '-'}원, 배당성향 {d['payout'] if d['payout'] is not None else '-'}%")
+    return out

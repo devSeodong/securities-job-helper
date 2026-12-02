@@ -5,17 +5,34 @@
 <div class="pagehead">
   <div class="pagehead__text">
     <h1 class="headline">{{ page.headline }}</h1>
+    {% if tab == "report" %}
+    <p class="sub">{% if sw.report_at %}마지막 분석 {{ sw.report_at|when }}{% if sw.report_edited_at %} · 직접 고침 {{ sw.report_edited_at|when }}{% endif %}{% else %}증권사 리포트처럼 사업·실적·업계·딜 소식을 정리하고 면접 질문까지 뽑아요{% endif %}</p>
+    {% else %}
     <p class="sub">{% if sw.ai_at %}마지막 최신화 {{ sw.ai_at|when }}{% if sw.edited_at %} · 직접 고침 {{ sw.edited_at|when }}{% endif %}{% else %}「최신화」를 누르면 뉴스·공시를 읽고 AI가 정리해요{% endif %}</p>
+    {% endif %}
   </div>
   <div class="pagehead__actions">
-    {% if sw.md and not edit %}<a class="btn btn--weak" href="/companies/{{ sw.id }}?edit=1">직접 고치기</a>{% endif %}
+    {% if tab == "report" %}
+    {% if sw.report_md and full and not edit %}<a class="btn btn--weak" href="/companies/{{ sw.id }}?tab=report&edit=1">글 직접 고치기</a>{% endif %}
+    {% if busy("report:" ~ sw.id) %}<span class="btn btn--primary is-busy" data-job="report:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>기업 분석 만드는 중</span>
+    {% else %}<form method="post" action="/companies/{{ sw.id }}/report"{% if sw.report_edited_at %} data-confirm="직접 고친 글은 기록에 남기고, 최신 자료로 새로 만들어요." data-confirm-ok="다시 만들기"{% endif %}>
+      <button class="btn btn--primary" type="submit">{{ "다시 만들기" if sw.report_md else "기업 분석 만들기" }} · AI 1번</button></form>
+    <form method="post" action="/companies/{{ sw.id }}/report/deep" data-confirm="AI가 웹에서 증권사 리포트·자본시장 기사를 직접 찾아 읽고 기업 분석을 새로 만들어요. 3~10분 걸리고 구독 사용량을 더 써요.{% if sw.report_edited_at %} 직접 고친 글은 기록에 남겨요.{% endif %}" data-confirm-ok="심층 웹 서치">
+      <button class="btn btn--weak" type="submit" title="ChatGPT·Gemini·Claude 중 연결된 AI가 웹을 직접 찾아 읽어요">심층 웹 서치</button></form>{% endif %}
+    {% else %}
+    {% if sw.md and not edit %}<a class="btn btn--weak" href="/companies/{{ sw.id }}?tab=swot&edit=1">직접 고치기</a>{% endif %}
     {% if busy("swot:" ~ sw.id) %}<span class="btn btn--primary is-busy" data-job="swot:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>최신 자료로 만드는 중</span>
     {% else %}<form method="post" action="/companies/{{ sw.id }}/refresh"{% if sw.edited_at %} data-confirm="직접 고친 글은 기록에 남기고, 최신 자료로 새로 만들어요." data-confirm-ok="최신화"{% endif %}>
       <button class="btn btn--primary" type="submit">{{ "최신화" if sw.md else "분석 만들기" }} · AI 1번</button></form>
     <form method="post" action="/companies/{{ sw.id }}/deep" data-confirm="AI가 웹을 직접 여러 번 찾아 읽고 분석을 새로 만들어요. 3~10분 걸리고 구독 사용량을 더 써요.{% if sw.edited_at %} 직접 고친 글은 기록에 남겨요.{% endif %}" data-confirm-ok="심층 웹 서치">
       <button class="btn btn--weak" type="submit" title="ChatGPT·Gemini·Claude 중 연결된 AI가 웹을 직접 찾아 읽어요">심층 웹 서치</button></form>{% endif %}
+    {% endif %}
   </div>
 </div>
+<nav class="segtabs swtabs" aria-label="분석 종류">
+  <a class="segtabs__item{% if tab == 'report' %} is-on{% endif %}" href="/companies/{{ sw.id }}">기업 분석</a>
+  <a class="segtabs__item{% if tab == 'swot' %} is-on{% endif %}" href="/companies/{{ sw.id }}?tab=swot">SWOT</a>
+</nav>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 <nav class="swlinks" aria-label="분석할 때 보는 곳">
@@ -24,20 +41,42 @@
 
 <div class="swgrid">
   <div class="swmain">
+  {% if tab == "report" and not edit and not full %}
+  {% include "_company_report.html" %}
+  {% if print and sw.report_md %}<section class="card swdoc rprint-doc"><div class="swdoc__view">{{ sw.report_md|md_plain }}</div></section>{% endif %}
+  {% else %}
+  {% if tab == "report" %}<a class="back" href="/companies/{{ sw.id }}">‹ 기업 분석 한눈에</a>{% endif %}
   <section class="card swdoc">
+    {% if tab == "report" %}
+    {% if edit %}
+    <form method="post" action="/companies/{{ sw.id }}/report/md" class="memo">
+      {% from "_mdedit.html" import mdedit %}
+      {{ mdedit("md", sw.report_md, 28, "# 회사 기업 분석\n## 사업 구조\n- ", "## 사업 구조\n- \n## 업계 위치·경쟁\n- \n## 성장 포인트\n- \n## 리스크\n- \n## 면접에서 나올 질문\n- \n", "기업 분석 틀") }}
+      <div class="mdedit__foot"><button class="btn btn--primary" type="submit">저장</button><a class="btn btn--ghost" href="/companies/{{ sw.id }}?tab=report&full=1">그만 고치기</a></div>
+    </form>
+    {% elif sw.report_md %}
+    <div class="swdoc__view">{{ sw.report_md|md_plain }}</div>
+    {% else %}
+    <p class="muted">아직 기업 분석이 없어요. 위 「기업 분석 만들기」를 누르면 뉴스·더벨·딜사이트·IB토마토 기사{% if has_dart %}·DART 공시·재무{% endif %}를 읽고 사업 구조·실적·업계 위치·성장 포인트·리스크·최근 딜·면접 질문으로 정리해요.{% if financial %} 금융회사라 수익 구조·리그테이블 같은 금융업 관점도 봐요.{% endif %}</p>
+    {% endif %}
+    {% else %}
     {% if edit %}
     <form method="post" action="/companies/{{ sw.id }}/md" class="memo">
       {% from "_mdedit.html" import mdedit %}
       {{ mdedit("md", sw.md, 28, "# 회사 SWOT\n## S 강점\n- ", "## S 강점\n- \n## W 약점\n- \n## O 기회\n- \n## T 위협\n- \n", "SWOT 틀") }}
-      <div class="mdedit__foot"><button class="btn btn--primary" type="submit">저장</button><a class="btn btn--ghost" href="/companies/{{ sw.id }}">그만 고치기</a></div>
+      <div class="mdedit__foot"><button class="btn btn--primary" type="submit">저장</button><a class="btn btn--ghost" href="/companies/{{ sw.id }}?tab=swot">그만 고치기</a></div>
     </form>
     {% elif sw.md %}
     <div class="swdoc__view">{{ sw.md|md_plain }}</div>
     {% else %}
     <p class="muted">아직 분석이 없어요. 위 「분석 만들기」를 누르면 최근 뉴스{% if has_dart %}·DART 공시·재무{% endif %}를 읽고 S·W·O·T 를 키워드로 정리해요.</p>
     {% endif %}
+    {% endif %}
   </section>
-  <section class="swrecent" id="recent">
+  {% endif %}
+  </div>
+  <aside class="swside">
+  <section class="swrecent lsection" id="recent">
     <header class="swrecent__head">
       <h2 class="lsection__head">최근 30일 소식 {{ tip("AI가 웹을 직접 찾아 최근 한 달 기사·커뮤니티 반응을 한두 문장으로 모아요. 분석 글과 따로 두고, 다시 찾으면 새로 바꿔요. 회사 이름과 직무 이름만 보내요.") }}</h2>
       {% if busy("recent:" ~ sw.id) %}<span class="btn btn--weak btn--sm is-busy" data-job="recent:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>찾는 중</span>
@@ -49,7 +88,8 @@
     {% if recent["items"] %}
     <ol class="chat">
       {% for x in recent["items"] %}
-      <li class="chat__row{% if loop.index > 5 %} find-more{% endif %}"{% if loop.index > 5 %} hidden{% endif %}>
+      {% set me = x.kind in ("회사", "공시") %}
+      <li class="chat__row{% if me %} chat__row--me{% endif %}{% if loop.index > 5 %} find-more{% endif %}"{% if loop.index > 5 %} hidden{% endif %}>
         <span class="chat__who chat__who--{{ 'talk' if x.kind == '커뮤니티' else 'news' }}" title="{{ x.kind }}">{{ {'커뮤니티': '반응', '리포트': '분석'}.get(x.kind, x.kind) }}</span>
         <div class="chat__bubble chat__bubble--{{ {'좋음': 'up', '나쁨': 'down'}.get(x.tone, 'mid') }}">
           <p class="chat__say">{{ x.say }}</p>
@@ -62,8 +102,6 @@
     {% else %}<p class="muted small">최근 30일 동안 찾은 이야기가 없어요.</p>{% endif %}
     {% else %}<p class="muted small">요즘 이 회사가 어떤 이야기를 듣는지 기사와 커뮤니티 반응을 대화처럼 모아 보여 줘요.</p>{% endif %}
   </section>
-  </div>
-  <aside class="swside">
     {% if postings %}
     <section class="lsection">
       <h2 class="lsection__head">이 회사 공고</h2>
@@ -86,7 +124,15 @@
         <button class="btn btn--weak btn--sm" type="submit">합치기</button></form>
       {% elif not merged %}<p class="muted small">합칠 다른 회사가 없어요.</p>{% endif %}
     </section>
-    {% if sw.sources %}
+    {% if tab == "report" and rsrc %}
+    <section class="lsection">
+      <h2 class="lsection__head">읽은 자료 {{ tip("기업 분석을 만들 때 앱이 먼저 읽어 AI에 넘긴 것이에요. 자본시장 기사는 더벨·딜사이트·IB토마토 기사를 구글 뉴스에서 찾은 제목이에요.") }}</h2>
+      <details class="swsrc"><summary>자본시장 기사 {{ rsrc.deals|length }}건</summary>
+        <ol>{% for n in rsrc.deals %}<li><a class="link" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a> <small class="muted">{{ n.source }} · {{ n.date }}</small></li>{% endfor %}</ol></details>
+      <details class="swsrc"><summary>뉴스 {{ rsrc.news|length }}건</summary>
+        <ol>{% for n in rsrc.news %}<li><a class="link" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a> <small class="muted">{{ n.source }} · {{ n.date }}</small></li>{% endfor %}</ol></details>
+    </section>
+    {% elif tab != "report" and sw.sources %}
     <section class="lsection">
       <h2 class="lsection__head">읽은 자료 {{ tip("최신화할 때 앱이 먼저 읽어 AI에 넘긴 것이에요. 「최신화」의 AI는 인터넷을 직접 보지 않고, 「심층 웹 서치」에서만 AI가 웹을 직접 찾아 읽어요.") }}</h2>
       <details class="swsrc"><summary>뉴스 {{ sw.sources.news|length }}건</summary>
@@ -98,12 +144,13 @@
     {% if history %}
     <section class="lsection">
       <h2 class="lsection__head">이전 버전 {{ history|length }}개</h2>
-      <ul class="swlist">{% for h in history %}<li{% if loop.index > 3 %} class="find-more" hidden{% endif %}><span>{{ "직접 고친 글" if h.kind == "edit" else "AI 분석" }} · {{ h.created_at|when }}</span>
+      <ul class="swlist">{% for h in history %}<li{% if loop.index > 3 %} class="find-more" hidden{% endif %}><span>{{ "직접 고친 글" if h.kind.endswith("edit") else "AI 분석" }} · {{ h.created_at|when }}</span>
         <form method="post" action="/companies/{{ sw.id }}/restore/{{ h.id }}" data-confirm="이 버전으로 되돌릴까요? 지금 글은 기록에 남아요." data-confirm-ok="되돌리기"><button class="link" type="submit">되돌리기</button></form></li>{% endfor %}</ul>
       {% if history|length > 3 %}<button class="link muted" type="button" onclick="this.previousElementSibling.querySelectorAll('.find-more').forEach(x => x.hidden = false); this.remove()">더 보기</button>{% endif %}
     </section>
     {% endif %}
-    <section class="lsection">{% from "_dart_key.html" import dart_key_form %}{{ dart_key_form(has_dart, "/companies/" ~ sw.id) }}</section>
+    <section class="lsection">{% from "_dart_key.html" import dart_key_form, price_key_form %}{{ dart_key_form(has_dart, "/companies/" ~ sw.id) }}
+      {% if tab == "report" %}{{ price_key_form(has_price, "/companies/" ~ sw.id) }}{% endif %}</section>
   </aside>
 </div>
 {% endblock %}

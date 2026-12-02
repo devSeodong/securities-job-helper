@@ -157,6 +157,15 @@ def numbold(text: str | None):
 templates.env.filters["numbold"] = numbold
 
 
+def _won(v) -> str:
+    """원 → 「1.2조」「3,456억」(기업 분석 숫자)."""
+    from app.services.company.fin import money
+    return money(v)
+
+
+templates.env.filters["won"] = _won
+
+
 def period_lines(text: str | None) -> list[str]:
     """표의 기간 칸: 「인턴 2026.07 ~ 2026.10, 정규직 2026.10 ~ 재직 중」을 기간마다 한 줄로."""
     import re
@@ -221,7 +230,18 @@ def _busy(key: str) -> bool:
 
 templates.env.globals["busy"] = _busy
 from app.services.company.swot import chips as _swot_chips   # noqa: E402
-templates.env.globals["swot_chips"] = _swot_chips   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
+templates.env.globals["swot_chips"] = _swot_chips
+
+
+def _report_sum(sw):
+    """회사 목록 줄의 매출·영업이익률(기업 분석 숫자, AI 없음)."""
+    if not sw or not sw.get("report_sources_json"):
+        return None
+    from app.services.company import fin, report
+    return fin.summary((report.view_sources(sw) or {}).get("fin"))
+
+
+templates.env.globals["report_sum"] = _report_sum   # 화면: 뒤에서 도는 AI 작업이면 버튼 대신 「하는 중」
 
 
 def ledger_state(request) -> dict:
