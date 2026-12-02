@@ -390,3 +390,11 @@ def test_unchecked_then_saved_is_still_taken_out(db, posting):
     draft.write_draft(db, pid, q2, llm, exp_ids=[1])
     p = llm.prompts[0]
     assert "- SSAFY 알고리즘 스터디" in p and "- 카페 아르바이트" not in p
+
+
+def test_feedback_form_does_not_trigger_leave_warning():
+    """피드백 달기는 적은 글을 같이 보내 먼저 저장하므로 「사이트에서 나가시겠습니까?」를 띄우지 않는다."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app/templates/essay.html").read_text(encoding="utf-8")
+    assert 'id="fbpop" method="post" data-keeps-typed' in src
+    assert '"keepsTyped" in e.target.dataset' in src

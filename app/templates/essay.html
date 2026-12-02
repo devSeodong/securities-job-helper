@@ -200,7 +200,7 @@
 <form id="swotmk" method="post" action="/companies/open" hidden><input type="hidden" name="company" value="{{ v.swot.company }}"><input type="hidden" name="refresh" value="1"></form>{% endif %}
   {% for f in v.feedback %}<form id="fbdel-{{ f.id }}" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback/{{ f.id }}/delete" data-nobusy hidden></form>{% endfor %}
   {% if v.current %}
-  <form class="fbpop" id="fbpop" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
+  <form class="fbpop" id="fbpop" method="post" data-keeps-typed action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
     <input type="hidden" name="quote"><input type="hidden" name="text">
     <q class="fbpop__quote"></q>
     <textarea class="input textarea" name="note" rows="2" placeholder="이 구절을 어떻게 바꿀까요? 예: 숫자를 앞으로, 더 짧게, 이 문장은 빼기" required></textarea>
@@ -287,8 +287,10 @@
     document.getElementById("dirty").hidden = t.value === saved;
   };
   t.addEventListener("input", upd);
-  window.addEventListener("beforeunload", e => { if (t.value !== saved && !t.form.dataset.submitting) e.preventDefault(); });
-  t.form.addEventListener("submit", () => { t.form.dataset.submitting = "1"; });
+  // 적은 글을 같이 보내 먼저 저장하는 폼(답 폼, data-keeps-typed: 피드백 달기)으로 떠날 땐 묻지 않는다
+  let keeping = false;
+  document.addEventListener("submit", e => { if (e.target === t.form || "keepsTyped" in e.target.dataset) keeping = true; }, true);
+  window.addEventListener("beforeunload", e => { if (t.value !== saved && !keeping) e.preventDefault(); });
   upd();
 })();
 </script>
