@@ -77,6 +77,14 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(apply.router)
     app.include_router(ext.router)
     app.middleware("http")(ext.guard)   # 크롬 확장 창구는 우리 확장에서 온 요청만
+
+    @app.middleware("http")
+    async def font_cors(request, call_next):
+        """크롬 확장 패널도 앱과 같은 글꼴을 쓰게 글꼴 파일만 다른 출처에 열어 준다(글꼴은 CORS 가 없으면 막힌다)."""
+        resp = await call_next(request)
+        if request.url.path.startswith("/static/fonts/"):
+            resp.headers["Access-Control-Allow-Origin"] = "*"
+        return resp
     app.include_router(pages.router)
 
     @app.get(HEALTH_PATH)
