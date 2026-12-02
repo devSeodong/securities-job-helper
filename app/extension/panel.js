@@ -467,12 +467,115 @@ async function save() {
   } finally { $("save").disabled = false; }
 }
 
+// ---------------------------------------------------------------- 합격 수기 저장(F-30)
+// 동생이 연 글 한 건만. 첨부는 동생 크롬 로그인 그대로 받는다: 패널에서 먼저, 안 되면 그 글이 있는 프레임 안에서
+const ATT_RE = /\.(pdf|hwpx?|docx?|png|jpe?g)(\?|#|$)/i;
+const ATT_WORD = /(첨부|다운로드|download|attach|FileDownload|fileDown)/i;
+const MAX_ATT = 6, MAX_ATT_BYTES = 20 * 1024 * 1024;
+
+function b64(buf) {
+  return new Promise((ok) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",", 2)[1] || "");
+    r.readAsDataURL(new Blob([buf]));
+  });
+}
+
+async function grab(url, frameId) {
+  try {   // 패널(확장)에서: 호스트 권한이 있어 다른 주소 첨부도 받는다
+    const r = await fetch(url, { credentials: "include" });
+    const ct = r.headers.get("content-type") || "";
+    if (r.ok && !/text\/html/i.test(ct)) {
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength && buf.byteLength <= MAX_ATT_BYTES) return b64(buf);
+    }
+  } catch (e) { /* 아래에서 한 번 더 */ }
+  try {   // 그 글의 프레임 안에서(같은 사이트 첨부)
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: st.tabId, frameIds: [frameId] },
+      func: async (u, max) => {
+        const r = await fetch(u, { credentials: "include" });
+        if (!r.ok || /text\/html/i.test(r.headers.get("content-type") || "")) return "";
+        const blob = await r.blob();
+        if (!blob.size || blob.size > max) return "";
+        return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(",", 2)[1] || ""); f.readAsDataURL(blob); });
+      },
+      args: [url, MAX_ATT_BYTES] });
+    return res && res.result || "";
+  } catch (e) { return ""; }
+}
+
+async function story() {
+  const out = $("story-msg");
+  $("story").disabled = true;
+  out.textContent = "글과 첨부를 읽고 있어요. 첨부가 크면 1분쯤 걸려요.";
+  try {
+    let res = null;
+    try {
+      res = await chrome.scripting.executeScript({
+        target: { tabId: st.tabId, allFrames: true },
+        func: (re, word) => {
+          const RE = new RegExp(re, "i"), WORD = new RegExp(word, "i");
+          // 카페·블로그 본문 칸이 있으면 그것만(메뉴·댓글 빼고), 없으면 화면 전체
+          const pick = document.querySelector(".se-main-container, .article_viewer, .ContentRenderer, #postViewArea, .post-view, #tbody, article");
+          const root = pick || document.body;
+          const imgs = [...(root ? root.querySelectorAll("img") : [])].filter((i) => i.naturalWidth >= 400 && i.naturalHeight >= 150)
+            .map((i) => i.currentSrc || i.src);
+          const att = [...document.querySelectorAll("a[href]")].filter((a) => /^https?:/.test(a.href)
+            && (RE.test(a.href) || WORD.test((a.textContent || "") + " " + a.className + " " + a.href)))
+            .map((a) => ({ url: a.href, name: (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80) || decodeURIComponent(a.href.split("/").pop().split("?")[0]) }));
+          return { title: document.title || "", text: root ? root.innerText : "", picked: !!pick, imgs, att };
+        },
+        args: [ATT_RE.source, ATT_WORD.source] });
+    } catch (e) { res = null; }
+    // PDF 가 탭에 열려 있으면(크롬 PDF 보기는 읽을 수 없음) 그 파일을 받아 방금 저장한 수기에 붙인다
+    if (!res || /\.pdf(\?|#|$)/i.test(st.url)) {
+      const data = await grab(st.url, 0);
+      if (!data) throw new Error("이 탭은 읽을 수 없어요. 수기 글이나 첨부 PDF 가 열린 탭에서 눌러 주세요.");
+      const name = decodeURIComponent(st.url.split("/").pop().split("?")[0]) || "첨부.pdf";
+      const j = await api("/ext/story", { append: true, files: [{ name, data }] });
+      return done(out, j);
+    }
+    let title = "", text = "", images = [], att = [], best = -1;
+    for (const fr of res) {
+      const r = fr.result;
+      if (!r) continue;
+      if (fr.frameId === 0) title = r.title;
+      const score = (r.picked ? 1e6 : 0) + (r.text || "").length;   // 본문 칸을 찾은 프레임 > 글이 가장 긴 프레임
+      if (score > best) { best = score; text = (r.text || "").trim(); if (r.picked && r.title) title = title || r.title; }
+      for (const u of r.imgs || []) if (!images.includes(u)) images.push(u);
+      for (const a of r.att || []) if (!att.some((x) => x.url === a.url)) att.push({ ...a, frameId: fr.frameId });
+    }
+    const files = [];
+    let failed = 0;
+    for (const a of att.slice(0, MAX_ATT)) {
+      out.textContent = `첨부 ${files.length + failed + 1}/${Math.min(att.length, MAX_ATT)}개를 받고 있어요.`;
+      const data = await grab(a.url, a.frameId);
+      if (data) files.push({ name: a.name, data }); else failed++;
+    }
+    out.textContent = "앱이 글과 첨부를 읽고 있어요.";
+    const j = await api("/ext/story", { url: st.url, title, text, images: images.slice(0, 12), files, failed });
+    done(out, j);
+  } catch (e) {
+    out.textContent = e.message;
+  } finally { $("story").disabled = false; }
+}
+
+function done(out, j) {
+  out.textContent = j.msg + " ";
+  const a = document.createElement("button");
+  a.className = "link"; a.textContent = "앱에서 보기";
+  a.onclick = () => chrome.tabs.create({ url: APP + j.open });
+  out.append(a);
+}
+
 // ---------------------------------------------------------------- 버튼
 $("read").onclick = () => read();
 $("go").onclick = () => { st.round = 0; st.final = false; st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
 $("all").onclick = () => { st.round = 0; st.final = false; fill_all(); };
 $("essays").onclick = () => essays();
 $("save").onclick = () => save();
+$("story").onclick = () => story();
 $("retry").onclick = () => hello();
 window.addEventListener("focus", () => hello());   // 앱에서 밝기를 바꾸고 돌아오면 따라간다
 $("posting").onchange = (e) => { st.pid = e.target.value ? Number(e.target.value) : null; if (st.pid) remember_pid(st.pid); reset(); };
@@ -480,6 +583,7 @@ for (const b of document.querySelectorAll(".seg__btn")) b.onclick = () => {
   for (const x of document.querySelectorAll(".seg__btn")) x.classList.toggle("is-on", x === b);
   $("pane-apply").hidden = b.dataset.pane !== "apply";
   $("pane-save").hidden = b.dataset.pane !== "save";
+  $("pane-story").hidden = b.dataset.pane !== "story";
 };
 
 current().then(follow);

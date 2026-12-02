@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
-from app.services import jobs as bg
+from app.services import jobs as bg, stories
 from app.services.company import sources, swot
 
 router = APIRouter()
@@ -29,7 +29,7 @@ def companies_page(request: Request):
     if items:
         page["headline"] = f"회사 {len(items)}곳 중 {made}곳을 분석했어요" if made else f"공고에 나온 회사가 {len(items)}곳 있어요"
     return templates.TemplateResponse(request, "companies.html", {
-        "nav": NAV, "page": page, "items": items, "message": _flash(request),
+        "nav": NAV, "page": page, "items": items, "message": _flash(request), "stories": stories.all_stories(conn),
         "has_dart": bool(get_setting(conn, sources.DART_KEY))})
 
 
@@ -60,7 +60,7 @@ def company_page(request: Request, sid: int, edit: int = 0):
     others = [c["company"] for c in swot.all_companies(conn) if swot.key(conn, c["company"]) != n]
     return templates.TemplateResponse(request, "company.html", {
         "nav": NAV, "page": page, "sw": sw, "links": swot.links(sw["company"]), "history": swot.history(conn, sid),
-        "postings": posts, "edit": bool(edit), "others": others, "merged": swot.names_of(conn, sid),
+        "postings": posts, "edit": bool(edit), "stories": stories.all_stories(conn, sw["company"]), "others": others, "merged": swot.names_of(conn, sid),
         "has_dart": bool(get_setting(conn, sources.DART_KEY)), "message": _flash(request)})
 
 
@@ -129,3 +129,47 @@ def split(request: Request, sid: int, other: str = Form(...)):
     swot.split(request.app.state.db, other)
     request.app.state.flash = "다른 회사로 뗐어요."
     return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+# ---------------------------------------------------------------- 합격 수기(F-30): 확장으로 넣은 글을 보고 회사에 묶는다
+
+@router.get("/stories/{sid}", response_class=HTMLResponse)
+def story_page(request: Request, sid: int):
+    conn = request.app.state.db
+    try:
+        s = stories.get(conn, sid)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    page = dict(nav_page(BACK))
+    page["headline"] = s["title"] or "합격 수기"
+    sw = swot.find(conn, s["company"]) if s["company"] else None
+    names = [c["company"] for c in swot.all_companies(conn)]
+    return templates.TemplateResponse(request, "story.html", {
+        "nav": NAV, "page": page, "s": s, "sw": sw, "names": names, "message": _flash(request)})
+
+
+@router.post("/stories/{sid}/company")
+def story_company(request: Request, sid: int, company: str = Form("")):
+    stories.set_company(request.app.state.db, sid, company)
+    request.app.state.flash = f"「{company}」 수기로 묶었어요." if company.strip() else "회사 묶음을 풀었어요."
+    return RedirectResponse(f"/stories/{sid}", status_code=303)
+
+
+@router.post("/stories/{sid}/delete")
+def story_delete(request: Request, sid: int):
+    stories.remove(request.app.state.db, request.app.state.paths.data_dir, sid)
+    request.app.state.flash = "합격 수기를 지웠어요."
+    return RedirectResponse(BACK + "#stories", status_code=303)
+
+
+@router.get("/stories/{sid}/files/{name}")
+def story_file(request: Request, sid: int, name: str):
+    from fastapi.responses import FileResponse
+    try:
+        s = stories.get(request.app.state.db, sid)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    if name not in {f["name"] for f in s["files"]}:
+        return RedirectResponse(f"/stories/{sid}", status_code=303)
+    path = request.app.state.paths.data_dir / "stories" / str(sid) / name
+    return FileResponse(path, filename=name) if path.exists() else RedirectResponse(f"/stories/{sid}", status_code=303)

@@ -41,6 +41,13 @@
       <ul class="swlist">{% for p in postings %}<li><a href="/postings/{{ p.id }}">{{ p.title }}</a></li>{% endfor %}</ul>
     </section>
     {% endif %}
+    {% if stories %}
+    <section class="lsection">
+      <h2 class="lsection__head">합격 수기 {{ stories|length }}건</h2>
+      <ul class="swlist">{% for st in stories[:8] %}<li><a href="/stories/{{ st.id }}">{{ st.title or st.url }}</a></li>{% endfor %}</ul>
+      {% if stories|length > 8 %}<a class="link muted small" href="/companies#stories">모두 보기</a>{% endif %}
+    </section>
+    {% endif %}
     <section class="lsection">
       <h2 class="lsection__head">같은 회사 {{ tip("이름이 달라도 같은 회사면 합쳐 주세요(예: NH투자증권 · 엔에이치투자증권). 그 이름의 공고도 여기로 모이고, 다음 공고에도 기억해요.") }}</h2>
       {% if merged %}<ul class="swlist">{% for m in merged %}<li><span>{{ m.name }}</span>

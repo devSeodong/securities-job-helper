@@ -328,3 +328,46 @@ async def posting(request: Request):
     if not conn.execute("SELECT 1 FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone():
         msg += " 자소서 문항은 아직 없어요. 「지원하기」를 눌러 문항이 보이는 화면에서 이 버튼을 한 번 더 누르면 이 공고에 문항을 더해요."
     return {"ok": True, "pid": pid, "msg": msg, "open": f"/postings/{pid}"}
+
+
+@router.post("/story")
+async def story(request: Request):
+    """F-30 보고 있는 합격 수기 글 한 건 저장. 카페를 앱이 돌아다니지 않고, 동생이 연 글을 동생이 누를 때만.
+    확장이 동생 크롬 로그인 그대로 받은 첨부(base64)도 읽어 붙인다. append 면 방금 저장한 수기에 첨부만 더한다(PDF 탭)."""
+    import base64
+    from starlette.concurrency import run_in_threadpool
+    from app.routes.postings import _ocr
+    from app.services import stories
+    conn = request.app.state.db
+    body = await request.json()
+    url, title, text = (str(body.get(k) or "") for k in ("url", "title", "text"))
+    files = []
+    for f in (body.get("files") or [])[: stories.MAX_FILES]:
+        try:
+            files.append((str(f.get("name") or "첨부"), base64.b64decode(str(f.get("data") or ""), validate=False)))
+        except (ValueError, AttributeError):
+            continue
+    data_dir = request.app.state.paths.data_dir
+    if body.get("append"):
+        sid = body.get("sid") if isinstance(body.get("sid"), int) else stories.last_id(conn)
+        if not sid or not files:
+            return JSONResponse({"ok": False, "msg": "붙일 수기가 없어요. 수기 글에서 먼저 저장해 주세요."}, status_code=400)
+        try:
+            added, unread = await run_in_threadpool(stories.add_files, conn, data_dir, sid, files, _ocr(conn))
+        except KeyError:
+            return JSONResponse({"ok": False, "msg": "그 수기를 찾지 못했어요."}, status_code=400)
+        conn.commit()
+        title = stories.get(conn, sid)["title"]
+        msg = (f"「{title[:30]}」 수기에 첨부를 붙였어요." if added else
+               "첨부는 저장했지만 글자를 읽지 못했어요." if unread else "이미 붙인 첨부예요.")
+        return {"ok": True, "sid": sid, "msg": msg, "open": f"/stories/{sid}"}
+    if not url.startswith(("http://", "https://")):
+        return JSONResponse({"ok": False, "msg": "수기 글이 열린 탭에서 눌러 주세요."}, status_code=400)
+    parts = await run_in_threadpool(_ocr_page_images, conn, url, body.get("images") or [])
+    try:
+        sid, msg = await run_in_threadpool(stories.save, conn, data_dir, url, title, text, parts, files, _ocr(conn))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    if body.get("failed"):
+        msg += f" 받지 못한 첨부 {int(body['failed'])}개는 첨부를 크롬에서 열고(PDF 탭) 이 버튼을 한 번 더 누르면 붙여요."
+    return {"ok": True, "sid": sid, "msg": msg, "open": f"/stories/{sid}"}
