@@ -1587,3 +1587,4 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   main, .main { padding: 0 !important; margin: 0 !important; }
 }
 tr[data-href] { cursor: pointer; }
+.lt-make { display: flex; flex-wrap: wrap; gap: 6px; }
