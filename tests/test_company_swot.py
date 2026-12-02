@@ -133,3 +133,86 @@ def test_merge_and_split(db, paths):
     assert [m["name"] for m in swot.names_of(db, a)] == ["엔에이치투자증권"]
     swot.split(db, swot.names_of(db, a)[0]["norm"])
     assert len(swot.all_companies(db)) == 2
+
+
+class WebSwotLLM(FakeSwotLLM):
+    """웹 검색을 켠 가짜 공급자: 웹에서 읽은 글을 W번호로 돌려준다."""
+    name, model = "gpt", "fake"
+
+    def run(self, prompt):
+        self.prompts.append(prompt)
+        item = lambda p, s: {"point": p, "detail": p + " 설명", "src": s}
+        return Reply(text=json.dumps({
+            "one_line": "IB 강한 중형 증권사", "S": [item("해외 IB 확대", ["W1"])], "W": [item("자본 부담", ["D1"])],
+            "O": [item("영업이익 증가", ["F", "W2"])], "T": [item("금리 부담", ["N2"])], "for_essay": [], "check": [],
+            "web": [{"n": "W1", "title": "가나증권 IR 자료", "url": "https://ir.example/1", "date": "2026-11-20"},
+                    {"n": "W2", "title": "리포트 [요약]", "url": "https://report.example/2"},
+                    {"n": "W3", "title": "주소 없는 글", "url": "javascript:alert(1)"}]}, ensure_ascii=False))
+
+
+def test_deep_web_search(db, paths, monkeypatch):
+    """「심층 웹 서치」: 앱이 읽은 자료에 더해 AI 가 웹을 직접 찾아 읽고, 읽은 글을 W번호 링크로 남긴다."""
+    monkeypatch.setattr(sources, "_get", fake_get)
+    sid = swot.get_or_create(db, "가나증권")
+    llm = WebSwotLLM()
+    msg = swot.deep(db, paths.data_dir, sid, llm)
+    assert "심층 웹 서치" in msg and "웹 자료 2건" in msg
+    assert "심층 웹 서치" in llm.prompts[0] and '"web"' in llm.prompts[0] and "N1." in llm.prompts[0]
+    md = swot.get(db, sid)["md"]
+    assert "[W1](https://ir.example/1)" in md and "[W2](https://report.example/2)" in md
+    assert "## 웹에서 읽은 자료" in md and "javascript:" not in md and "W3" not in md
+    assert "*심층 웹 서치" in md and "웹 자료 2건" in md
+    # 같은 회사의 보통 「최신화」는 다른 캐시(웹 지시 없음)
+    plain = FakeSwotLLM()
+    swot.refresh(db, paths.data_dir, sid, plain)
+    assert "심층 웹 서치" not in plain.prompts[0] and "## 웹에서 읽은 자료" not in swot.get(db, sid)["md"]
+
+
+def test_web_provider_order_and_commands(db, monkeypatch):
+    """웹 서치 공급자는 ChatGPT → Gemini → Claude 순서, 웹 도구는 이때만 켠다."""
+    from app.services.llm import providers as P
+
+    class Off:
+        web = False
+
+        def __init__(self, model=""):
+            self.model, self._model_flag = model or "default", model
+
+        def available(self):
+            return False, "없음"
+
+    class On(Off):
+        def available(self):
+            return True, None
+    monkeypatch.setattr(llm_client, "PROVIDERS", {"gpt": Off, "gemini": On, "claude": On})
+    p = llm_client.real_web_provider(db)
+    assert isinstance(p, On) and p.web and On.web is False
+
+    monkeypatch.setattr(P, "which", lambda name: "/bin/" + name)
+    c = P.CodexCli()
+    assert 'web_search="live"' not in c._cmd()
+    c.web = True
+    assert c._cmd()[-3:] == ["-c", 'web_search="live"', "-"]
+    seen = {}
+
+    def fake_run(cmd, prompt, timeout=None):
+        seen["cmd"], seen["timeout"] = cmd, timeout
+        import subprocess
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": "{}", "usage": {}}), "")
+    monkeypatch.setattr(P, "_run_cli", fake_run)
+    cl = P.ClaudeCli()
+    cl.run("x")
+    assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["timeout"] is None
+    cl.web = True
+    cl.run("x")
+    assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "WebSearch,WebFetch" and "--allowedTools" in seen["cmd"]
+    assert seen["timeout"] == P.WEB_TIMEOUT
+
+
+def test_deep_page_button(client, monkeypatch):
+    monkeypatch.setattr(sources, "_get", fake_get)
+    client.app.state.llm_provider = WebSwotLLM()
+    client.post("/companies/open", data={"company": "가나증권"})
+    assert "심층 웹 서치" in client.get("/companies/1").text
+    r = client.post("/companies/1/deep", follow_redirects=True)
+    assert "W1" in r.text and "웹에서 읽은 자료" in r.text

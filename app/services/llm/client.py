@@ -60,6 +60,24 @@ def pick_provider(conn: sqlite3.Connection, purpose: str) -> Provider:
     raise LLMError(" ".join(r for r in reasons if r) or "연결된 AI가 없어요. 설정에서 Claude·Gemini·ChatGPT 중 하나를 연결해 주세요.")
 
 
+def web_provider(conn: sqlite3.Connection) -> Provider:
+    """심층 웹 서치: 웹을 직접 찾아 읽을 수 있는 공급자. 설정(llm.web)이 없으면 ChatGPT → Gemini → Claude 순서.
+    가벼운 모델은 쓰지 않는다(여러 번 찾아 읽고 정리하는 일)."""
+    chosen = get_setting(conn, "llm.web")
+    reasons = []
+    for name in ([chosen] if chosen else ["gpt", "gemini", "claude"]):
+        cls = PROVIDERS.get(name)
+        if cls is None:
+            continue
+        p = cls(get_setting(conn, f"llm.model.{name}", "") or "")
+        ok, why = p.available()
+        if ok:
+            p.web = True
+            return p
+        reasons.append(why)
+    raise LLMError(" ".join(r for r in reasons if r) or "연결된 AI가 없어요. 설정에서 Claude·Gemini·ChatGPT 중 하나를 연결해 주세요.")
+
+
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
 
 

@@ -41,6 +41,19 @@ JSON 하나로만 답해 주세요:
 """
 
 
+WEB_VERSION = "swot-web-1"
+WEB_PROMPT = """
+심층 웹 서치
+- 위 자료만 보지 말고 웹을 직접 여러 번 찾아 읽어요: 회사 IR·사업보고서 요약, 최근 6개월 기사, 증권사·신용평가 리포트 요약, 사업 부문별 실적·전략, 경쟁사 비교, 채용·조직 문화.
+- 웹에서 찾은 사실은 근거를 W번호로 달고(예: ["W2"]), 읽은 글을 web 목록에 W1부터 차례로 적어요(제목·주소·날짜). 주소는 실제로 연 글의 주소만.
+- 찾지 못한 건 지어내지 말고 check 에 남겨요. 같은 내용이면 공식 자료(회사·공시)를 먼저.
+- 항목마다 3~5개, detail 은 80자 안 한 문장까지 써도 돼요.
+
+답 JSON 에 이 칸을 더해 주세요:
+"web": [{{"n": "W1", "title": "", "url": "https://...", "date": "YYYY-MM-DD"}}]
+"""
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -234,6 +247,7 @@ def render(company: str, data: dict, src: dict) -> str:
     """AI 답(키워드·한 문장·근거) → 마크다운. 근거 번호는 출처 목록의 링크로."""
     news, d = src.get("news") or [], src.get("dart") or {}
     filings = d.get("filings") or []
+    web = {w["n"]: w for w in web_sources(data)}
 
     def cite(ids: list[str]) -> str:
         out = []
@@ -243,6 +257,8 @@ def render(company: str, data: dict, src: dict) -> str:
                 out.append(f"[{s}]({news[int(s[1:]) - 1]['url']})" if news[int(s[1:]) - 1]["url"] else s)
             elif s.startswith("D") and s[1:].isdigit() and 0 < int(s[1:]) <= len(filings):
                 out.append(f"[{s}]({filings[int(s[1:]) - 1]['url']})")
+            elif s.startswith("W") and s in web:
+                out.append(f"[{s}]({web[s]['url']})")
             elif s == "F" and d.get("fin"):
                 out.append("재무")
             elif s in ("일반", "GENERAL"):
@@ -251,7 +267,8 @@ def render(company: str, data: dict, src: dict) -> str:
 
     day = (src.get("at") or _now())[:10]
     parts = [f"# {company} SWOT", "", f"> {data.get('one_line') or ''}".rstrip(), "",
-             f"*최신화 {day} · 뉴스 {len(news)}건 · 공시 {len(filings)}건" + (f" · {d['fin']['year']}년 재무" if d.get("fin") else "") + "*", ""]
+             f"*{'심층 웹 서치' if web else '최신화'} {day} · 뉴스 {len(news)}건 · 공시 {len(filings)}건" + (f" · {d['fin']['year']}년 재무" if d.get("fin") else "")
+             + (f" · 웹 자료 {len(web)}건" if web else "") + "*", ""]
     for k, name in KINDS:
         parts.append(f"## {k} {name}")
         items = _items(data, k)
@@ -266,20 +283,24 @@ def render(company: str, data: dict, src: dict) -> str:
         parts.append("## 더 확인할 것")
         parts += [f"- {c[:80]}" for c in checks]
         parts.append("")
+    if web:
+        parts.append("## 웹에서 읽은 자료")
+        parts += [f"- {w['n']} [{w['title']}]({w['url']})" + (f" · {w['date']}" if w["date"] else "") for w in web.values()]
+        parts.append("")
     if src.get("notes"):
         parts += ["## 못 읽은 자료", *[f"- {n}" for n in src["notes"]], ""]
     return "\n".join(parts).strip() + "\n"
 
 
-def refresh(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None) -> str:
+def refresh(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None, web: bool = False) -> str:
     """최신 자료를 읽고 AI 1번으로 다시 만든다. 앞 글은 기록에 남긴다. 돌려주는 글은 끝났을 때 알림."""
     cur = get(conn, sid)
     company = cur["company"]
     src = sources.gather(conn, data_dir, company)
     prompt = PROMPT.format(company=company, roles=_roles(conn, company), today=datetime.now().strftime("%Y-%m-%d"),
-                           material=_material(src))
+                           material=_material(src)) + (WEB_PROMPT if web else "")
     provider = provider or client.pick_provider(conn, "swot")
-    data = client.complete_json(conn, provider, "swot", VERSION, prompt)
+    data = client.complete_json(conn, provider, "swot", WEB_VERSION if web else VERSION, prompt)
     if not isinstance(data, dict) or not any(_items(data, k) for k, _ in KINDS):
         raise client.LLMError("AI 답에 SWOT 이 없어요. 잠시 뒤 다시 해 주세요.")
     md = render(company, data, src)
@@ -288,7 +309,34 @@ def refresh(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None) -
                  (md, json.dumps(data, ensure_ascii=False), json.dumps(src, ensure_ascii=False), _now(), sid))
     conn.commit()
     got = f"뉴스 {len(src['news'])}건" + (f"·공시 {len((src['dart'] or {}).get('filings') or [])}건" if src.get("dart") else "")
+    if web:
+        got += f"·웹 자료 {len(web_sources(data))}건"
+        return f"{company} 분석을 심층 웹 서치({got})로 새로 만들었어요."
     return f"{company} 분석을 최신 자료({got})로 새로 만들었어요." + (" " + src["notes"][0] if src["notes"] else "")
+
+
+def web_sources(data: dict) -> list[dict]:
+    """심층 웹 서치 답의 web 목록. 주소가 http(s) 인 것만, W번호는 답에 적힌 대로(없으면 차례로)."""
+    out, seen = [], set()
+    for i, w in enumerate((data or {}).get("web") or [], 1):
+        if not isinstance(w, dict):
+            continue
+        url = str(w.get("url") or "").strip()
+        if not re.match(r"^https?://\S+$", url):
+            continue
+        n = str(w.get("n") or f"W{i}").strip().upper()
+        if not re.fullmatch(r"W\d+", n) or n in seen:
+            continue
+        seen.add(n)
+        title = re.sub(r"[\[\]\n]", " ", str(w.get("title") or "").strip())[:80] or url[:60]
+        out.append({"n": n, "title": title, "url": url.replace(")", "%29"), "date": str(w.get("date") or "").strip()[:10]})
+    return out[:30]
+
+
+def deep(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None) -> str:
+    """「심층 웹 서치」: 앱이 읽은 뉴스·공시에 더해, 웹 검색을 켠 AI 가 직접 기사·IR 을 여러 번 찾아 읽고 정리한다.
+    AI 1번이지만 몇 분 걸리고 사용량을 더 쓴다. 보내는 건 회사·공고 직무 이름뿐."""
+    return refresh(conn, data_dir, sid, provider or client.web_provider(conn), web=True)
 
 
 def chips(sw: dict | None) -> dict | None:

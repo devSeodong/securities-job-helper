@@ -47,3 +47,5 @@ def _no_real_ai(monkeypatch):
         raise LLMError("테스트에선 진짜 AI 를 부르지 않아요")
     monkeypatch.setattr(client, "real_pick_provider", client.pick_provider, raising=False)   # 고르는 규칙만 시험할 때
     monkeypatch.setattr(client, "pick_provider", none)
+    monkeypatch.setattr(client, "real_web_provider", client.web_provider, raising=False)
+    monkeypatch.setattr(client, "web_provider", lambda conn: none(conn, "web"))
