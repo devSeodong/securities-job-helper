@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Paths, default_data_dir, resource_dir
 from app.db import ThreadDB, open_db
-from app.routes import applications, apply, collect, companies, ext, experiences, forms, materials, pages, postings, questions, resume, reviews, settings
+from app.routes import applications, apply, collect, companies, ext, experiences, forms, home, materials, pages, postings, questions, resume, reviews, settings
 from app.services.ingest.watch import FolderWatcher
 
 HOST = "127.0.0.1"
@@ -73,6 +73,7 @@ def create_app(paths: Paths | None = None, watch: bool = True) -> FastAPI:
     app.include_router(forms.router)
     app.include_router(applications.router)
     app.include_router(companies.router)
+    app.include_router(home.router)
     app.include_router(apply.router)
     app.include_router(ext.router)
     app.middleware("http")(ext.guard)   # 크롬 확장 창구는 우리 확장에서 온 요청만
@@ -146,7 +147,10 @@ def wait_for_preferred_port(wait: float = 15.0) -> int:
     return port
 
 
-def open_when_ready(url: str, timeout: float = 60.0, opener=webbrowser.open) -> bool:
+START_PATH = "/home"   # 앱을 켜면 처음 여는 화면(한눈에)
+
+
+def open_when_ready(url: str, timeout: float = 60.0, opener=webbrowser.open, start: str = "") -> bool:
     """서버가 실제로 대답할 때 브라우저를 연다.
     pull 한 직후 첫 실행은 파이썬 파일을 새로 컴파일하느라 느려서, 1초 뒤에 열면 빈 화면(연결 거부)이 떴다."""
     import time
@@ -154,12 +158,12 @@ def open_when_ready(url: str, timeout: float = 60.0, opener=webbrowser.open) -> 
     while time.monotonic() < end:
         try:
             if httpx.get(url + HEALTH_PATH, timeout=1.0).status_code == 200:
-                opener(url)
+                opener(url + start)
                 return True
         except httpx.HTTPError:
             pass
         time.sleep(0.3)
-    opener(url)   # 그래도 안 뜨면 열기라도 해서 새로 고침할 수 있게
+    opener(url + start)   # 그래도 안 뜨면 열기라도 해서 새로 고침할 수 있게
     return False
 
 
@@ -169,13 +173,13 @@ def run() -> None:
     paths = Paths(default_data_dir()).ensure()
     existing = running_instance_url(paths.data_dir)
     if existing:
-        webbrowser.open(existing)
+        webbrowser.open(existing + START_PATH)
         return
 
     port = wait_for_preferred_port()
     (paths.data_dir / PORT_FILE).write_text(str(port))
     url = f"http://{HOST}:{port}"
-    threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
+    threading.Thread(target=open_when_ready, args=(url,), kwargs={"start": START_PATH}, daemon=True).start()
     # 브라우저가 실시간 화면(SSE) 연결을 붙잡고 있어도 Ctrl+C 뒤 3초 안에 꺼지게 한다
     print(f"앱을 켰어요: {url}  (끌 때는 이 창에서 Ctrl+C)", flush=True)
     try:

@@ -251,6 +251,7 @@ def ledger_state(request) -> dict:
 templates.env.globals["ledger_state"] = ledger_state
 
 NAV = [
+    {"path": "/home", "label": "한눈에", "screen": "T-00", "headline": "오늘 할 일을 모았어요"},
     {"path": "/", "label": "오늘의 공고", "screen": "T-02", "headline": "오늘 볼 공고를 모으고 있어요"},
     {"path": "/materials", "label": "내 자료", "screen": "T-01", "headline": "취업 폴더를 연결해 주세요", "sub": "폴더 안 파일은 읽기만 하고, 원본은 바꾸지 않아요"},
     {"path": "/experiences", "label": "내 경험", "screen": "T-01", "headline": "아직 정리된 경험이 없어요"},
