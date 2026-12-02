@@ -166,7 +166,7 @@ PROFILE_R = {
     "high_school": "고등학교.1.학교명", "hs_admission": "고등학교.1.입학일", "hs_graduation": "고등학교.1.졸업일",
     "school": "대학교.1.학교명", "major": "대학교.1.전공", "admission": "대학교.1.입학일", "graduation": "대학교.1.졸업일",
     "grad_status": "대학교.1.졸업구분", "gpa.score": "대학교.1.평점", "gpa.max": "대학교.1.만점",
-    "hobby": "취미.1.취미명", "specialty": "특기.1.특기명"}
+    "hobby": "취미.1.취미명", "specialty": "특기.1.특기명", "military": "병역사항.1.병역구분"}
 _CERT_R = {"name": "자격증명", "issuer": "발급기관", "date": "취득일", "no": "등록번호"}
 _LANG_R = {"test": "시험명", "score": "점수", "date": "취득일"}
 

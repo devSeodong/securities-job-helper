@@ -147,6 +147,31 @@ def value_of(conn, key: str, prof: dict) -> str | None:
     return mapping.value_for(conn, key, prof)
 
 
+def key_value(conn, key: str | None, res_items: dict, prof: dict) -> str | None:
+    """키 하나의 값. 웹 지원서와 문서 양식이 같이 쓴다(값은 늘 이 PC 장부에서)."""
+    from app.services.profile import resume
+    if not key:
+        return None
+    if key.startswith("r.") and "~" in key:   # 「기간」 한 칸: 시작일~종료일 두 칸을 이어서
+        head, end = key.split("~", 1)
+        a = resume.value(res_items, head)
+        b = resume.value(res_items, head.rsplit(".", 1)[0] + "." + end)
+        return f"{a or ''} ~ {b or ''}".strip(" ~") if (a or b) else None
+    rk = resume.r_key(key) if key.startswith(("cert.", "lang.")) else None
+    if key.startswith("r."):
+        return resume.value(res_items, key)
+    if rk and resume.rows_of(res_items, resume._split_key(rk)[0]):
+        # 자격·어학 칸은 이름 칸(검색)과 발급기관·등록번호 칸이 같은 줄을 보게 장부 줄 하나(최근 것부터)로 읽는다
+        return resume.value(res_items, rk)
+    v = value_of(conn, key, prof)
+    if not v and (rk := resume.r_key(key)):   # 기본 정보에 없으면 이력서 항목(전에 지원서에 적은 값 포함)에서
+        v = resume.value(res_items, rk)
+    if not v and key == "gpa":   # 학점 한 칸: 장부 대학교 줄의 평점/만점
+        a, b = resume.value(res_items, "r.대학교.1.평점"), resume.value(res_items, "r.대학교.1.만점")
+        v = f"{a} / {b}" if a and b else a
+    return v
+
+
 DATE_KEYS = ("admission", "graduation", "hs_admission", "hs_graduation", "birth")
 YM_RE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
 
@@ -289,16 +314,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         key = known.get(f.sjh)
-        rk = resume.r_key(key) if key and key.startswith(("cert.", "lang.")) else None
-        if key and key.startswith("r."):
-            v = resume.value(res_items, key)
-        elif rk and resume.rows_of(res_items, resume._split_key(rk)[0]):
-            # 자격·어학 칸은 이름 칸(검색)과 발급기관·등록번호 칸이 같은 줄을 보게 장부 줄 하나(최근 것부터)로 읽는다
-            v = resume.value(res_items, rk)
-        else:
-            v = value_of(conn, key, prof) if key else None
-            if not v and (rk := resume.r_key(key)):   # 기본 정보에 없으면 이력서 항목(전에 지원서에 적은 값 포함)에서
-                v = resume.value(res_items, rk)
+        v = key_value(conn, key, res_items, prof)
         mine = answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))
@@ -472,6 +488,9 @@ def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
 def _not_in_history(res_items: dict, key: str | None) -> str:
     """장부가 읽는 이력 묶음(학력·경력·자격 …)에 그 번째 줄이 없으면 까닭. 직접 적는 묶음(희망 조건 …)은 묻는다."""
     from app.services.profile import resume
+    cred = bool(key and key.startswith(("cert.", "lang.")))
+    if cred:
+        key = resume.r_key(key)
     if not key or not key.startswith("r."):
         return ""
     try:
@@ -482,7 +501,7 @@ def _not_in_history(res_items: dict, key: str | None) -> str:
     if not meta or meta.how != "ai":
         return ""
     have = len(resume.rows_of(res_items, sec))
-    if n <= have:
+    if n <= have or (cred and not have):   # 자격·어학은 장부 줄이 없으면 기본 정보 목록을 보므로 모른다
         return ""
     return f"내 이력에 {sec}이 없어요" if not have else f"내 이력의 {sec}은 {have}개예요"
 
