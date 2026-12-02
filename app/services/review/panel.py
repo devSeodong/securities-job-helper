@@ -30,7 +30,7 @@ from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, clamp, rebuttal_candidates, seat_counts
 
-VERSION = "panel-v4"   # v4: 회사 분석(SWOT) 몇 줄, v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
+VERSION = "panel-v5"   # v5: 고친 문장은 원래 구절을 살려 짚은 곳만, v4: 회사 분석(SWOT) 몇 줄, v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
 MAX_PREFIX_CHARS = 5_000   # 공통 앞부분. 역할 지시를 붙여도 한 번에 약 4,000토큰 이하
 MAX_REBUT_ISSUES = 10      # 반박에 올리는 지적 수(자리 많이 받은 순)
 DEFAULT_WORKERS = 3        # 구독 한도를 생각해 동시에 부르는 수
@@ -48,7 +48,11 @@ ROLE_FOCUS = {
     "executive": "압박 면접관이야. 면접에서 파고들면 무너질 문장, 이유가 빠진 판단을 찾는다.",
 }
 SEVERITY = ("high", "mid", "low")
-ROUND_LABEL = {1: "혼자 심사", 2: "쟁점 묶기", 3: "서로 반박", 4: "판정"}
+ROUND_LABEL = {1: "각자 읽기", 2: "쟁점 묶기", 3: "서로 반박", 4: "판정"}
+ROUND_TIP = {1: "심사위원마다 다른 사람 의견을 보지 않고 답을 혼자 읽고, 자기 역할에서 고칠 곳을 3개까지 내요.",
+             2: "같은 구절을 짚은 지적끼리 하나로 묶어요. AI는 부르지 않아요.",
+             3: "다른 AI 심사위원 2명이 그 지적이 맞는지 반박해요.",
+             4: "근거를 단 반박이 이기면 그 지적은 풀리고, 남은 지적만 고친 문장을 받아요."}
 STATUS_LABEL = {"kept": "남김", "partly": "일부 맞음", "resolved": "반박으로 풀림"}
 
 _ACTIVE: dict[int, threading.Thread] = {}
@@ -180,15 +184,23 @@ def length_rule(text: str, limit: int | None) -> str:
             f"고친 문장은 원래 구절보다 짧게 써서 모두 합쳐 {-room}자 이상 줄여.")
 
 
+# 고친 문장은 원래 구절을 손보는 것: 짚지 않은 사실까지 빼고 새로 쓰면 글이 오히려 어색해진다(빠른 검토도 같이 씀)
+KEEP_RULE = """- 고친 문장은 원래 구절을 손보는 것이지 새로 쓰는 게 아니야. 지적이 짚은 곳만 바꾸고, 지적과 상관없는 원래 구절의 사실·흐름(무엇을 했고, 그 결과 누가 무엇을 했는지)은 그대로 살려.
+- 문장 하나를 짚었으면 고친 문장도 그 문장 하나를 대신하는 비슷한 길이(많아야 1.5배)로 써. 앞뒤 문장과 이어 읽어도 자연스러워야 해.
+- 원래 구절에 있던 내용을 빼는 건 지적이 그 내용을 빼라고 할 때(나열·초점·사실과 다름)만."""
+
+
 def fix_prompt(prefix: str, issues: list[dict], length: str = "", facts: str = "") -> str:
     lines = [f"#{i['n']} 「{i['quote'] or '(답 전체)'}」 {i['title']}: {i['detail']}" for i in issues]
-    if facts:   # 결과 화면에서 지원자가 이 지적에 답한 사실. 이것도 근거로 쓴다
-        lines.append(f"지원자가 이 지적에 새로 알려 준 사실(이것도 근거로 써도 돼): {facts}")
+    if facts:   # 결과 화면에서 지원자가 이 지적에 답한 사실. 원래 구절을 갈아 끼우지 않고 그 안에 더한다
+        lines.append(f"지원자가 이 지적에 새로 알려 준 사실(근거로 써도 돼. 원래 구절을 이 사실로 바꿔 쓰지 말고, "
+                     f"원래 구절의 내용은 살린 채 막연했던 곳을 이 사실로 구체적으로 채워): {facts}")
     return prefix + f"""
 
 ---
 심사위원 여러 명이 읽고 남긴 지적이야. 지적마다 답의 그 구절을 고친 문장을 제안해.
 - 경험 카드와 답에 있는 사실로만 고쳐. 숫자·성과·역할을 지어내지 마.{chr(10) + length if length else ""}
+{KEEP_RULE}
 - 문단 전체를 짚은 지적이면 fix 는 그 문단을 대신할 글이야: 나열을 덜어 글의 메시지를 받치는 사실만 남기고 짧게 줄인다.
 - fix 는 지원서에 그대로 붙여 넣는 문장이라 마크다운 기호(**, -, #)를 쓰지 않는다.
 - 고치려면 카드에 없는 사실이 필요하면 fix 는 null, need_info 에 지원자에게 물을 질문 하나.
@@ -206,7 +218,7 @@ def _config(seats: list[Seat], providers: dict[str, Provider]) -> str:
 
 
 def max_calls(n_seats: int) -> int:
-    """한 번 심사에 드는 AI 호출 수의 많아야 값: 혼자 심사 + 반박(사람당 1번) + 고친 문장 1번."""
+    """한 번 심사에 드는 AI 호출 수의 많아야 값: 각자 읽기 + 반박(사람당 1번) + 고친 문장 1번."""
     return n_seats + n_seats + 1
 
 
