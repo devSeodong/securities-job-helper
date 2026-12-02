@@ -43,3 +43,9 @@ def test_port_with_recently_closed_connections_counts_as_free():
     cli.close()
     srv.close()
     assert find_free_port(port) == port
+
+
+def test_fonts_open_to_extension_panel(client):
+    r = client.get("/static/fonts/fonts.css")
+    assert r.status_code == 200 and r.headers.get("access-control-allow-origin") == "*"
+    assert "access-control-allow-origin" not in client.get("/static/app.css").headers

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "커리어원장",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "보고 있는 지원서의 칸을 내 자료로 채우고, 직접 입력할 칸은 짚어 줘요. 공고도 한 건씩 저장해요.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjPoPrHfogi4ay9EhTXbVN4/NIu2X1I741Ez08M/knkdn4/6pBptL2T79Dc5I3HDIG6JfiKE/IbbC+PRRrDD5ikNeD3e3eZI/iVSjmXiE7XAsotUkT8IC2xHxvmcHQdOsoVsCfgltWcE/Xn2EMU0yzNC2bTzbn4NTcJhPdA+W8RHjOtBfJozpGeij1/+pZIf68eEooH9b7d0jxj13cvkhaWXulPXLfsffjDejbQ6SFOyHP2/VMK96RfpYE4NvwQzRWVRYLy88FBkpmIQ8k8Y4SBzwim2D34/5pJMeDyuwVw4QzWRXRc14/YCdL+FBL5tnFae4vDUBpnz/MRwnBAB8TwIDAQAB",
   "permissions": ["sidePanel", "scripting", "storage"],
