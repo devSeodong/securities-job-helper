@@ -1367,6 +1367,24 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .swdoc__view .md-h2 { font-size: 17px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--t-line); }
 .swdoc__view blockquote, .swdoc__view p:first-of-type { color: var(--t-gray700); }
 .swside .lsection { margin-top: 0; margin-bottom: 28px; }
+/* 회사 분석 「최근 30일 소식」: 분석 글 아래 왼쪽, 말풍선 */
+.swmain { min-width: 0; }
+.swrecent { margin-top: 28px; }
+.swrecent__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.swrecent__head .lsection__head { margin: 0; }
+.swrecent__sum { margin: 10px 0 14px; color: var(--t-gray700); font-size: 14px; }
+.swrecent__word { margin-left: 8px; color: var(--t-blue); font-size: 13px; }
+.chat { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.chat__row { display: flex; align-items: flex-start; gap: 10px; }
+.chat__who { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
+  background: var(--t-gray50); color: var(--t-gray700); border: 1px solid var(--t-line); }
+.chat__who--talk { background: var(--t-blue-weak); color: var(--t-blue); border-color: transparent; }
+.chat__bubble { background: var(--t-white); border: 1px solid var(--t-line); border-radius: 4px 14px 14px 14px; padding: 9px 13px; max-width: 100%; }
+.chat__bubble--up { border-left: 3px solid var(--t-blue); }
+.chat__bubble--down { border-left: 3px solid var(--t-orange); }
+.chat__say { margin: 0; line-height: 1.6; font-size: 14px; }
+.chat__meta { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--t-gray500); text-decoration: none; }
+.chat__meta:hover { text-decoration: underline; }
 .swlist { list-style: none; padding: 0; margin: 0; }
 .swlist li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--t-line); font-size: 14px; }
 .swlist a { color: inherit; }
