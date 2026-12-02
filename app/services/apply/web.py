@@ -173,6 +173,14 @@ def key_value(conn, key: str | None, res_items: dict, prof: dict) -> str | None:
     return v
 
 
+def _clean(f: WebField, value: str, marks: list[str]) -> str:
+    """쓰지 말라는 기호를 뺀다. 자소서 문항은 동생이 쓴 글 그대로, 보기에서 고르는 칸은 보기 글 그대로 둔다."""
+    from app.services.postings import rules
+    if f.kind == "essay" or f.options or not marks:
+        return value
+    return rules.scrub(value, marks)
+
+
 DATE_KEYS = ("admission", "graduation", "hs_admission", "hs_graduation", "birth")
 YM_RE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
 
@@ -293,6 +301,8 @@ def _name_hint(f: WebField) -> str | None:
 
 def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
     from app.services.profile import resume
+    from app.services.postings import rules
+    marks = rules.marks_of(conn, pid)   # 자소서 규칙의 「가운뎃점(·) 쓰지 않기」 같은 기호는 이력서 값에서도 뺀다
     ff = _form_fields(fields)
     # 1) 칸 name 이 뜻을 담고 있으면(highschool.entranceDate …) 그걸로
     known = {f.sjh: k for f in fields if f.kind != "skip" and (k := _name_hint(f))}
@@ -361,9 +371,9 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         if v:
-            row.update(value=_fit(f, v, key), status="ready", why="")
+            row.update(value=_clean(f, _fit(f, v, key), marks), status="ready", why="")
         elif mine:
-            row.update(value=_fit(f, mine), status="ready", why="전에 적은 값")
+            row.update(value=_clean(f, _fit(f, mine), marks), status="ready", why="전에 적은 값")
         else:
             if f.kind == "essay":
                 why = "이 문항 답을 아직 안 썼어요" if key else "맞는 자소서 문항이 없어요"
