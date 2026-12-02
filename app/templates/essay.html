@@ -49,9 +49,18 @@
     <div class="actions actions--groups">
       <span class="btn-group"><button class="btn btn--primary" type="submit">저장</button></span>
       <span class="btn-group" aria-label="쓰기"><small class="btn-group__label">쓰기</small>
-        {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ "AI 초안 다시 쓰기" if v.gap_status.answered_since or (v.current and v.current.source == "ai") else "AI 초안 쓰기" }}</button>{% endif %}
-        {{ tip("AI 초안은 「쓸 경험」에서 체크한 경험으로 써요(체크가 없으면 AI가 나눈 경험). 경험 카드와 내가 한 답에 있는 사실로만 쓰고, 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}</span>
+        {% if busy("draft:" ~ jk) %}<span class="btn btn--white is-busy" data-job="{{ "draft:" ~ jk }}" aria-busy="true"><span class="spinner spinner--dark"></span>초안 쓰는 중</span>{% else %}<button class="btn btn--weak" type="submit" formaction="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/draft">{{ ("AI 초안 다시 쓰기" ~ (" · 피드백 " ~ v.feedback|length ~ "개" if v.feedback else "")) if v.current else "AI 초안 쓰기" }}</button>{% endif %}
+        {{ tip("처음엔 「쓸 경험」에서 체크한 경험(없으면 AI가 나눈 경험)과 내가 한 답으로 써요. 다시 쓰면 지금 글을 바탕으로 빈 자리·약한 곳과 내 피드백을 단 구절만 고쳐요. 모자란 내용은 지어내지 않고 빈 자리로 두고 물어봐요. 지금 글은 버전에 남아요.") }}</span>
       <span class="muted" id="dirty" hidden>저장하지 않은 내용이 있어요</span></div>
+    {% if v.current %}
+    <div class="fbbox" id="fb">
+      <p class="fbbox__head"><b>내 피드백{% if v.feedback %} {{ v.feedback|length }}개{% endif %}</b> {{ tip("답에서 고칠 구절을 드래그하면 「피드백 달기」가 떠요. 단 피드백은 다음 「AI 초안 다시 쓰기」 때 그 구절만 그 말대로 고치고, 나머지 문장은 되도록 그대로 둬요.") }}
+        {% if not v.feedback %}<span class="muted small">고칠 구절을 드래그해 보세요</span>{% endif %}</p>
+      {% if v.feedback %}<ul class="fbbox__list">{% for f in v.feedback %}
+        <li><q>{{ f.quote|truncate(60, true, "…") }}</q><span>{{ f.note }}</span>
+          <button class="link muted small" type="submit" form="fbdel-{{ f.id }}">지우기</button></li>{% endfor %}</ul>{% endif %}
+    </div>
+    {% endif %}
   </section>
 
 
@@ -119,7 +128,7 @@
       {% for e in exps %}
       <li{% if loop.index > 7 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
         <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
-        <span class="item__body"><strong>{{ e.title }}</strong>
+        <span class="item__body"><strong>{% if e.star %}<span class="star is-on" title="즐겨찾기">★</span>{% endif %}{{ e.title }}</strong>
           {% if e.why %}<span class="exp-pick__why">AI가 고른 까닭 · {{ e.why }}</span>{% endif %}
           {% if e.card_text %}<small class="exp-pick__card">{{ e.card_text }}</small>{% endif %}</span>
         {% if e.used_in %}<span class="tag tag--gray">{{ e.used_in }}번에 씀</span>{% elif e.suggested %}<span class="tag tag--blue">추천</span>{% endif %}
@@ -138,12 +147,10 @@
   {% set sv = v.swot %}{% if sv.company %}
   <section class="card swopt" id="swot">
     <div class="card__head"><h2 class="card__title">회사 분석 참고 {{ tip("켜면 이 문항의 AI 초안·검토에 회사 분석 글 전체(직접 고친 내용 포함)를 넣어 사업·전략 사실로 지원 동기·포부를 구체적으로 이어요. 처음엔 지원 동기·포부·회사를 묻는 문항만 켜져 있어요.") }}</h2>
-      {% if sv.has %}<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/swot" data-nobusy>
-        <input type="hidden" name="on" value="{{ '' if sv.on else '1' }}">
-        <button class="switch{% if sv.on %} is-on{% endif %}" type="submit" role="switch" aria-checked="{{ 'true' if sv.on else 'false' }}"><i></i>{{ "켜짐" if sv.on else "꺼짐" }}</button></form>{% endif %}</div>
+      {% if sv.has %}<button class="switch{% if sv.on %} is-on{% endif %}" type="submit" form="swotf" role="switch" aria-checked="{{ 'true' if sv.on else 'false' }}"><i></i>{{ "켜짐" if sv.on else "꺼짐" }}</button>{% endif %}</div>
     {% if sv.has %}<p class="muted small">{{ sv.company }} 분석{% if sv.auto %} · 문항을 보고 {{ "켰어요" if sv.on else "껐어요" }}{% endif %} · <a href="/companies/{{ sv.sid }}">분석 보기·고치기</a></p>
     {% else %}<p class="muted small">{{ sv.company }} 분석이 아직 없어요.</p>
-    <form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ sv.company }}"><input type="hidden" name="refresh" value="1"><button class="btn btn--weak btn--sm" type="submit">SWOT 만들기 · AI 1번</button></form>{% endif %}
+    <button class="btn btn--weak btn--sm" type="submit" form="swotmk">SWOT 만들기 · AI 1번</button>{% endif %}
   </section>
   {% endif %}
 
@@ -165,6 +172,18 @@
   {% endif %}
   </div>
 </form>
+{% if v.swot.company %}<form id="swotf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/swot" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.swot.on else '1' }}"></form>
+<form id="swotmk" method="post" action="/companies/open" hidden><input type="hidden" name="company" value="{{ v.swot.company }}"><input type="hidden" name="refresh" value="1"></form>{% endif %}
+  {% for f in v.feedback %}<form id="fbdel-{{ f.id }}" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback/{{ f.id }}/delete" data-nobusy hidden></form>{% endfor %}
+  {% if v.current %}
+  <form class="fbpop" id="fbpop" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
+    <input type="hidden" name="quote"><input type="hidden" name="text">
+    <q class="fbpop__quote"></q>
+    <textarea class="input textarea" name="note" rows="2" placeholder="이 구절을 어떻게 바꿀까요? 예: 숫자를 앞으로, 더 짧게, 이 문장은 빼기" required></textarea>
+    <div class="actions"><button class="btn btn--primary btn--sm" type="submit">피드백 달기</button><button class="btn btn--white btn--sm" type="button" data-fbclose>취소</button></div>
+  </form>
+  <button class="btn btn--primary btn--sm fbbtn" id="fbbtn" type="button" hidden>피드백 달기</button>
+  {% endif %}
 <script>
 (() => {
   // 검토 카드: 빠른 검토 · 모의 심사 탭
@@ -247,6 +266,34 @@
   window.addEventListener("beforeunload", e => { if (t.value !== saved && !t.form.dataset.submitting) e.preventDefault(); });
   t.form.addEventListener("submit", () => { t.form.dataset.submitting = "1"; });
   upd();
+})();
+</script>
+<script>
+// 답에서 구절을 드래그하면 「피드백 달기」. 적고 저장 안 한 글도 함께 보내 먼저 새 버전으로 저장한다
+(() => {
+  const ta = document.getElementById("text"), btn = document.getElementById("fbbtn"), pop = document.getElementById("fbpop");
+  if (!ta || !btn || !pop) return;
+  let quote = "";
+  const place = (el) => {
+    const r = ta.getBoundingClientRect();
+    el.style.top = (window.scrollY + r.top - 44) + "px";
+    el.style.left = (window.scrollX + r.left + 12) + "px";
+  };
+  const check = () => {
+    quote = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
+    btn.hidden = quote.length < 2 || !pop.hidden;
+    if (!btn.hidden) place(btn);
+  };
+  ta.addEventListener("mouseup", check);
+  ta.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") check(); });
+  btn.addEventListener("click", () => {
+    pop.quote.value = quote;
+    pop.text.value = ta.value;
+    pop.querySelector(".fbpop__quote").textContent = quote.length > 80 ? quote.slice(0, 80) + "…" : quote;
+    btn.hidden = true; pop.hidden = false; place(pop);
+    pop.note.focus();
+  });
+  pop.querySelector("[data-fbclose]").addEventListener("click", () => { pop.hidden = true; });
 })();
 </script>
 {% endblock %}

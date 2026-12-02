@@ -1429,3 +1429,15 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .switch.is-on { color: var(--t-blue); font-weight: 600; }
 .switch.is-on i { background: var(--t-blue); }
 .switch.is-on i::after { left: 16px; }
+
+/* 답에 피드백 달기 */
+.fbbtn, .fbpop { position: absolute; z-index: 30; }
+.fbpop { width: min(420px, calc(100vw - 32px)); background: var(--t-white); border: 1px solid var(--t-line2); border-radius: var(--t-radius-sm); padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.fbpop[hidden], .fbbtn[hidden] { display: none; }
+.fbpop__quote { font-size: 13px; color: var(--t-gray600); }
+.fbbox { margin-top: 16px; border-top: 1px solid var(--t-line); padding-top: 12px; }
+.fbbox__head { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.fbbox__list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fbbox__list li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 12px; align-items: baseline; font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--t-line); }
+.fbbox__list q { color: var(--t-gray600); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbbox__list span { color: var(--t-orange-ink); }

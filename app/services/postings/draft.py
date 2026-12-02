@@ -17,9 +17,9 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v3"   # v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
+PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
-DRAFT_VERSION = "essay-draft-v7"   # v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+DRAFT_VERSION = "essay-draft-v8"   # v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -74,7 +74,9 @@ PLAN_INSTRUCTIONS = """너는 취업 준비생의 자기소개서 설계를 돕�
 - 지원 동기·입사 후 포부처럼 경험이 꼭 필요하지 않은 문항은 이어지는 경험이 있을 때만 고르고, 없으면 [].
 - 카드에 없는 내용을 지어내지 않는다.
 - 경험마다 이 문항에 고른 까닭을 25자 안의 짧은 말로 적는다(예: "고객 응대 개선을 숫자로 보여 줌"). 문장으로 늘어놓지 않는다.
-JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자 안 까닭"}], "why": "한 줄 이유"}]}
+- 문항마다 회사 분석(사업·전략·최근 소식)을 꼭 참고해야 좋은 답이 되는지 swot 에 true/false 로 적는다
+  (지원 동기·입사 후 포부·회사·산업 이해를 묻는 문항은 true, 성격·협업·실패 경험처럼 내 이야기만 묻는 문항은 false).
+JSON 하나만 답해: {"assign": [{"no": 1, "exps": [{"id": "E3", "why": "25자 안 까닭"}], "why": "한 줄 이유", "swot": true}]}
 """
 
 
@@ -158,6 +160,8 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
                 if str(w or "").strip():
                     whys[str(m.group(1))] = str(w).strip()[:40]
         got[q["id"]] = (ids, whys, str(a.get("why") or "").strip())
+        if isinstance(a.get("swot"), bool):      # 회사 분석 참고: 동생이 직접 켜고 끈 문항은 그대로
+            conn.execute("UPDATE essay_questions SET use_swot = ? WHERE id = ? AND use_swot IS NULL", (int(a["swot"]), q["id"]))
     old = {r["essay_question_id"]: json.loads(r["exp_reasons_json"] or "{}")
            for r in conn.execute("SELECT essay_question_id, exp_reasons_json FROM essay_plans")}
     out = {}
@@ -221,6 +225,8 @@ C. 고르지 않은 사실은 버린다. 카드에 있다고 다 쓰지 않는�
 11. 「지금 글」이 있으면 새로 쓰지 말고 그 글을 바탕으로 고쳐 쓴다. 지금 글의 point·구성·문단·장면·표현은 살리고,
    ［빈 자리 N］는 「동생 답」으로 채우고(모름이면 그 내용 없이 문장을 다듬는다), 근거 없는 꾸밈말·나열만 고친다.
    지금 글에 있는 사실은 지원자가 쓴 것이라 근거로 써도 된다(src 에 "T"). 지금 글에 없는 쓸 경험은 받쳐 주는 문장으로 더한다.
+12. 「지원자 피드백」이 있으면 가장 먼저 지킨다. 피드백이 달린 구절은 그 말대로 고치고(빼라면 빼고, 바꾸라면 바꾸고),
+   피드백이 없는 문장은 되도록 그대로 둔다. 피드백에 지원자가 적은 사실은 근거로 써도 된다(src 에 F번호).
 JSON 하나만 답해:
 {"point": "이 문항에 대한 내 답 한 문장", "plan": [{"exp": "E3", "scene": "쓸 장면 한 줄"}],
  "title": "", "sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
@@ -230,7 +236,7 @@ JSON 하나만 답해:
 
 
 def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], missed: list[str] | None = None,
-                  current: str = "") -> str:
+                  current: str = "", feedback: list[dict] | None = None) -> str:
     exps = [conn.execute("SELECT * FROM experiences WHERE id = ?", (i,)).fetchone() for i in exp_ids]
     exp_lines = []
     for e in [e for e in exps if e]:
@@ -246,6 +252,8 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], misse
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
         *(["", "지금 글 (T, 이 글을 바탕으로 고쳐 써):", current[:MAX_CURRENT]] if current else []),
+        *(["", "지원자 피드백 (꼭 반영):", *[f"F{f['id']} 「{f['quote'][:300]}」 → {f['note'][:300]}" for f in feedback]]
+          if feedback else []),
         *(["", f"앞서 쓴 초안에서 쓸 경험 {', '.join(missed)} 이(가) 빠졌어. 이 경험도 장면이나 받쳐 주는 문장으로 꼭 넣어 다시 써."]
           if missed else []),
     ])
@@ -293,15 +301,16 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     vs = essays.versions(conn, qid)
     current = (vs[0]["text"] or "").strip() if vs else ""      # 다시 쓰기는 지금 글을 바탕으로
     last = (vs[0]["notes"] or {}) if vs else {}
-    if vs and vs[0]["source"] == "ai" and not last.get("fit"):
+    feedback = open_feedback(conn, qid) if current else []
+    if vs and vs[0]["source"] == "ai" and not last.get("fit") and not feedback:
         current = last.get("base", "")      # 방금 AI 가 쓴 글 그대로면 그 초안의 바탕으로(누를 때마다 글이 떠돌지 않게, 같은 입력은 캐시)
-    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current))
+    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current, feedback=feedback))
     if not isinstance(data, dict):
         raise LLMError("AI 답을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.")
     missed = _missed(data, exp_ids)
     if missed:      # 쓸 경험이 빠진 초안이면 그 경험을 짚어 한 번만 다시
         again = complete_json(conn, provider, "essay_draft", DRAFT_VERSION,
-                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current))
+                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current, feedback))
         if isinstance(again, dict) and again.get("sentences") and len(_missed(again, exp_ids)) < len(missed):
             data = again
         missed = _missed(data, exp_ids)
@@ -344,12 +353,37 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     notes_json = {"title": title, "point": str(data.get("point") or "").strip()[:200], "sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
                   "notes": [n["id"] for n in notes], "base": current,
                   "model": f"{provider.name}:{provider.model}"}
+    notes_json["feedback"] = [f["id"] for f in feedback]
     ver, new = essays.save(conn, pid, qid, body, exp_ids, source="ai", notes=notes_json)
+    if feedback:      # 반영한 피드백은 접는다(기록은 남김)
+        conn.executemany("UPDATE essay_feedback SET status = 'used', used_version = ? WHERE id = ?", [(ver, f["id"]) for f in feedback])
+        conn.commit()
     names = {r[0]: r[1] for r in conn.execute("SELECT id, title FROM experiences")}
     return {"version": ver, "new": new, "gaps": len(gap_ids),
             "flagged": sum(1 for s in sentences if s["flags"]),
             "dropped": [{"title": names.get(i, f"경험 {i}"), "no": no} for i, no in dropped],
-            "missed": [names.get(i, f"경험 {i}") for i in missed]}
+            "missed": [names.get(i, f"경험 {i}") for i in missed], "feedback": len(feedback)}
+
+
+def open_feedback(conn, qid: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM essay_feedback WHERE essay_question_id = ? AND status = 'open' ORDER BY id", (qid,))]
+
+
+def add_feedback(conn, qid: int, quote: str, note: str) -> int:
+    """답에서 고른 구절과 피드백. 같은 구절에 다시 달면 피드백을 바꾼다."""
+    quote, note = " ".join((quote or "").split())[:500], (note or "").strip()[:500]
+    if not quote or not note:
+        raise ValueError("고칠 구절과 피드백을 적어 주세요.")
+    row = conn.execute("SELECT id FROM essay_feedback WHERE essay_question_id = ? AND quote = ? AND status = 'open'",
+                       (qid, quote)).fetchone()
+    if row:
+        conn.execute("UPDATE essay_feedback SET note = ? WHERE id = ?", (note, row[0]))
+        fid = row[0]
+    else:
+        fid = conn.execute("INSERT INTO essay_feedback(essay_question_id, quote, note) VALUES (?, ?, ?)", (qid, quote, note)).lastrowid
+    conn.commit()
+    return fid
 
 
 def _missed(data: dict, exp_ids: list[int]) -> list[int]:
