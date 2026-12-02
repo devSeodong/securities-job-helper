@@ -80,7 +80,7 @@ def test_draft_gaps_flags_and_questions(db, posting):
     pid, q2 = posting
     llm = DraftLLM()
     r = draft.write_draft(db, pid, q2, llm)
-    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": [], "missed": []}
+    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": [], "missed": [], "feedback": 0}
     v = essays.versions(db, q2)[0]
     assert v["source"] == "ai" and "［빈 자리 1］" in v["text"] and "\n\n이 경험으로" in v["text"]
     assert v["notes"]["sentences"][2]["flags"] == ["근거 없음", "추상적"]
@@ -309,3 +309,47 @@ def test_swot_toggle_page(client):
     assert 'aria-checked="true"' in client.get(f"/postings/{pid}/essays/{qid}").text
     client.post(f"/postings/{pid}/essays/{qid}/swot", data={"on": ""})
     assert db.execute("SELECT use_swot FROM essay_questions WHERE id = ?", (qid,)).fetchone()[0] == 0
+
+
+def test_feedback_fixes_quoted_phrase_on_redraft(client):
+    """답에서 고른 구절에 단 피드백은 다음 다시 쓰기에 들어가고, 반영하면 접힌다."""
+    from tests.test_panel_review import _setup
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert 'id="fbpop"' in page and "내 피드백" in page
+    client.post(f"/postings/{pid}/essays/{qid}/feedback",
+                data={"quote": "보고서를 맡았습니다", "note": "숫자를 앞으로", "text": "제가 고친 글. 보고서를 맡았습니다."})
+    assert essays.versions(db, qid)[0]["text"] == "제가 고친 글. 보고서를 맡았습니다."     # 적던 글은 먼저 저장
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "숫자를 앞으로" in page and "피드백 1개" in page
+    assert essays.versions(db, qid)[0]["experience_ids"] == [1]                            # 쓸 경험 체크는 그대로
+    llm = DraftLLM()
+    r = draft.write_draft(db, pid, qid, llm, exp_ids=[1])
+    p = llm.prompts[-1]
+    assert "지원자 피드백 (꼭 반영):" in p and "「보고서를 맡았습니다」 → 숫자를 앞으로" in p
+    assert "지금 글 (T, 이 글을 바탕으로 고쳐 써):\n제가 고친 글." in p
+    assert r["feedback"] == 1 and draft.open_feedback(db, qid) == []
+    with pytest.raises(ValueError):
+        draft.add_feedback(db, qid, "구절", " ")
+
+
+def test_plan_turns_on_swot_where_needed(db, posting):
+    """경험 나누기 때 AI 가 회사 분석이 꼭 필요한 문항을 켠다. 직접 정한 문항은 그대로."""
+    pid, q2 = posting
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
+
+    class SwotPlan(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            out = {"assign": [{"no": 1, "exps": [], "why": "동기", "swot": True},
+                              {"no": 2, "exps": ["E1"], "why": "성과", "swot": True}]}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    db.execute("UPDATE essay_questions SET use_swot = 0 WHERE id = ?", (q2,))   # 2번은 직접 껐다
+    db.commit()
+    llm = SwotPlan()
+    draft.plan(db, pid, llm)
+    assert "swot 에 true/false" in llm.prompts[-1]
+    use = dict(db.execute("SELECT id, use_swot FROM essay_questions WHERE posting_id = ?", (pid,)).fetchall())
+    assert use[q1] == 1 and use[q2] == 0

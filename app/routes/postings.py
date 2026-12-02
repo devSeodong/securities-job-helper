@@ -247,6 +247,29 @@ def essay_swot(request: Request, pid: int, qid: int, on: str = Form("")):
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#swot", status_code=303)
 
 
+@router.post("/postings/{pid}/essays/{qid}/feedback")
+def essay_feedback(request: Request, pid: int, qid: int, quote: str = Form(""), note: str = Form(""),
+                   text: str | None = Form(None)):
+    """답에서 드래그한 구절에 피드백 달기. 적고 저장 안 한 글은 먼저 새 버전으로."""
+    conn = request.app.state.db
+    vs = essays.versions(conn, qid)
+    essays.keep_typed(conn, pid, qid, text, [str(i) for i in (vs[0]["experience_ids"] if vs else [])])   # 쓸 경험 체크는 그대로
+    try:
+        draft.add_feedback(conn, qid, quote, note)
+        request.app.state.flash = "피드백을 달았어요. 「AI 초안 다시 쓰기」를 누르면 그 구절만 고쳐요."
+    except ValueError as e:
+        request.app.state.flash = str(e)
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#fb", status_code=303)
+
+
+@router.post("/postings/{pid}/essays/{qid}/feedback/{fid}/delete")
+def essay_feedback_delete(request: Request, pid: int, qid: int, fid: int):
+    conn = request.app.state.db
+    conn.execute("DELETE FROM essay_feedback WHERE id = ? AND essay_question_id = ? AND status = 'open'", (fid, qid))
+    conn.commit()
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#fb", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/draft")
 def essay_draft(request: Request, pid: int, qid: int, exp: list[str] = Form([]), text: str | None = Form(None)):
     essays.keep_typed(request.app.state.db, pid, qid, text, exp)
@@ -267,6 +290,8 @@ def _draft_message(r: dict) -> str:
             msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
     for d in r.get("dropped") or []:
         msg += f" 「{d['title']}」은 {d['no']}번 문항에 썼던 경험이라 빼고 썼어요."
+    if r.get("feedback"):
+        msg += f" 피드백 {r['feedback']}개를 반영했어요."
     if r.get("missed"):
         msg += f" 「{'」「'.join(r['missed'])}」은 글에 못 넣었어요. 한 번 더 쓰거나 직접 넣어 주세요."
     return msg
