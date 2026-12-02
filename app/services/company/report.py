@@ -87,9 +87,9 @@ def links(company: str) -> list[dict]:
     """기업 분석할 때 보는 곳(새 탭). 검색 주소를 모르는 곳은 첫 화면."""
     q = quote(company)
     return [
-        {"label": "증권사 리포트(네이버)", "url": "https://m.stock.naver.com/investment/research/company", "tip": "네이버 증권 리서치: 종목·산업 분석 리포트. 회사 이름으로 찾아보세요"},
+        {"label": "증권사 리포트(네이버)", "url": "https://finance.naver.com/research/company_list.naver", "tip": "네이버 증권 리서치: 종목·산업 분석 리포트. 회사 이름으로 찾아보세요"},
         {"label": "증권사 리포트(한경)", "url": f"https://consensus.hankyung.com/analysis/list?search_text={q}", "tip": "한경 컨센서스: 애널리스트 리포트"},
-        {"label": "데일리 시황", "url": "https://m.stock.naver.com/investment/research/daily", "tip": "네이버 증권 리서치: 증권사 데일리 시황"},
+        {"label": "데일리 시황", "url": "https://finance.naver.com/research/market_info_list.naver", "tip": "네이버 증권 리서치: 증권사 데일리 시황"},
         {"label": "더벨", "url": "https://www.thebell.co.kr/front/index.asp", "tip": "자본시장·IB 전문 매체(일부 기사는 유료)"},
         {"label": "딜사이트", "url": f"https://dealsite.co.kr/search?LIKE={q}", "tip": "딜사이트에서 이 회사 기사 검색"},
         {"label": "IB토마토", "url": "https://www.ibtomato.com/", "tip": "자본시장 전문 매체: 딜·IPO·리그테이블"},

@@ -253,6 +253,11 @@ def test_recent_30_days(client, monkeypatch):
     assert "chat__bubble--up" in r.text and "chat__bubble--down" in r.text and "야근이 많다는 반응" in r.text
     assert r.text.count("chat__row--me") == 1                                   # 회사가 낸 공시만 오른쪽(카톡처럼)
     assert r.text.index('class="swside"') < r.text.index('id="recent"')        # 오른쪽 칸에
+    # 누른 탭에 머문다: 기업 분석 탭(기본)에서 누르면 기업 분석, SWOT 탭에서 누르면 SWOT
+    assert client.post("/companies/1/recent", follow_redirects=False).headers["location"] == "/companies/1?tab=report#recent"
+    assert client.post("/companies/1/recent", data={"tab": "swot"}, follow_redirects=False).headers["location"] == "/companies/1?tab=swot#recent"
+    assert 'name="tab" value="report"' in client.get("/companies/1").text
+    assert "m.stock.naver.com" not in client.get("/companies/1").text            # PC 주소로
     assert "다시 찾기" in r.text and "IB 실적" in r.text
     assert sw["md"] == ""                                                       # SWOT 글과 따로
 

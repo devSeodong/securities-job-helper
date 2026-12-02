@@ -80,7 +80,7 @@
     <header class="swrecent__head">
       <h2 class="lsection__head">최근 30일 소식 {{ tip("AI가 웹을 직접 찾아 최근 한 달 기사·커뮤니티 반응을 한두 문장으로 모아요. 분석 글과 따로 두고, 다시 찾으면 새로 바꿔요. 회사 이름과 직무 이름만 보내요.") }}</h2>
       {% if busy("recent:" ~ sw.id) %}<span class="btn btn--weak btn--sm is-busy" data-job="recent:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>찾는 중</span>
-      {% else %}<form method="post" action="/companies/{{ sw.id }}/recent" data-confirm="AI가 웹에서 최근 30일 기사·커뮤니티 반응을 찾아요. 2~5분 걸리고 구독 사용량을 더 써요." data-confirm-ok="찾기">
+      {% else %}<form method="post" action="/companies/{{ sw.id }}/recent" data-confirm="AI가 웹에서 최근 30일 기사·커뮤니티 반응을 찾아요. 2~5분 걸리고 구독 사용량을 더 써요." data-confirm-ok="찾기"><input type="hidden" name="tab" value="{{ tab }}">
         <button class="btn btn--weak btn--sm" type="submit">{{ "다시 찾기" if recent else "찾아 보기" }} · AI 1번</button></form>{% endif %}
     </header>
     {% if recent %}
