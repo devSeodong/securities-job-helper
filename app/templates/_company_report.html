@@ -15,7 +15,7 @@
     <nav class="segtabs" data-rspan aria-label="기간">
       {% for n in (2, 3, 5) %}<button class="segtabs__item{% if n == 5 %} is-on{% endif %}" type="button" data-span="{{ n }}">{{ n }}년</button>{% endfor %}
     </nav>
-    <span class="rdash__src">{% if s %}{{ s.year }}년 사업보고서 · DART{% if f.prices %} · 주가 금융위원회{% endif %}{% endif %}</span>
+    <span class="rdash__src">{% if s %}{{ s.year }}년 {{ "감사보고서" if f.basis == "audit" else "사업보고서" }} · DART{% if f.prices %} · 주가 금융위원회{% endif %}{% endif %}</span>
     {% if not print %}<span class="rdash__go">
       <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&full=1">자세히 보기</a>
       <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&print=1" target="_blank" rel="noopener">PDF로 저장</a></span>{% endif %}

@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote
@@ -144,6 +146,113 @@ def annual(key: str, corp: str) -> tuple[list[dict], list[dict]]:
     older = _statement(key, corp, latest - 3, ANNUAL)
     take(older, latest - 3)
     return [{"p": str(y), **years[y]} for y in sorted(years)][-6:], mix
+
+
+# ---------------------------------------------------------------- 비상장사: 감사보고서 원문 표에서
+
+AUDIT_TYPES = ("F002", "F001")    # 연결감사보고서 먼저, 없으면 감사보고서
+AUDIT_SECTIONS = (("BS", re.compile(r"재무상태표|대차대조표")), ("CF", re.compile(r"현금흐름표")), ("IS", re.compile(r"손익계산서")))
+UNITS = (("백만원", 1_000_000), ("천원", 1_000), ("원", 1))
+
+
+def _clean_name(t: str) -> str:
+    """「Ⅰ. 매출액(주석 3,24)」 → 「매출액」."""
+    t = re.sub(r"\(\s*주(석)?[\s\d,.]*\)", "", t)
+    t = re.sub(r"^[\sⅠ-Ⅻ\dIVX.\-·()（）]+", "", t)
+    return re.sub(r"\s", "", t)
+
+
+def _text(el) -> str:
+    return re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+
+
+def _audit_doc(key: str, rcept_no: str) -> str:
+    r = _get(f"{DART}/document.xml", {"crtfc_key": key, "rcept_no": rcept_no}, timeout=60)
+    try:
+        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+            names = sorted(z.namelist(), key=lambda n: z.getinfo(n).file_size, reverse=True)
+            return z.read(names[0]).decode("utf-8", "ignore")
+    except (zipfile.BadZipFile, IndexError) as e:
+        raise SourceError("감사보고서 원문을 받지 못했어요") from e
+
+
+def parse_audit(doc: str) -> dict[str, tuple[int | None, int | None]]:
+    """감사보고서 원문(DART 문서 XML)에서 재무제표 표를 읽어 {열쇠: (당기, 전기)}. 단위(원·천원·백만원)를 곱한다."""
+    from lxml import html as lhtml
+    root = lhtml.fromstring(doc.encode("utf-8")) if doc.strip() else None
+    if root is None:
+        return {}
+    out: dict[str, tuple] = {}
+    section, unit = None, 1
+    names = {k: {re.sub(r"\s", "", n) for n in ACC[k][1]} for k in ACC}
+    want = {"BS": ("assets", "liab", "equity"), "IS": ("sales", "op", "net"), "CF": ("ocf",)}
+    for el in root.iter():
+        tag = el.tag.lower() if isinstance(el.tag, str) else ""
+        if tag in ("title", "p", "span", "td", "th", "te") or (tag == "table" and section is None):
+            t = _text(el)
+            if len(t) < 60 and not (tag in ("td", "th", "te") and section):
+                for sec, rx in AUDIT_SECTIONS:
+                    if rx.search(t.replace(" ", "")) and "주석" not in t:
+                        section = sec
+                        break
+            m = re.search(r"단위\s*[:：]\s*(백만원|천원|원)", t)
+            if m:
+                unit = dict(UNITS)[m.group(1)]
+        if tag != "table" or section is None:
+            continue
+        rows = [[_text(c) for c in tr if isinstance(c.tag, str) and c.tag.lower() in ("td", "th", "te", "tu")] for tr in el.iter("tr", "TR")]
+        m = re.search(r"단위\s*[:：]\s*(백만원|천원|원)", _text(el))
+        if m:
+            unit = dict(UNITS)[m.group(1)]
+        note_col = next((i for r in rows[:3] for i, c in enumerate(r) if c.replace(" ", "") == "주석"), None)
+        hit = False
+        for r in rows:
+            if len(r) < 2:
+                continue
+            nm = _clean_name(r[0])
+            vals = [re.sub(r"^[△▲Δ]\s*", "-", c) for i, c in enumerate(r[1:], 1) if i != note_col]
+            for k in want[section]:
+                if k in out or nm not in names[k]:
+                    continue
+                half = len(vals) // 2 or 1
+                cur = [_n(v) for v in vals[:half] if _n(v) is not None]
+                prev = [_n(v) for v in vals[half:] if _n(v) is not None]
+                if cur:
+                    out[k] = (cur[-1] * unit, prev[-1] * unit if prev else None)
+                    hit = True
+        if hit:
+            section = None
+    return out
+
+
+def audit_annual(key: str, corp: str, reports: int = 3) -> list[dict]:
+    """사업보고서가 없는 회사(비상장): 최근 감사보고서 원문 표에서 연간 값. 보고서 하나가 당기·전기 두 해를 준다."""
+    start = (date.today() - timedelta(days=366 * (reports + 1))).strftime("%Y%m%d")
+    found = []
+    for ty in AUDIT_TYPES:
+        found = _dart("list.json", {"crtfc_key": key, "corp_code": corp, "bgn_de": start, "pblntf_detail_ty": ty, "page_count": 30})
+        if found:
+            break
+    years: dict[int, dict] = {}
+    seen = set()
+    for f in sorted(found, key=lambda f: f.get("rcept_dt") or "", reverse=True):
+        m = re.search(r"\((\d{4})\.\d{2}\)", f.get("report_nm") or "")
+        y = int(m.group(1)) if m else None
+        if not y or y in seen:
+            continue
+        seen.add(y)
+        try:
+            vals = parse_audit(_audit_doc(key, f["rcept_no"]))
+        except SourceError:
+            continue
+        for k, (cur, prev) in vals.items():
+            if cur is not None:
+                years.setdefault(y, {}).setdefault(k, cur)
+            if prev is not None:
+                years.setdefault(y - 1, {}).setdefault(k, prev)
+        if len(seen) >= reports:
+            break
+    return [{"p": str(y), **years[y]} for y in sorted(years)][-6:]
 
 
 def quarterly(key: str, corp: str, years: int = 3) -> list[dict]:
@@ -334,10 +443,21 @@ def collect(conn, data_dir: Path, company: str) -> dict:
                 out["quarterly"] = r
         except SourceError as e:
             out["notes"].append(f"{'연간' if name == 'annual' else '분기'} 재무: {e}")
+    if not out["annual"]:   # 사업보고서가 없는 회사(비상장): 감사보고서 원문 표로
+        try:
+            out["annual"] = audit_annual(key, corp["code"])
+            if out["annual"]:
+                out["basis"] = "audit"
+                out["notes"] = [n for n in out["notes"] if not n.startswith(("연간 재무", "분기 재무"))]
+                out["notes"].append("사업보고서가 없는 회사라 감사보고서 재무제표로 그렸어요(분기·직원·배당은 없어요)")
+        except SourceError as e:
+            out["notes"].append(f"감사보고서 재무: {e}")
     last = int(out["annual"][-1]["p"]) if out["annual"] else date.today().year - 1
     for name, fn, label in (("employees", lambda: employees(key, corp["code"], last), "직원 현황"),
                             ("holders", lambda: holders(key, corp["code"], last), "최대주주"),
                             ("dividends", lambda: dividends(key, corp["code"], last), "배당")):
+        if out.get("basis") == "audit":   # 사업보고서에만 있는 자료
+            continue
         try:
             out[name] = fn()
         except SourceError as e:
