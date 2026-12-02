@@ -5,6 +5,21 @@
   let was = null;
   window.addEventListener("beforeprint", () => { was = root.dataset.theme || null; root.dataset.theme = "light"; });
   window.addEventListener("afterprint", () => { if (was) root.dataset.theme = was; was = null; });
+  // 「PDF로 저장」: 인쇄 화면(?print=1, 늘 밝게)을 보이지 않는 창에 열어 거기서 찍는다. 보던 화면·탭은 그대로(어두우면 어두운 채)
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-printframe]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    document.querySelectorAll("iframe.printframe").forEach((f) => f.remove());
+    const f = document.createElement("iframe");
+    f.className = "printframe"; f.title = "PDF로 저장"; f.setAttribute("aria-hidden", "true");
+    f.style.cssText = "position:fixed;left:-12000px;top:0;width:1100px;height:900px;border:0;";
+    f.addEventListener("load", () => {
+      try { f.contentWindow.addEventListener("afterprint", () => setTimeout(() => f.remove(), 500)); } catch (_) { /* 같은 앱 주소라 늘 된다 */ }
+    });
+    f.src = a.href;
+    document.body.append(f);
+  });
 })();
 (() => {
   // 초 → 「42초」「9분 25초」「1시간 3분」

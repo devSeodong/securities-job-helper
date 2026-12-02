@@ -18,7 +18,7 @@
     <span class="rdash__src">{% if s %}{{ s.year }}년 {{ "감사보고서" if f.basis == "audit" else "사업보고서" }} · DART{% if f.prices %} · 주가 금융위원회{% endif %}{% endif %}</span>
     {% if not print %}<span class="rdash__go">
       <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&full=1">자세히 보기</a>
-      <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&print=1" target="_blank" rel="noopener">PDF로 저장</a></span>{% endif %}
+      <a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}?tab=report&print=1" target="_blank" rel="noopener" data-printframe>PDF로 저장</a></span>{% endif %}
   </div>
   {% if d.one_line %}<p class="rdash__line">{{ d.one_line }}</p>{% endif %}
 

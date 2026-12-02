@@ -373,6 +373,10 @@ def test_print_page_is_always_light(client):
     assert 'data-theme="light"' in client.get("/settings?print=1").text
     js = (Path(ext.__file__).parents[1] / "static" / "app.js").read_text()
     assert "beforeprint" in js and "afterprint" in js
+    # 「PDF로 저장」은 보던 화면을 밝게 바꾸지 않게 보이지 않는 창(iframe)에 인쇄 화면을 열어 찍는다
+    assert "data-printframe" in js
+    tpl = (Path(ext.__file__).parents[1] / "templates" / "_company_report.html").read_text()
+    assert "print=1" in tpl and "data-printframe" in tpl
 
 
 def test_nav_theme_button_returns_to_page(client):
