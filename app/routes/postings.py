@@ -202,6 +202,20 @@ async def essay_save(request: Request, pid: int, qid: int):
     return RedirectResponse(f"/postings/{pid}/essays/{qid}", status_code=303)
 
 
+@router.post("/postings/{pid}/essays/{qid}/done")
+def essay_done(request: Request, pid: int, qid: int, on: str = Form(""), exp: list[str] = Form([]),
+               text: str | None = Form(None)):
+    """「이 문항 마무리했어요」 체크·풀기. 적고 저장 안 한 글은 먼저 새 버전으로 저장하고 그 버전으로 마무리."""
+    conn = request.app.state.db
+    try:
+        essays.keep_typed(conn, pid, qid, text, exp)
+        essays.set_done(conn, pid, qid, bool(on))
+    except KeyError:
+        return RedirectResponse(f"/postings/{pid}", status_code=303)
+    request.app.state.flash = "이 문항을 마무리로 체크했어요." if on else "마무리 체크를 풀었어요."
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#others", status_code=303)
+
+
 @router.get("/postings/{pid}/essays/{qid}/versions/{ver}")
 def essay_version(request: Request, pid: int, qid: int, ver: int):
     """「다시 불러오기」가 답 칸에 넣을 옛 버전 글. 저장하지 않는다."""

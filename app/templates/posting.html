@@ -84,7 +84,7 @@
   {% endif %}
 
   <section class="card">
-    <div class="card__head"><h2 class="card__title">자기소개서 문항</h2>
+    <div class="card__head"><h2 class="card__title">자기소개서 문항{% if p.essays %}{% set nd = p.essays|selectattr("progress.done")|list|length %} <span class="qdone-count{% if nd == p.essays|length %} is-all{% endif %}">마무리 {{ nd }}/{{ p.essays|length }}</span>{% endif %}</h2>
       {% if p.essays %}<span class="actions">
         {% if busy("plan:" ~ p.id) %}<span class="btn btn--weak btn--sm is-busy" data-job="{{ "plan:" ~ p.id }}" aria-busy="true"><span class="spinner spinner--dark"></span>경험 나누는 중</span>
         {% else %}<form method="post" action="/postings/{{ p.id }}/plan"><button class="btn btn--weak btn--sm" type="submit">AI로 문항별 경험 나누기</button></form>{% endif %}
@@ -95,6 +95,7 @@
       <li class="item"><span class="item__avatar">{{ q.no }}</span>
         <a class="item__body essay-link" href="/postings/{{ p.id }}/essays/{{ q.id }}"><span>{{ q.text }}</span>
           <small>{{ "{:,}자 이내".format(q.char_limit) if q.char_limit else "글자 수 제한 없음" }}{% if q.source == "paste" %} · 직접 넣은 문항{% endif %}</small></a>
+        {% if q.progress.done %}<b class="qstatus__done">✓ 마무리{% if q.progress.edited %} · 뒤에 고침{% endif %}</b>{% endif %}
         <span class="tag {{ 'tag--red' if q.progress.state == 'over' else 'tag--blue' if q.progress.state == 'draft' else 'tag--gray' }}">{{ q.progress.label }}</span>
         <a class="btn btn--weak btn--sm" href="/postings/{{ p.id }}/essays/{{ q.id }}">{{ "이어 쓰기" if q.progress.version else "쓰기" }}</a>
         <form method="post" action="/postings/{{ p.id }}/essays/{{ q.id }}/delete"><button class="btn btn--ghost btn--sm" type="submit">지우기</button></form></li>

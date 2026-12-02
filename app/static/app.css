@@ -312,13 +312,14 @@ a.btn { text-decoration: none; }
 .rv .steps li { font-size: 14px; color: var(--t-gray500); }
 .rv .steps li i { display: block; height: 4px; border-radius: 2px; background: var(--t-gray200); margin-bottom: 8px; }
 .rv .steps li strong { font-weight: 600; }
-.rv .steps li span { margin-left: 4px; color: var(--t-gray500); }
+.rv .steps li .steps__st { margin-left: 4px; color: var(--t-gray500); }
 .rv .steps li.is-done i,.rv .steps li.is-on i { background: var(--t-blue); }
 .rv .steps li.is-done,.rv .steps li.is-on { color: var(--t-gray900); }
-.rv .steps li.is-on span { color: var(--t-blue); }
+.rv .steps li.is-on .steps__st { color: var(--t-blue); }
 .panels { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 16px; margin-bottom: 20px; }
 .card.panel { padding: 20px; }
 .panels .card + .card, .arena .card + .card, .result .card + .card { margin-top: 0; }
+.arena > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }   /* 오른쪽 칸의 카드 사이도 다른 화면처럼 띄움 */
 .panel__title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; margin: 0 0 14px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--t-gray500); }
 .dot--gpt { background: var(--m-gpt); } .dot--claude { background: var(--m-claude); } .dot--gemini { background: var(--m-gemini); }
@@ -1595,3 +1596,39 @@ tr[data-href] { cursor: pointer; }
 .ans-restored { color: var(--t-blue); font-weight: 600; }
 .loaded { margin: 0 0 8px; padding: 10px 12px; border-left: 3px solid var(--t-blue); background: var(--t-blue-weak); font-size: 14px; color: var(--t-gray900); }
 .loaded .link { margin-left: 6px; }
+
+.fbpop textarea[name=note] { resize: none; overflow-y: auto; min-height: 80px; }
+.fbpop .actions { flex-shrink: 0; }
+
+
+/* 쓸 경험 전체 보기 모달: 위에 문항과 이 문항에서 중요한 것, 아래 찾기와 목록(목록만 스크롤) */
+.exp-modal { width: min(720px, 92vw); display: none; }
+.exp-modal[open] { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.exp-modal .card__head { margin: 0; }
+.exp-modal__q { border-top: 2px solid var(--t-gray900); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.exp-modal__label { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--t-gray500); display: flex; align-items: center; gap: 6px; }
+.exp-modal__text { margin: 0; font-size: 15px; line-height: 1.6; color: var(--t-gray900); }
+.exp-modal__keys { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.exp-modal__key { font-size: 15px; font-weight: 700; color: var(--t-blue); border-bottom: 2px solid var(--t-blue); padding-bottom: 1px; }
+.exp-modal__line { margin: 0; font-size: 14px; color: var(--t-gray700); }
+.exp-modal .exp-search { margin: 4px 0 0; }
+.exp-modal__list { overflow-y: auto; min-height: 120px; max-height: 50vh; margin: 0 -4px; padding: 0 4px; }
+.exp-modal__list .exp-pick__card { -webkit-line-clamp: 2; }
+
+/* 문항 마무리 체크(답안 작성 제목 줄)와 문항별 상태(다른 문항 목록·공고 화면·지원 현황) */
+.donebox { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--t-gray500); cursor: pointer; }
+.donebox i { width: 16px; height: 16px; border: 1.5px solid var(--t-gray400); border-radius: 4px; display: inline-grid; place-items: center; font-style: normal; font-size: 11px; }
+.donebox.is-on { color: var(--t-blue); }
+.donebox.is-on i { background: var(--t-blue); border-color: var(--t-blue); color: var(--t-on-accent); }
+.donebox.is-on i::before { content: "✓"; }
+.donebox__edited { font-size: 12px; color: var(--t-orange-ink); }
+.qdone-count { margin-left: 6px; font-size: 14px; font-weight: 600; color: var(--t-gray500); }
+.qdone-count.is-all { color: var(--t-blue); }
+.qstatus .item.is-now { background: var(--t-gray100); }
+.qstatus__side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; margin-left: 12px; font-size: 13px; }
+.qstatus__stage { color: var(--t-gray500); }
+.qstatus__done { color: var(--t-blue); font-weight: 700; font-size: 13px; flex-shrink: 0; }
+.qstatus__chars { color: var(--t-gray500); font-variant-numeric: tabular-nums; }
+.qstatus__chars.is-over { color: var(--t-orange-ink); font-weight: 600; }
+.appcard__done { display: block; margin-top: 2px; font-size: 12px; color: var(--t-blue); }
+.ans-title { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
