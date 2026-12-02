@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.notion import export as notion
@@ -261,5 +261,8 @@ def star(request: Request, exp_id: int, next: str = Form("")):
     conn = request.app.state.db
     conn.execute("UPDATE experiences SET star = 1 - star WHERE id = ?", (exp_id,))
     conn.commit()
+    if request.headers.get("X-SJH-Fetch"):   # 화면이 그 자리에서 바꾼다(다시 읽지 않음)
+        r = conn.execute("SELECT star FROM experiences WHERE id = ?", (exp_id,)).fetchone()
+        return JSONResponse({"star": bool(r and r["star"])})
     back = next if next.startswith("/experiences") else "/experiences"
     return RedirectResponse(back, status_code=303)

@@ -42,10 +42,14 @@ def test_star_pages(client):
     assert "★" in page and "⭐ 즐겨찾기" in page and "data-star" in page
     client.post("/experiences/7/star", data={"next": "/experiences#cards"})
     page = client.get("/experiences").text
-    assert 'data-filter="star"' in page and "⭐ 즐겨찾기 <b>1</b>" in page
+    assert 'data-filter="star"' in page and "⭐ 즐겨찾기 <b data-star-count>1</b>" in page
     assert db.execute("SELECT star FROM experiences WHERE id = 7").fetchone()[0] == 1
     client.post("/experiences/7/star", data={"next": "/experiences"})
     assert db.execute("SELECT star FROM experiences WHERE id = 7").fetchone()[0] == 0
+    # 화면이 그 자리에서 바꿀 때는 다시 읽을 화면 대신 켜졌는지만 돌려준다
+    h = {"X-SJH-Fetch": "1"}
+    assert client.post("/experiences/7/star", data={"next": "/experiences"}, headers=h).json() == {"star": True}
+    assert client.post(f"/resume/item/{iid}/star", headers=h).json() == {"star": False}
 
 
 def test_star_never_reaches_essay_recommendation():

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 
 from app.routes.pages import NAV, nav_page, templates
 from app.services.ledger import items as ledger_items
@@ -90,7 +90,9 @@ def delete(request: Request, item_id: int):
 def star(request: Request, item_id: int):
     """⭐ 켜고 끄기. 지원서·양식 칸이 모자라면 ⭐ 줄부터 넣는다."""
     try:
-        resume.toggle_star(request.app.state.db, item_id)
+        on = resume.toggle_star(request.app.state.db, item_id)
     except KeyError:
-        pass
+        on = False
+    if request.headers.get("X-SJH-Fetch"):   # 화면이 그 자리에서 바꾼다(다시 읽지 않음)
+        return JSONResponse({"star": on})
     return RedirectResponse(f"/resume#item-{item_id}", status_code=303)

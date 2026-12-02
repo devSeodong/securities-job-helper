@@ -315,6 +315,29 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-reload]");
   if (b) location.reload();
 });
+// ⭐ 즐겨찾기(form.starf): 화면을 다시 읽지 않고 그 자리에서 켜고 끈다(스크롤도 그대로)
+document.addEventListener("submit", async (e) => {
+  const f = e.target.closest("form.starf");
+  if (!f) return;
+  e.preventDefault();
+  const b = f.querySelector(".starb");
+  try {
+    const r = await fetch(f.action, { method: "POST", body: new FormData(f), headers: { "X-SJH-Fetch": "1" } });
+    if (!r.ok) throw new Error(r.status);
+    const on = !!(await r.json()).star;
+    b.classList.toggle("is-on", on);
+    b.textContent = on ? "★" : "☆";
+    b.setAttribute("aria-pressed", String(on));
+    b.title = on ? "즐겨찾기 풀기" : (b.dataset.offTitle || "즐겨찾기");
+    const row = f.closest("[data-q], tr, details");
+    if (row) {
+      row.toggleAttribute("data-star", on);
+      if (row.dataset.q !== undefined) row.dataset.q = (on ? "즐겨찾기 ⭐ " : "") + row.dataset.q.replace(/^즐겨찾기 ⭐ /, "");
+    }
+    const n = document.querySelectorAll("[data-star]").length;
+    document.querySelectorAll("[data-star-count]").forEach((c) => { c.textContent = n; c.closest("button").hidden = !n; });
+  } catch (_) { f.submit(); }   // 안 되면 예전처럼 보내서 다시 읽는다
+});
 // 표 줄(tr data-href) 어디를 눌러도 그 상세로. 줄 안의 링크·버튼·칸·글 고르기는 그대로
 document.addEventListener("click", (e) => {
   const r = e.target.closest("tr[data-href]");
