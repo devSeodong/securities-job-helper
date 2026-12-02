@@ -139,7 +139,11 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
            LEFT JOIN experiences e ON e.id = g.experience_id WHERE g.essay_question_id = ? ORDER BY g.id""", (qid,))]
     from app.services.postings.draft import gap_status, gaps_split
     gaps, gaps_done = gaps_split(conn, qid, gaps, current["version"] if current else 0)
-    return {"posting": dict(p), "q": q, "keywords": keywords, "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
+    from app.services.company import swot
+    sw = swot.find(conn, p["company"]) if p["company"] else None
+    swot_view = {"company": p["company"] or "", "sid": sw["id"] if sw else None, "has": bool(sw and sw.get("md")),
+                 "on": swot.wanted(q), "auto": q.get("use_swot") is None}
+    return {"posting": dict(p), "q": q, "keywords": keywords, "swot": swot_view, "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
             "gaps": gaps, "gaps_done": gaps_done, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
             "rules": (rl := rules.get_rules(conn, pid)),

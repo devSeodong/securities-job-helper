@@ -17,8 +17,9 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석(SWOT) 몇 줄, v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
-DRAFT_VERSION = "essay-draft-v6"   # v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+PLAN_VERSION = "essay-plan-v3"   # v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
+MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
+DRAFT_VERSION = "essay-draft-v7"   # v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -42,16 +43,18 @@ def _posting(conn, pid: int):
     return p, card_mod.load(conn, pid)
 
 
-def _posting_block(p, card: dict, conn=None) -> str:
+def _swot(conn, p, q) -> list[str]:
+    from app.services.company import swot
+    return swot.essay_lines(conn, p["company"], q)
+
+
+def _posting_block(p, card: dict) -> str:
     lines = [f"회사: {p['company'] or '미정'} / 공고: {p['title']} / 직무: {p['job_family'] or '미정'}"]
     for key, label in (("duties", "하는 일"), ("qualifications", "자격"), ("preferred", "우대"), ("keywords", "핵심 낱말")):
         if card.get(key):
             lines.append(f"{label}: " + ", ".join(card[key][:8]))
     if card.get("summary"):
         lines.append(f"요약: {card['summary']}")
-    if conn is not None:
-        from app.services.company import swot
-        lines += swot.essay_lines(conn, p["company"])
     return "\n".join(lines)
 
 
@@ -128,7 +131,7 @@ def plan(conn: sqlite3.Connection, pid: int, provider=None) -> dict[int, dict]:
     if todo:
         title = {e["id"]: e["title"] for e in exps}
         prompt = "\n".join([
-            PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card, conn), "", "답할 문항:",
+            PLAN_INSTRUCTIONS, "공고:", _posting_block(p, card), "", "답할 문항:",
             *[f"{q['no']}. {q['text']}" + (f" ({q['char_limit']}자)" if q["char_limit"] else "") for q in todo],
             "", "이미 정한 문항(바꾸지 않음):",
             *([f"{q['no']}. {q['text']} → " + ", ".join(f"E{i} {title[i]}" for i in fixed[q['id']]) for q in qs if q["id"] in fixed]
@@ -199,8 +202,8 @@ C. 고르지 않은 사실은 버린다. 카드에 있다고 다 쓰지 않는�
    이력서 정보는 장면을 이해하는 데 필요한 만큼만 한 번 짧게 쓴다(이력서에 이미 있는 정보다).
 
 글 쓰기 규칙
-1. 아래 「쓸 경험」「동생 답」「공고」에 있는 사실만 쓴다. 숫자·성과·역할·기간을 지어내거나 부풀리지 않는다.
-2. 문장마다 근거를 src 에 적는다. 경험 카드 칸은 E번호.칸(E3.action, E3.metrics, E3.result 등), 동생 답은 A번호, 공고 내용은 P.
+1. 아래 「쓸 경험」「동생 답」「공고」「회사 분석」에 있는 사실만 쓴다. 숫자·성과·역할·기간을 지어내거나 부풀리지 않는다.
+2. 문장마다 근거를 src 에 적는다. 경험 카드 칸은 E번호.칸(E3.action, E3.metrics, E3.result 등), 동생 답은 A번호, 공고 내용은 P, 회사 분석은 C.
 3. 장면에 꼭 필요한 사실이 자료에 없으면(예: 성과의 숫자, 그렇게 판단한 이유, 지원 동기의 계기), 문장 안 그 자리에 {{G1}} 처럼
    빈 자리를 두고 gaps 에 동생에게 물을 질문을 적는다. 질문 하나에 하나만, 동생이 바로 답할 수 있게 구체적으로.
    이미 「동생 답」에서 답한 것은 다시 묻지 않는다. 「모름」으로 답한 것은 그 내용 없이 쓴다.
@@ -215,6 +218,9 @@ C. 고르지 않은 사실은 버린다. 카드에 있다고 다 쓰지 않는�
 9. 소제목·제목은 sentences 가 아니라 title 에 한 줄로 적는다. 아래 「지원자가 정한 자소서 규칙」이 소제목을 쓰라고 하면
    반드시 title 을 채우고(모양도 그 규칙대로), 그런 규칙이 없으면 title 은 "".
 10. 「지원자가 정한 자소서 규칙」의 문체·모양·문단 규칙은 위 4·6·8·9보다 앞선다. 다만 1(사실만)은 늘 지킨다.
+11. 「지금 글」이 있으면 새로 쓰지 말고 그 글을 바탕으로 고쳐 쓴다. 지금 글의 point·구성·문단·장면·표현은 살리고,
+   ［빈 자리 N］는 「동생 답」으로 채우고(모름이면 그 내용 없이 문장을 다듬는다), 근거 없는 꾸밈말·나열만 고친다.
+   지금 글에 있는 사실은 지원자가 쓴 것이라 근거로 써도 된다(src 에 "T"). 지금 글에 없는 쓸 경험은 받쳐 주는 문장으로 더한다.
 JSON 하나만 답해:
 {"point": "이 문항에 대한 내 답 한 문장", "plan": [{"exp": "E3", "scene": "쓸 장면 한 줄"}],
  "title": "", "sentences": [{"text": "문장", "src": ["E3.action"], "br": false}],
@@ -223,7 +229,8 @@ JSON 하나만 답해:
 """
 
 
-def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], missed: list[str] | None = None) -> str:
+def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], missed: list[str] | None = None,
+                  current: str = "") -> str:
     exps = [conn.execute("SELECT * FROM experiences WHERE id = ?", (i,)).fetchone() for i in exp_ids]
     exp_lines = []
     for e in [e for e in exps if e]:
@@ -235,9 +242,10 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], misse
     lim = f"{q['char_limit']}자 이내(공백 포함)" if q["char_limit"] else "제한 없음(700자 안팎)"
     from app.services.postings import rules
     return "\n".join([
-        DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card, conn), "",
+        DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card), *_swot(conn, p, q), "",
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
+        *(["", "지금 글 (T, 이 글을 바탕으로 고쳐 써):", current[:MAX_CURRENT]] if current else []),
         *(["", f"앞서 쓴 초안에서 쓸 경험 {', '.join(missed)} 이(가) 빠졌어. 이 경험도 장면이나 받쳐 주는 문장으로 꼭 넣어 다시 써."]
           if missed else []),
     ])
@@ -282,13 +290,18 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
         tk = taken(conn, pid, qid)
         exp_ids = [i for i in pl["experience_ids"] if i not in tk]
     notes = _notes(conn, qid)
-    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes))
+    vs = essays.versions(conn, qid)
+    current = (vs[0]["text"] or "").strip() if vs else ""      # 다시 쓰기는 지금 글을 바탕으로
+    last = (vs[0]["notes"] or {}) if vs else {}
+    if vs and vs[0]["source"] == "ai" and not last.get("fit"):
+        current = last.get("base", "")      # 방금 AI 가 쓴 글 그대로면 그 초안의 바탕으로(누를 때마다 글이 떠돌지 않게, 같은 입력은 캐시)
+    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current))
     if not isinstance(data, dict):
         raise LLMError("AI 답을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.")
     missed = _missed(data, exp_ids)
     if missed:      # 쓸 경험이 빠진 초안이면 그 경험을 짚어 한 번만 다시
         again = complete_json(conn, provider, "essay_draft", DRAFT_VERSION,
-                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed]))
+                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current))
         if isinstance(again, dict) and again.get("sentences") and len(_missed(again, exp_ids)) < len(missed):
             data = again
         missed = _missed(data, exp_ids)
@@ -329,7 +342,7 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     if not body:
         raise LLMError("AI가 초안을 쓰지 못했어요. 잠시 뒤 다시 시도해 주세요.")
     notes_json = {"title": title, "point": str(data.get("point") or "").strip()[:200], "sentences": sentences, "gaps": list(gap_ids.values()), "experience_ids": exp_ids,
-                  "notes": [n["id"] for n in notes],
+                  "notes": [n["id"] for n in notes], "base": current,
                   "model": f"{provider.name}:{provider.model}"}
     ver, new = essays.save(conn, pid, qid, body, exp_ids, source="ai", notes=notes_json)
     names = {r[0]: r[1] for r in conn.execute("SELECT id, title FROM experiences")}

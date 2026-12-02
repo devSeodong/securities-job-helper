@@ -227,23 +227,26 @@ def test_draft_skips_experience_used_in_earlier_question(db, posting):
 
 
 def test_swot_reaches_draft_and_review_prompts(db, posting):
-    """회사 분석이 있으면 초안·빠른 검토·심사 프롬프트에 짧게 들어간다(없으면 안 들어감)."""
+    """문항마다 회사 분석을 켜면 분석 글 전체가 초안·빠른 검토·심사에 들어간다. 처음엔 지원 동기 같은 문항만 켜짐."""
     from app.services.company import swot
     from app.services.review import panel, quick
     pid, q2 = posting
-    llm = DraftLLM()
-    draft.write_draft(db, pid, q2, llm)
-    assert "회사 분석(SWOT" not in llm.prompts[-1]
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
     company = db.execute("SELECT company FROM postings WHERE id = ?", (pid,)).fetchone()[0]
     sid = swot.get_or_create(db, company)
-    item = lambda p: {"point": p, "detail": "근거 한 줄", "src": ["N1"]}
-    data = {"one_line": "", "S": [item("IB 최대 실적")], "W": [item("리테일 약세")], "O": [], "T": [],
-            "for_essay": [item("IB 확대 전략")], "check": []}
-    db.execute("UPDATE company_swot SET data_json = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), sid))
+    md = "# 가나증권 SWOT\n\n## 자소서 포인트\n- **IB 확대 전략** — 근거 한 줄 [N1](https://news.example/1)\n- 내가 고친 줄"
+    db.execute("UPDATE company_swot SET md = ? WHERE id = ?", (md, sid))
+    db.commit()
+    row = lambda qid: db.execute("SELECT * FROM essay_questions WHERE id = ?", (qid,)).fetchone()
+    assert swot.wanted(row(q1)) and not swot.wanted(row(q2))       # 1번은 지원 동기, 2번은 성과 문항
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm)
+    assert "회사 분석 (C" not in llm.prompts[-1]
+    db.execute("UPDATE essay_questions SET use_swot = 1 WHERE id = ?", (q2,))
     db.commit()
     draft.write_draft(db, pid, q2, llm)
     p = llm.prompts[-1]
-    assert "자소서 포인트: IB 확대 전략(근거 한 줄)" in p and "S 강점: IB 최대 실적" in p and "W 약점: 리테일 약세" in p
+    assert "회사 분석 (C" in p and "**IB 확대 전략** — 근거 한 줄 N1" in p and "내가 고친 줄" in p and "https://" not in p.split("회사 분석 (C")[1]
     ans = db.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()
     assert "IB 확대 전략" in quick.build_prompt(db, pid, q2, ans)
     assert "IB 확대 전략" in panel.shared_prefix(db, ans)
@@ -276,3 +279,33 @@ def test_checked_experience_left_out_is_asked_again(db, posting):
     db.commit()
     r = draft.write_draft(db, pid, q2, Stubborn(), exp_ids=[1, 2])
     assert r["missed"] == ["카페 아르바이트"]
+
+
+def test_redraft_builds_on_current_text(db, posting):
+    """글이 있으면 다시 쓰기는 지금 글을 바탕으로(처음엔 지금 글 없이)."""
+    pid, q2 = posting
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    assert "지금 글 (T" not in llm.prompts[-1]
+    essays.save(db, pid, q2, "제가 직접 고친 문장입니다. 스터디 장면도 넣었습니다.", [1])
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    p = llm.prompts[-1]
+    assert "지금 글 (T, 이 글을 바탕으로 고쳐 써):\n제가 직접 고친 문장입니다. 스터디 장면도 넣었습니다." in p
+    assert "새로 쓰지 말고 그 글을 바탕으로" in p
+
+
+def test_swot_toggle_page(client):
+    db = client.app.state.db
+    from tests.test_panel_review import _setup
+    from app.services.company import swot
+    pid, qid = _setup(db)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "회사 분석 참고" in page and "SWOT 만들기" in page
+    sid = swot.get_or_create(db, db.execute("SELECT company FROM postings WHERE id = ?", (pid,)).fetchone()[0])
+    db.execute("UPDATE company_swot SET md = '# 분석' WHERE id = ?", (sid,))
+    db.commit()
+    client.post(f"/postings/{pid}/essays/{qid}/swot", data={"on": "1"})
+    assert db.execute("SELECT use_swot FROM essay_questions WHERE id = ?", (qid,)).fetchone()[0] == 1
+    assert 'aria-checked="true"' in client.get(f"/postings/{pid}/essays/{qid}").text
+    client.post(f"/postings/{pid}/essays/{qid}/swot", data={"on": ""})
+    assert db.execute("SELECT use_swot FROM essay_questions WHERE id = ?", (qid,)).fetchone()[0] == 0

@@ -54,7 +54,7 @@ def build_prompt(conn, pid: int, qid: int, answer) -> str:
         if card.get(k):
             post.append(f"{label}: " + ", ".join(card[k][:6]))
     from app.services.company import swot
-    post += swot.essay_lines(conn, p["company"])
+    post += swot.essay_lines(conn, p["company"], q, limit=1500)   # 검토는 전송량을 지키려고 짧게
     from app.services.postings import rules
     head = [INSTRUCTIONS, *rules.reviewer_block(rules.get_rules(conn, pid)), "", "공고:", *post, "",
             f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",

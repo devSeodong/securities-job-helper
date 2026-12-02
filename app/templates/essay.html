@@ -135,6 +135,18 @@
     {% endif %}
   </section>
 
+  {% set sv = v.swot %}{% if sv.company %}
+  <section class="card swopt" id="swot">
+    <div class="card__head"><h2 class="card__title">회사 분석 참고 {{ tip("켜면 이 문항의 AI 초안·검토에 회사 분석 글 전체(직접 고친 내용 포함)를 넣어 사업·전략 사실로 지원 동기·포부를 구체적으로 이어요. 처음엔 지원 동기·포부·회사를 묻는 문항만 켜져 있어요.") }}</h2>
+      {% if sv.has %}<form method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/swot" data-nobusy>
+        <input type="hidden" name="on" value="{{ '' if sv.on else '1' }}">
+        <button class="switch{% if sv.on %} is-on{% endif %}" type="submit" role="switch" aria-checked="{{ 'true' if sv.on else 'false' }}"><i></i>{{ "켜짐" if sv.on else "꺼짐" }}</button></form>{% endif %}</div>
+    {% if sv.has %}<p class="muted small">{{ sv.company }} 분석{% if sv.auto %} · 문항을 보고 {{ "켰어요" if sv.on else "껐어요" }}{% endif %} · <a href="/companies/{{ sv.sid }}">분석 보기·고치기</a></p>
+    {% else %}<p class="muted small">{{ sv.company }} 분석이 아직 없어요.</p>
+    <form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ sv.company }}"><input type="hidden" name="refresh" value="1"><button class="btn btn--weak btn--sm" type="submit">SWOT 만들기 · AI 1번</button></form>{% endif %}
+  </section>
+  {% endif %}
+
   {% if v.versions %}
   <section class="card">
     <div class="card__head"><h2 class="card__title">버전 <span class="muted small">{{ v.versions|length }}개</span></h2></div>

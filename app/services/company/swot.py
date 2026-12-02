@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -299,32 +300,41 @@ def chips(sw: dict | None) -> dict | None:
             "at": sw.get("ai_at")}
 
 
-ESSAY_CHARS = 600   # 자소서 프롬프트에 넣는 회사 분석 길이(전송량을 지키려고 짧게)
+
+ESSAY_CHARS = 3500   # 자소서 프롬프트에 넣는 회사 분석 글 길이
+ASK_RE = re.compile(r"지원\S{0,3}\s*(동기|이유)|왜\s*(우리|당사)|입사\s*(후|하면)|포부|비전|당사|우리\s*회사|회사를|기업을|산업|업계|시장|선택한\s*이유|관심을\s*갖게")
 
 
-def essay_lines(conn: sqlite3.Connection, company: str | None) -> list[str]:
-    """자소서 초안·검토 프롬프트에 넣는 회사 분석 몇 줄. 분석이 없으면 []. AI 호출 없음.
-    약점·위협은 회사를 깎는 데 쓰지 말고 지원자가 기여할 곳으로만 쓰라고 함께 적는다."""
-    if not company:
+def wanted(question: dict) -> bool:
+    """문항마다 회사 분석을 넣을지. 동생이 정했으면 그대로, 아니면 지원 동기·포부·회사를 묻는 문항만."""
+    v = question["use_swot"] if "use_swot" in question.keys() else None
+    if v is not None:
+        return bool(v)
+    return bool(ASK_RE.search(question["text"] or ""))
+
+
+def _plain_md(md: str) -> str:
+    """링크 주소는 빼고 근거 번호만 남긴다(전송량)."""
+    md = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1", md or "")
+    return re.sub(r"\n{3,}", "\n\n", md).strip()
+
+
+def essay_lines(conn: sqlite3.Connection, company: str | None, question=None, limit: int = ESSAY_CHARS) -> list[str]:
+    """그 문항이 회사 분석을 켰으면 회사 분석 글 전체(동생이 고친 글 그대로, 링크 주소만 뺌)와 쓰는 법. 아니면 [].
+    AI 호출 없음."""
+    if not company or (question is not None and not wanted(question)):
         return []
     try:
         sw = find(conn, company)
     except sqlite3.Error:
         return []
-    if not sw or not sw.get("data"):
+    md = _plain_md((sw or {}).get("md") or "")
+    if not md:
         return []
-    d = sw["data"]
-    lines = ["회사 분석(SWOT, 참고용. 지원 동기·포부·직무 이해에 맞으면 한두 군데만 잇고, 약점·위협은 회사를 깎지 말고 기여할 곳으로만):"]
-    if fe := _items(d, "for_essay"):
-        lines.append("자소서 포인트: " + " / ".join(f"{x['point']}({x['detail'][:50]})" if x["detail"] else x["point"] for x in fe[:4]))
-    for k, name in KINDS:
-        pts = [x["point"] for x in _items(d, k)][:3]
-        if pts:
-            lines.append(f"{k} {name}: " + ", ".join(pts))
-    out, n = [], 0
-    for ln in lines:
-        if n + len(ln) > ESSAY_CHARS:
-            break
-        out.append(ln)
-        n += len(ln) + 1
-    return out if len(out) > 1 else []
+    if len(md) > limit:
+        md = md[:limit].rsplit("\n", 1)[0] + "\n(이하 생략)"
+    return ["", "회사 분석 (C, 지원자가 이 문항에 꼭 참고하라고 켠 자료):",
+            "- 지원 동기·포부·회사 이해는 아래 분석의 구체적인 사업·전략·최근 소식을 근거로 쓴다(근거는 src 에 \"C\"). "
+            "「업계 선두」「성장하는 회사」 같은 누구나 쓰는 말 대신 분석에 나온 이름·숫자·사업을 짚는다.",
+            "- 강점·기회는 내 경험이 기여할 곳과 잇고, 약점·위협은 회사를 깎지 말고 내가 보탤 수 있는 곳으로만 쓴다.",
+            "- 분석에 없는 회사 사실은 지어내지 않는다.", "<<<", md, ">>>"]
