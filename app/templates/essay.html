@@ -224,7 +224,7 @@
   <form class="fbpop" id="fbpop" method="post" data-keeps-typed action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback" hidden>
     <input type="hidden" name="quote"><input type="hidden" name="text">
     <q class="fbpop__quote"></q>
-    <textarea class="input textarea" name="note" rows="2" placeholder="이 구절을 어떻게 바꿀까요? 예: 숫자를 앞으로, 더 짧게, 이 문장은 빼기" required></textarea>
+    <textarea class="input textarea" name="note" rows="3" placeholder="이 구절을 어떻게 바꿀까요? 예: 숫자를 앞으로, 더 짧게, 이 문장은 빼기" required></textarea>
     <div class="actions"><button class="btn btn--primary btn--sm" type="submit">피드백 달기</button><button class="btn btn--white btn--sm" type="button" data-fbclose>취소</button></div>
   </form>
   <button class="btn btn--primary btn--sm fbbtn" id="fbbtn" type="button" hidden>피드백 달기</button>
@@ -333,14 +333,25 @@
   let quote = "", at = null;
   // 드래그를 끝낸 자리 바로 아래에 띄운다(화면 기준 fixed: 감싼 칸의 위치·스크롤과 상관없이 마우스 자리에).
   // 키보드로 고르면 답 칸 안 커서 줄 근처(칸 위쪽)에. 화면 밖으로 나가면 안쪽으로 당긴다
+  // 화면 크기는 스크롤바를 뺀 실제 보이는 곳(clientWidth·Height)으로 잰다. 창이 넘으면 위로 뒤집고, 그래도 안 되면 안쪽으로 당긴다
+  const view = () => ({w: document.documentElement.clientWidth, h: document.documentElement.clientHeight});
   const place = (el) => {
-    const r = ta.getBoundingClientRect();
+    const r = ta.getBoundingClientRect(), vw = view();
     const w = el.offsetWidth || 120, h = el.offsetHeight || 32;
     let x = at ? at.x - 20 : r.left + 16, y = at ? at.y + 14 : Math.max(r.top + 16, 16);
-    if (y + h > window.innerHeight - 8) y = (at ? at.y - h - 14 : window.innerHeight - h - 8);
-    el.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 16)) + "px";
-    el.style.top = Math.max(8, y) + "px";
+    if (y + h > vw.h - 8) y = at ? at.y - h - 14 : vw.h - h - 8;
+    el.style.left = Math.max(8, Math.min(x, vw.w - w - 8)) + "px";
+    el.style.top = Math.max(8, Math.min(y, vw.h - h - 8)) + "px";
   };
+  // 피드백 칸은 적는 만큼 늘어난다(가려지는 글 없이). 늘면 다시 화면 안으로
+  const note = pop.querySelector("textarea[name=note]");
+  const grow = () => {
+    note.style.height = "auto";
+    note.style.height = Math.min(note.scrollHeight + 2, Math.max(80, view().h * 0.4)) + "px";
+    if (!pop.hidden) place(pop);
+  };
+  note.addEventListener("input", grow);
+  window.addEventListener("resize", () => { if (!pop.hidden) place(pop); btn.hidden = true; });
   const check = (e) => {
     at = e && e.type === "mouseup" ? {x: e.clientX, y: e.clientY} : null;
     quote = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
@@ -357,7 +368,7 @@
     pop.quote.value = quote;
     pop.text.value = ta.value;
     pop.querySelector(".fbpop__quote").textContent = quote.length > 80 ? quote.slice(0, 80) + "…" : quote;
-    btn.hidden = true; pop.hidden = false; place(pop);
+    btn.hidden = true; pop.hidden = false; grow(); place(pop);
     pop.note.focus();
   });
   pop.querySelector("[data-fbclose]").addEventListener("click", () => { pop.hidden = true; });

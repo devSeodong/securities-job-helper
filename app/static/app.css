@@ -1593,6 +1593,9 @@ tr[data-href] { cursor: pointer; }
 .lt-make { display: flex; flex-wrap: wrap; gap: 6px; }
 .dpick__list { list-style: none; margin: 6px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .dpick__list small { margin-left: 4px; }
+.fbpop textarea[name=note] { resize: none; overflow-y: auto; min-height: 80px; }
+.fbpop .actions { flex-shrink: 0; }
+
 
 /* 쓸 경험 전체 보기 모달: 위에 문항과 이 문항에서 중요한 것, 아래 찾기와 목록(목록만 스크롤) */
 .exp-modal { width: min(720px, 92vw); display: none; }

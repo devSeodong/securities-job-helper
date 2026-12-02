@@ -392,6 +392,13 @@ def test_unchecked_then_saved_is_still_taken_out(db, posting):
     assert "- SSAFY 알고리즘 스터디" in p and "- 카페 아르바이트" not in p
 
 
+def test_feedback_popup_grows_and_stays_on_screen():
+    """피드백 칸은 적는 만큼 늘고, 창 크기는 스크롤바를 뺀 실제 보이는 곳으로 재서 화면 안에 둔다."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app/templates/essay.html").read_text(encoding="utf-8")
+    assert "document.documentElement.clientWidth" in src and 'note.addEventListener("input", grow)' in src
+    assert "window.innerWidth - w" not in src
+
 def test_plan_writes_question_focus_and_modal_shows_it(client):
     """경험 나누기 AI 1번이 문항마다 「이 문항에서 중요한 것」도 같이 적고, 쓸 경험 전체 보기 모달에 보인다."""
     db = client.app.state.db
