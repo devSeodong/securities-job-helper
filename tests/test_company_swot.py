@@ -216,3 +216,39 @@ def test_deep_page_button(client, monkeypatch):
     assert "심층 웹 서치" in client.get("/companies/1").text
     r = client.post("/companies/1/deep", follow_redirects=True)
     assert "W1" in r.text and "웹에서 읽은 자료" in r.text
+
+
+class RecentLLM(FakeSwotLLM):
+    name, model = "gpt", "fake"
+
+    def run(self, prompt):
+        from datetime import date, timedelta
+        self.prompts.append(prompt)
+        d = lambda n: (date.today() - timedelta(days=n)).isoformat()
+        return Reply(text=json.dumps({"summary": "IB 실적 기대와 야근 이야기", "words": ["IB 실적", "야근"], "items": [
+            {"kind": "기사", "source": "가나일보", "date": d(3), "say": "3분기 IB 수수료가 늘었어요.", "tone": "좋음", "url": "https://news.example/a"},
+            {"kind": "커뮤니티", "source": "블라인드", "date": d(10), "say": "야근이 많다는 반응이 많아요.", "tone": "나쁨", "url": "https://talk.example/b"},
+            {"kind": "기사", "source": "옛날일보", "date": d(90), "say": "오래된 기사", "url": "https://news.example/old"},
+            {"kind": "기사", "source": "주소없음", "date": d(1), "say": "주소 없는 글", "url": ""},
+            {"kind": "이상한", "source": "다라", "date": d(20), "say": "분류를 모르는 글", "tone": "??", "url": "https://x.example/c"}]},
+            ensure_ascii=False))
+
+
+def test_recent_30_days(client, monkeypatch):
+    """「최근 30일 소식」: 웹 검색 AI 가 찾은 기사·커뮤니티 반응을 최근 것부터 말풍선으로. 오래된 글·주소 없는 글은 버린다."""
+    from app.services.company import recent
+    monkeypatch.setattr(sources, "_get", fake_get)
+    llm = RecentLLM()
+    client.app.state.llm_provider = llm
+    client.post("/companies/open", data={"company": "가나증권"})
+    page = client.get("/companies/1").text
+    assert "최근 30일 소식" in page and "찾아 보기" in page
+    r = client.post("/companies/1/recent", follow_redirects=True)
+    assert "최근 30일" in llm.prompts[0] and "블라인드" in llm.prompts[0] and "개인 이름" in llm.prompts[0]
+    sw = swot.get(client.app.state.db, 1)
+    items = recent.view(sw)["items"]
+    assert [x["source"] for x in items] == ["가나일보", "블라인드", "다라"]          # 최근 것부터, 오래된·주소 없는 글 빠짐
+    assert items[2]["kind"] == "기사" and items[2]["tone"] == "보통"
+    assert "chat__bubble--up" in r.text and "chat__bubble--down" in r.text and "야근이 많다는 반응" in r.text
+    assert "다시 찾기" in r.text and "IB 실적" in r.text
+    assert sw["md"] == ""                                                       # SWOT 글과 따로

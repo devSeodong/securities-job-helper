@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services import jobs as bg, stories
-from app.services.company import sources, swot
+from app.services.company import recent, sources, swot
 
 router = APIRouter()
 BACK = "/companies"
@@ -61,7 +61,7 @@ def company_page(request: Request, sid: int, edit: int = 0):
     return templates.TemplateResponse(request, "company.html", {
         "nav": NAV, "page": page, "sw": sw, "links": swot.links(sw["company"]), "history": swot.history(conn, sid),
         "postings": posts, "edit": bool(edit), "stories": stories.all_stories(conn, sw["company"]), "others": others, "merged": swot.names_of(conn, sid),
-        "has_dart": bool(get_setting(conn, sources.DART_KEY)), "message": _flash(request)})
+        "has_dart": bool(get_setting(conn, sources.DART_KEY)), "recent": recent.view(sw), "message": _flash(request)})
 
 
 def _start(request: Request, sid: int, web: bool = False) -> None:
@@ -81,6 +81,15 @@ def _start(request: Request, sid: int, web: bool = False) -> None:
 def refresh(request: Request, sid: int):
     _start(request, sid)
     return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/{sid}/recent")
+def recent_news(request: Request, sid: int):
+    provider = getattr(request.app.state, "llm_provider", None)
+    bg.start_for(request, f"recent:{sid}", "AI가 웹에서 최근 30일 소식을 찾고 있어요",
+                 lambda conn: recent.find(conn, sid, provider),
+                 hint="기사·커뮤니티 반응을 찾아 읽어요. 보통 2~5분", short="최근 소식 찾는 중")
+    return RedirectResponse(f"{BACK}/{sid}#recent", status_code=303)
 
 
 @router.post(BACK + "/{sid}/deep")

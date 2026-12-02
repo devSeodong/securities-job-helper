@@ -23,6 +23,7 @@
 </nav>
 
 <div class="swgrid">
+  <div class="swmain">
   <section class="card swdoc">
     {% if edit %}
     <form method="post" action="/companies/{{ sw.id }}/md" class="memo">
@@ -36,6 +37,32 @@
     <p class="muted">아직 분석이 없어요. 위 「분석 만들기」를 누르면 최근 뉴스{% if has_dart %}·DART 공시·재무{% endif %}를 읽고 S·W·O·T 를 키워드로 정리해요.</p>
     {% endif %}
   </section>
+  <section class="swrecent" id="recent">
+    <header class="swrecent__head">
+      <h2 class="lsection__head">최근 30일 소식 {{ tip("AI가 웹을 직접 찾아 최근 한 달 기사·커뮤니티 반응을 한두 문장으로 모아요. 분석 글과 따로 두고, 다시 찾으면 새로 바꿔요. 회사 이름과 직무 이름만 보내요.") }}</h2>
+      {% if busy("recent:" ~ sw.id) %}<span class="btn btn--weak btn--sm is-busy" data-job="recent:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>찾는 중</span>
+      {% else %}<form method="post" action="/companies/{{ sw.id }}/recent" data-confirm="AI가 웹에서 최근 30일 기사·커뮤니티 반응을 찾아요. 2~5분 걸리고 구독 사용량을 더 써요." data-confirm-ok="찾기">
+        <button class="btn btn--weak btn--sm" type="submit">{{ "다시 찾기" if recent else "찾아 보기" }} · AI 1번</button></form>{% endif %}
+    </header>
+    {% if recent %}
+    <p class="swrecent__sum">{% if recent.summary %}{{ recent.summary }}{% endif %}{% for w in recent.words %}<span class="swrecent__word">{{ w }}</span>{% endfor %}<small class="muted"> · {{ recent.at|when }}에 찾음</small></p>
+    {% if recent["items"] %}
+    <ol class="chat">
+      {% for x in recent["items"] %}
+      <li class="chat__row{% if loop.index > 5 %} find-more{% endif %}"{% if loop.index > 5 %} hidden{% endif %}>
+        <span class="chat__who chat__who--{{ 'talk' if x.kind == '커뮤니티' else 'news' }}" title="{{ x.kind }}">{{ {'커뮤니티': '반응', '리포트': '분석'}.get(x.kind, x.kind) }}</span>
+        <div class="chat__bubble chat__bubble--{{ {'좋음': 'up', '나쁨': 'down'}.get(x.tone, 'mid') }}">
+          <p class="chat__say">{{ x.say }}</p>
+          <a class="chat__meta" href="{{ x.url }}" target="_blank" rel="noopener">{{ x.source or x.kind }} · {{ x.date[5:]|replace("-", ".") }} ↗</a>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% if recent["items"]|length > 5 %}<button class="link muted" type="button" onclick="this.previousElementSibling.querySelectorAll('.find-more').forEach(x => x.hidden = false); this.remove()">{{ recent["items"]|length - 5 }}개 더 보기</button>{% endif %}
+    {% else %}<p class="muted small">최근 30일 동안 찾은 이야기가 없어요.</p>{% endif %}
+    {% else %}<p class="muted small">요즘 이 회사가 어떤 이야기를 듣는지 기사와 커뮤니티 반응을 대화처럼 모아 보여 줘요.</p>{% endif %}
+  </section>
+  </div>
   <aside class="swside">
     {% if postings %}
     <section class="lsection">
