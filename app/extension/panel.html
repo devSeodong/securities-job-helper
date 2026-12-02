@@ -45,9 +45,10 @@
 
 <section class="pane" id="pane-save" hidden>
   <p class="msg">지금 보는 탭의 공고를 앱에 한 건 저장해요. 로그인해야 보이는 공고도 돼요. 「지원하기」 뒤 자소서 문항이 보이는 화면에서 누르면 새 공고 대신 저장한 공고에 문항을 더해요.</p>
-  <label class="field" id="save-pick" hidden><span>어느 공고의 지원서인가요?</span>
-    <select id="save-posting"><option value="">공고 고르기</option></select>
-  </label>
+  <div class="field" id="save-pick"><span>어디에 넣을까요?</span>
+    <input type="search" id="save-find" placeholder="저장한 공고 찾기 · 회사나 공고 이름">
+    <select id="save-posting"><option value="">앱이 알아서 · 공고면 새로 저장, 지원서면 맞는 공고에 문항</option></select>
+  </div>
   <button class="btn btn--primary" id="save">이 화면을 공고로 저장</button>
   <p class="msg" id="save-msg"></p>
   <h3 class="sites__title">공고 사이트 바로 가기</h3>

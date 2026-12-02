@@ -966,17 +966,37 @@ def test_saving_essay_screen_adds_questions_to_saved_posting(client, tmp_path, p
     j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields}, headers=H).json()
     assert j["ok"] is False and j["pick"] and db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
 
-    # 패널이 기억한 마지막 저장 공고로 더한다
-    j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields, "last": pid},
+    # 마지막 저장 공고라도 그 회사 이름이 이 화면에 없으면 짐작으로 붙이지 않는다(다른 회사 공고에 문항이 들어가지 않게)
+    db.execute("UPDATE postings SET company = '(주)가나증권' WHERE id = ?", (pid,))
+    db.commit()
+    j = client.post("/ext/posting", json={"url": "https://kt.recruiter.example/apply", "title": "다라그룹 채용",
+                                          "text": "다라서비스 신입 채용 지원하기", "fields": fields, "last": pid}, headers=H).json()
+    assert j["ok"] is False and j["pick"] and "새 공고로 저장" in j["msg"]
+    assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0] == 0
+
+    # 패널이 기억한 마지막 저장 공고로 더한다(화면에 그 회사 이름이 있을 때)
+    j = client.post("/ext/posting", json={"url": apply_url, "text": "가나 증권 자기소개서 작성", "fields": fields, "last": pid},
                     headers=H).json()
     assert j["ok"] and j["pid"] == pid and j["essays"] == 2 and "자소서 문항 2개" in j["msg"]
     assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0] == 2
 
     # 같은 지원 사이트는 이제 그 공고로 알아보고, 두 번 넣지 않는다
-    j = client.post("/ext/posting", json={"url": apply_url, "text": "자기소개서 작성", "fields": fields}, headers=H).json()
+    j = client.post("/ext/posting", json={"url": apply_url, "text": "가나증권 자기소개서 작성", "fields": fields}, headers=H).json()
     assert j["pid"] == pid and j["essays"] == 0 and "이미" in j["msg"]
     assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+
+    # 동생이 공고를 골랐는데 이 화면에 문항 칸이 없으면 새 공고를 만들지 않고 알린다
+    j = client.post("/ext/posting", json={"url": "https://kt.recruiter.example/notice/9", "text": "다라서비스 채용 " * 30,
+                                          "pid": pid}, headers=H).json()
+    assert j["ok"] is False and "문항 칸을 못 찾았어요" in j["msg"]
+    assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
+
+    # 동생이 「새 공고로 저장」을 고르면 칸이 있어도 공고로 저장한다
+    j = client.post("/ext/posting", json={"url": "https://kt.recruiter.example/notice/9", "title": "다라그룹 채용",
+                                          "text": "다라서비스 2026년 11월 신입 채용 IT 분야. 지원 자격 학사 이상. 마감 2026-12-06. " * 3,
+                                          "fields": fields, "pid": "new"}, headers=H).json()
+    assert j["ok"] and j["pid"] != pid and db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 2
 
 
 def test_same_company_and_title_merges_into_saved_posting(client, monkeypatch):
@@ -1054,3 +1074,15 @@ def test_fix_prompt_keeps_original_content():
     p = panel.fix_prompt("P", [{"n": 1, "quote": "q", "title": "t", "detail": "d"}], "", "새 사실")
     assert panel.KEEP_RULE in p and "원래 구절의 내용은 살린 채" in p
     assert "원래 구절을 손보는 것이지 새로 쓰는 게 아니다" in quick.INSTRUCTIONS
+
+
+def test_hidden_copy_textarea_is_not_an_essay(tmp_path, page):
+    """공고 화면의 주소 복사용 칸(화면 밖·투명)은 자소서 문항 칸으로 읽지 않는다. 진짜 문항 칸만 읽는다."""
+    html = """<html><body><h1>다라서비스 신입 채용</h1>
+    <textarea style="position:absolute;left:-9999px;top:0;width:200px;height:50px" aria-label="공유할 주소를 복사해 주세요">https://x</textarea>
+    <textarea style="opacity:0;width:200px;height:50px" aria-label="이 공고에 대해 하고 싶은 말을 적어 주세요"></textarea>
+    <label for="q1">지원 동기를 적어 주세요 (700자)</label><textarea id="q1" maxlength="700" style="width:400px;height:120px"></textarea>
+    </body></html>"""
+    fields = _open(page, tmp_path, html)
+    got = [f.label for f in web.fields_from(fields) if f.kind == "essay"]
+    assert got == ["지원 동기를 적어 주세요 (700자)"]

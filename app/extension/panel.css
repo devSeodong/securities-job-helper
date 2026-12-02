@@ -33,6 +33,9 @@ button { font: inherit; letter-spacing: inherit; cursor: pointer; }
 
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--g600); }
 select { padding: 9px 10px; border: 1px solid var(--line2); border-radius: 6px; font: inherit; background: var(--paper); color: var(--ink); }
+/* 「어디에 넣을까요?」 공고 찾기: 밑줄 하나짜리 찾기 칸(앱 목록 찾기와 같은 모양) */
+.field input[type=search] { padding: 6px 2px; border: 0; border-bottom: 1px solid var(--line2); border-radius: 0; font: inherit; background: transparent; color: var(--ink); }
+.field input[type=search]:focus { outline: none; border-bottom-color: var(--blue); }
 select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 
 .btn { width: 100%; border: 1px solid transparent; padding: 10px 12px; border-radius: 6px; font-weight: 700; }

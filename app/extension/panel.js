@@ -32,6 +32,7 @@ async function hello() {
     const pick = $("save-posting"), keep2 = pick.value;
     sel.length = 1;
     pick.length = 1;
+    pick.add(new Option("새 공고로 저장", "new"));
     for (const p of j.postings) {
       const text = p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : "");
       sel.add(new Option(text, p.id));
@@ -423,6 +424,27 @@ addSites("sites", SITES);
 addSites("story-sites", STORY_SITES);
 
 // ---------------------------------------------------------------- 공고 저장
+// 「어디에 넣을까요?」 찾기: 저장한 공고가 많아도 회사·공고 이름 낱말로 좁힌다(띄어 쓴 낱말 모두)
+function find_posting() {
+  const words = $("save-find").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const sel = $("save-posting");
+  let first = null;
+  for (const o of sel.options) {
+    if (!o.value || o.value === "new") { o.hidden = false; continue; }
+    o.hidden = !words.every((w) => o.text.toLowerCase().includes(w));
+    if (!o.hidden && !first) first = o;
+  }
+  const cur = sel.selectedOptions[0];
+  if (words.length && first && (!cur || cur.hidden || !/^\d+$/.test(cur.value))) sel.value = first.value;
+  save_label();
+}
+function save_label() {
+  const v = $("save-posting").value;
+  $("save").textContent = /^\d+$/.test(v) ? "이 화면의 자소서 문항을 이 공고에 더하기" : "이 화면을 공고로 저장";
+}
+$("save-find").addEventListener("input", find_posting);
+$("save-posting").addEventListener("change", save_label);
+
 async function save() {
   const out = $("save-msg");
   $("save").disabled = true;
@@ -449,15 +471,12 @@ async function save() {
       await inject();
       for (const fr of await call_all("scan", "s")) fields.push(...(fr.result || []));
     } catch (e) { fields = []; }
-    const picked = $("save-pick").hidden ? null : Number($("save-posting").value) || null;
+    const pv = $("save-posting").value;
+    const picked = pv === "new" ? "new" : Number(pv) || null;
     const last = (await chrome.storage.local.get("last_pid")).last_pid || null;
     const j = await api("/ext/posting", { url: st.url, title, text, images, fields, pid: picked, last });
-    if (j.pick) {   // 어느 공고의 지원서인지 모름: 고르게 하고 다시 누르게
-      $("save-pick").hidden = false;
-      out.textContent = j.msg;
-      return;
-    }
-    $("save-pick").hidden = true;
+    // 고른 공고는 이번 한 번만. 다음 화면에서 남아 있다가 엉뚱한 공고에 들어가지 않게 「앱이 알아서」로 돌린다
+    $("save-posting").value = ""; $("save-find").value = ""; find_posting(); save_label();
     if (j.pid) {
       await chrome.storage.local.set({ last_pid: j.pid });   // 다른 사이트(지원 사이트)에서 문항을 더할 때 이 공고로
       if (!j.essays) remember_pid(j.pid);
@@ -470,6 +489,8 @@ async function save() {
     hello();
   } catch (e) {
     out.textContent = /Cannot access|cannot be scripted/i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 공고 탭에서 눌러 주세요." : e.message;
+    // 어느 공고인지 모르거나 고른 공고에 넣을 문항이 없으면 「어디에 넣을까요?」에서 고르게 한다
+    if (/공고를 고르거나|문항 칸을 못 찾았어요/.test(String(e.message))) $("save-find").focus();
   } finally { $("save").disabled = false; }
 }
 
