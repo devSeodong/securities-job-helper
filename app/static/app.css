@@ -1492,9 +1492,9 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rchg.up { color: var(--t-blue); }
 .rchg.down { color: var(--t-orange-ink); }
 /* 카드 높이가 달라도 빈칸이 안 남게: 4px 줄 + 카드마다 줄 수(rchart.js pack) */
-.rdash .rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; grid-auto-flow: row dense; gap: 0 16px; align-items: start; }
+.rdash .rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; gap: 0 16px; align-items: start; }
 .rdash .rgrid > .rcard { margin-bottom: 16px; }
-@media (max-width: 1100px) { .rdash .rgrid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .rdash .rgrid { grid-template-columns: 1fr; grid-auto-rows: auto; } }
 .rcard { background: var(--t-white); border: 1px solid var(--t-line); border-radius: var(--t-radius); padding: 16px 18px 12px; min-width: 0; break-inside: avoid; }
 .rcard--wide { grid-column: 1 / -1; }
 .rcard__t { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; font-size: 15px; font-weight: 700; color: var(--t-gray900); }
@@ -1580,7 +1580,7 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   .side, .back, .pagehead__actions, .swtabs, .swlinks, .swside, .toast, .rdash__go, .rnews__head .segtabs, [data-rmode], [data-rspan], [data-prange], .progress, .tip { display: none !important; }
   .swgrid { display: block; }
   .rdash .rgrid { grid-template-columns: 1fr 1fr; grid-auto-rows: auto; gap: 16px; }
-  .rdash .rgrid > .rcard { grid-row-end: auto !important; margin-bottom: 0; }
+  .rdash .rgrid > .rcard { grid-row: auto !important; grid-column: auto !important; min-height: 0 !important; margin-bottom: 0; }
   .rcard, .rkeys, .rnews { break-inside: avoid; }
   .rtip { display: none !important; }
   .rnews__i[hidden] { display: grid !important; }

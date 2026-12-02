@@ -227,14 +227,28 @@
     pack();
   }
 
-  // 두 줄 격자에서 카드 높이만큼 4px 줄을 차지하게 해 빈칸 없이 쌓는다(인쇄 땐 CSS 가 끔)
+  // 두 줄 격자: 카드마다 낮은 쪽 줄에 차례로 놓고(4px 칸 단위), 끝에 짧은 쪽 마지막 카드를 늘려 두 줄 바닥을 맞춘다.
+  // 넓은 카드(주가·비교)는 격자 밖이라 중간에 빈칸이 생기지 않는다. 한 줄 화면·인쇄는 CSS 대로
   function pack() {
     const g = root.querySelector(".rgrid");
     if (!g) return;
-    g.querySelectorAll(":scope > .rcard").forEach((c) => {
-      c.style.gridRowEnd = "";
-      c.style.gridRowEnd = "span " + Math.ceil((c.getBoundingClientRect().height + 16) / 4);
+    const cards = [...g.querySelectorAll(":scope > .rcard")];
+    cards.forEach((c) => { c.style.gridRow = c.style.gridColumn = c.style.minHeight = ""; });
+    const cols = getComputedStyle(g).gridTemplateColumns.split(" ").length;
+    if (cols < 2 || root.hasAttribute("data-print")) return;
+    const bottom = [0, 0], last = [null, null];
+    cards.forEach((c) => {
+      const k = bottom[0] <= bottom[1] ? 0 : 1, n = Math.ceil((c.getBoundingClientRect().height + 16) / 4);
+      c.style.gridColumn = String(k + 1);
+      c.style.gridRow = `${bottom[k] + 1} / span ${n}`;
+      bottom[k] += n; last[k] = [c, bottom[k] - n, n];
     });
+    const lo = bottom[0] < bottom[1] ? 0 : 1, diff = bottom[1 - lo] - bottom[lo];
+    if (diff > 0 && last[lo]) {
+      const [c, start, n] = last[lo];
+      c.style.gridRow = `${start + 1} / span ${n + diff}`;
+      c.style.minHeight = (n + diff) * 4 - 16 + "px";
+    }
   }
 
   function drawPrice() {
