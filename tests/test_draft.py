@@ -417,3 +417,10 @@ def test_plan_writes_question_focus_and_modal_shows_it(client):
     page = client.get(f"/postings/{pid}/essays/{q2}").text
     assert 'id="exp-all"' in page and "경험 7개 전체 보기" in page and "더 보기" not in page.split('id="exp-pick"')[1].split("</dialog>")[0]
     assert '<span class="exp-modal__key">숫자로 성과</span>' in page and "분석이 바꾼 것을 숫자로" in page
+
+def test_feedback_form_does_not_trigger_leave_warning():
+    """피드백 달기는 적은 글을 같이 보내 먼저 저장하므로 「사이트에서 나가시겠습니까?」를 띄우지 않는다."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app/templates/essay.html").read_text(encoding="utf-8")
+    assert 'id="fbpop" method="post" data-keeps-typed' in src
+    assert '"keepsTyped" in e.target.dataset' in src

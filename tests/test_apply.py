@@ -1035,3 +1035,22 @@ def test_period_halves_without_slash():
     assert resume.key_by_label("재학기간 종료", "고등학교") == "r.고등학교.1.졸업일"
     assert resume.key_by_label("근무기간 종료", "경력사항") == "r.직장경력.1.퇴사일"
     assert resume.key_by_label("졸업 연도", "대학교") == "r.대학교.1.졸업일"
+
+
+def test_review_live_side_cards_have_gap_and_plain_step_names():
+    """모의 심사 실시간 화면: 오른쪽 칸 카드 사이를 띄우고, 단계 이름은 「각자 읽기」로 쉽게(설명은 ?)."""
+    from pathlib import Path
+    from app.services.review import panel
+    root = Path(__file__).resolve().parents[1]
+    assert ".arena > div { display: flex; flex-direction: column; gap: 20px;" in (root / "app/static/app.css").read_text(encoding="utf-8")
+    html = (root / "app/templates/review_live.html").read_text(encoding="utf-8")
+    assert "혼자 심사" not in html and "rounds.items()" in html
+    assert panel.ROUND_LABEL[1] == "각자 읽기" and set(panel.ROUND_TIP) == set(panel.ROUND_LABEL)
+
+
+def test_fix_prompt_keeps_original_content():
+    """고친 문장은 원래 구절을 살려 짚은 곳만 고친다. 새로 알려 준 사실도 원래 구절을 갈아 끼우지 않는다."""
+    from app.services.review import panel, quick
+    p = panel.fix_prompt("P", [{"n": 1, "quote": "q", "title": "t", "detail": "d"}], "", "새 사실")
+    assert panel.KEEP_RULE in p and "원래 구절의 내용은 살린 채" in p
+    assert "원래 구절을 손보는 것이지 새로 쓰는 게 아니다" in quick.INSTRUCTIONS
