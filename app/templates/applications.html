@@ -31,6 +31,7 @@
       <span class="appcard__body">
         <span class="appcard__company">{{ p.company }}</span>
         <strong class="appcard__title">{{ p.title }}</strong>
+        {% if p.done %}<small class="appcard__done">{{ p.done }}</small>{% endif %}
       </span>
       <span class="appcard__foot"><span>{{ p.next }}</span><b class="is-{{ p.right_tone }}">{{ p.right }}</b></span>
     </a>

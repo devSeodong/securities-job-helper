@@ -135,3 +135,30 @@ def test_editor_folds_long_lists(client):
     assert 'id="exp-search"' in page and 'id="exp-all"' in page and "개 전체 보기" in page
     assert page.count('class="is-more" hidden') >= 9
     assert "이전 버전" in page and page.count('ver-row is-more') >= 2
+
+
+def test_mark_question_done_and_see_it_everywhere(client):
+    """「이 문항 마무리했어요」: 적던 글은 먼저 저장, 다른 문항 목록·공고 화면·지원 현황에 마무리 수가 보이고 뒤에 고치면 표시."""
+    from app.services.postings import essays
+    from tests.test_panel_review import _setup
+    db = client.app.state.db
+    pid, qid = _setup(db)
+    total = db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0]
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "이 문항 마무리했어요" in page and f"마무리 0/{total}" in page and "지금 문항" in page
+    r = client.post(f"/postings/{pid}/essays/{qid}/done", data={"on": "1", "text": "적고 저장 안 한 글", "exp": ["1"]},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    g = essays.progress(db, qid, None)
+    assert g["done"] and not g["edited"] and g["version"] == 2           # 적던 글이 2번째 버전으로 저장되고 그 버전으로 마무리
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert f"마무리 1/{total}" in page and "✓ 마무리" in page and 'aria-checked="true"' in page
+    assert "이 문항은 마무리했어요" in page                                # 지금 할 일도 마무리
+    essays.save(db, pid, qid, "마무리 뒤 고친 글", [1])
+    assert essays.progress(db, qid, None)["edited"]
+    assert "마무리 뒤 고침" in client.get(f"/postings/{pid}/essays/{qid}").text
+    assert f"마무리 1/{total}" in client.get(f"/postings/{pid}").text
+    db.execute("UPDATE postings SET status = 'writing' WHERE id = ?", (pid,)); db.commit()
+    assert f"마무리 1/{total}" in client.get("/applications").text
+    client.post(f"/postings/{pid}/essays/{qid}/done", data={"on": ""})
+    assert not essays.progress(db, qid, None)["done"]

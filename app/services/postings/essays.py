@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import datetime
 
 from app.services.postings import rules
 
@@ -133,7 +134,9 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     # 보이는 순서만: 체크 → 추천 → ⭐ → 나머지. ⭐ 는 추천(suggest)·AI 나누기·초안엔 섞지 않는다
     exps.sort(key=lambda e: (bool(e["used_in"]), not e["linked"], not e["suggested"], not e["star"], e["id"]))
     others = [dict(r) for r in conn.execute(
-        "SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
+        "SELECT id, no, text, char_limit FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
+    for o in others:                     # 문항마다 얼마나 됐나(지금 문항도 같이 보여 몇 개 중 몇 개 끝났는지)
+        o["progress"] = progress(conn, o["id"], o["char_limit"])
     gaps = [dict(r) for r in conn.execute(
         """SELECT g.*, qq.id AS question_id, qq.status AS q_status, e.title AS exp_title FROM essay_gaps g
            LEFT JOIN questions qq ON qq.origin = 'essay' AND qq.origin_id = g.id
@@ -158,15 +161,37 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
 
 
 def progress(conn: sqlite3.Connection, qid: int, limit: int | None) -> dict:
+    """문항 하나가 얼마나 됐나(AI 없음): 글자 수·단계·마무리. 공고 화면·편집기 다른 문항·지원 현황이 같이 쓴다."""
     r = conn.execute("SELECT version, char_count FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC LIMIT 1",
                      (qid,)).fetchone()
+    q = conn.execute("SELECT done_at, done_version FROM essay_questions WHERE id = ?", (qid,)).fetchone()
+    done = bool(q and q["done_at"])
     if not r:
-        return {"state": "empty", "label": "아직 안 씀"}
+        return {"state": "empty", "label": "아직 안 씀", "stage": "쓰기 전", "done": done, "edited": False, "chars": 0, "limit": limit}
     n = r["char_count"]
+    modes = {m for (m,) in conn.execute("""SELECT DISTINCT r.mode FROM reviews r JOIN essay_answers a ON a.id = r.essay_answer_id
+                                           WHERE a.essay_question_id = ? AND r.status = 'done'""", (qid,))}
+    stage = "심사 받음" if "panel15" in modes else "검토 받음" if "quick" in modes else "쓰는 중"
+    out = {"version": r["version"], "chars": n, "limit": limit, "stage": stage, "done": done,
+           "edited": done and (q["done_version"] or 0) < r["version"]}     # 마무리한 뒤에 고쳐 저장함
     if limit and n > limit:
-        return {"state": "over", "label": f"{n:,}자 · {n - limit:,}자 넘음", "version": r["version"]}
-    return {"state": "draft", "label": f"{n:,}자" + (f" / {limit:,}자" if limit else "") + f" · {r['version']}번째 버전",
-            "version": r["version"]}
+        return {**out, "state": "over", "label": f"{n:,}자 · {n - limit:,}자 넘음"}
+    return {**out, "state": "draft", "label": f"{n:,}자" + (f" / {limit:,}자" if limit else "") + f" · {r['version']}번째 버전"}
+
+
+def set_done(conn: sqlite3.Connection, pid: int, qid: int, on: bool) -> None:
+    """「이 문항 마무리했어요」 체크·풀기. 체크할 때의 최신 버전을 남긴다."""
+    _question(conn, pid, qid)
+    v = conn.execute("SELECT MAX(version) FROM essay_answers WHERE essay_question_id = ?", (qid,)).fetchone()[0]
+    conn.execute("UPDATE essay_questions SET done_at = ?, done_version = ? WHERE id = ?",
+                 (datetime.now().isoformat(timespec="seconds") if on else None, v if on else None, qid))
+    conn.commit()
+
+
+def done_count(conn: sqlite3.Connection, pid: int) -> tuple[int, int]:
+    """공고의 문항 중 마무리한 수와 전체 수."""
+    r = conn.execute("SELECT COUNT(done_at), COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()
+    return r[0], r[1]
 
 
 def preview(conn: sqlite3.Connection, pid: int) -> dict | None:
@@ -262,8 +287,14 @@ def flow(v: dict, limit: int | None = None) -> dict:
     else:
         step = 3
 
+    done = bool(v["q"].get("done_at"))
+    if done and cur:
+        step = len(STEPS)                # 「마무리했어요」를 체크하면 막대가 끝까지
+
     # 지금 먼저 할 것 하나: (말, 버튼, 주소, 방식, 일 key)
-    if not cur:
+    if done and cur:
+        act = ("이 문항은 마무리했어요. 다른 문항과 함께 한 번에 훑어보세요.", "전체 미리보기", f"/postings/{pid}/preview", "link", "")
+    elif not cur:
         act = ("경험을 체크하고 AI 초안을 받거나, 직접 써서 저장해 보세요.", "AI 초안 쓰기", f"{base}/draft", "submit", f"draft:{jk}")
     elif gs.get("open"):
         act = (f"답이 필요한 질문이 {gs['open']}개 있어요. 아는 만큼 답하면 글에 채울 수 있어요.",
