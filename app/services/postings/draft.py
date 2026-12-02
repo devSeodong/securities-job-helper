@@ -19,7 +19,7 @@ from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
-DRAFT_VERSION = "essay-draft-v9"   # v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+DRAFT_VERSION = "essay-draft-v10"   # v10: 기업 분석(R), v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -44,8 +44,9 @@ def _posting(conn, pid: int):
 
 
 def _swot(conn, p, q) -> list[str]:
-    from app.services.company import swot
-    return swot.essay_lines(conn, p["company"], q)
+    """켠 문항이면 회사 분석(SWOT, C)과 기업 분석(R)."""
+    from app.services.company import report, swot
+    return swot.essay_lines(conn, p["company"], q) + report.essay_lines(conn, p["company"], q)
 
 
 def _posting_block(p, card: dict) -> str:
@@ -207,7 +208,7 @@ C. 고르지 않은 사실은 버린다. 카드에 있다고 다 쓰지 않는�
 
 글 쓰기 규칙
 1. 아래 「쓸 경험」「동생 답」「공고」「회사 분석」에 있는 사실만 쓴다. 숫자·성과·역할·기간을 지어내거나 부풀리지 않는다.
-2. 문장마다 근거를 src 에 적는다. 경험 카드 칸은 E번호.칸(E3.action, E3.metrics, E3.result 등), 동생 답은 A번호, 공고 내용은 P, 회사 분석은 C.
+2. 문장마다 근거를 src 에 적는다. 경험 카드 칸은 E번호.칸(E3.action, E3.metrics, E3.result 등), 동생 답은 A번호, 공고 내용은 P, 회사 분석은 C, 기업 분석은 R.
 3. 장면에 꼭 필요한 사실이 자료에 없으면(예: 성과의 숫자, 그렇게 판단한 이유, 지원 동기의 계기), 문장 안 그 자리에 {{G1}} 처럼
    빈 자리를 두고 gaps 에 동생에게 물을 질문을 적는다. 질문 하나에 하나만, 동생이 바로 답할 수 있게 구체적으로.
    이미 「동생 답」에서 답한 것은 다시 묻지 않는다. 「모름」으로 답한 것은 그 내용 없이 쓴다.

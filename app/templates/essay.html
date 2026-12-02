@@ -119,6 +119,29 @@
 
   <div>
 {% include "_essay_review.html" %}
+  {% set rv = v.report %}{% if rv.company %}
+  <section class="card swopt" id="report">
+    <div class="card__head"><h2 class="card__title">기업 분석 참고 {{ tip("켜면 이 문항의 AI 초안·검토에 기업 분석의 실적 숫자·사업 구조·최근 딜·키워드를 넣어요. 처음엔 지원 동기·포부·회사를 묻는 문항만 켜져 있어요.") }}</h2>
+      {% if rv.has %}<button class="switch{% if rv.on %} is-on{% endif %}" type="submit" form="reportf" role="switch" aria-checked="{{ 'true' if rv.on else 'false' }}"><i></i>{{ "켜짐" if rv.on else "꺼짐" }}</button>{% endif %}</div>
+    {% if rv.has %}{% set d = rv.d %}
+    <details class="rsum">
+      <summary>{{ rv.company }} 한눈에{% if rv.auto %} · 문항을 보고 {{ "켰어요" if rv.on else "껐어요" }}{% endif %}</summary>
+      {% if d.one_line %}<p class="rsum__line">{{ d.one_line }}</p>{% endif %}
+      {% if d.sum %}{% set s = d.sum %}
+      <dl class="rsum__nums">
+        <div><dt>매출 {{ s.year }}</dt><dd>{{ s.sales|won }}{% if s.sales_chg is not none %} <small class="{{ 'up' if s.sales_chg >= 0 else 'down' }}">{{ "%+.1f"|format(s.sales_chg) }}%</small>{% endif %}</dd></div>
+        <div><dt>영업이익률</dt><dd>{{ s.margin if s.margin is not none else "-" }}%</dd></div>
+        <div><dt>ROE</dt><dd>{{ s.roe if s.roe is not none else "-" }}%</dd></div>
+        {% if s.head %}<div><dt>직원</dt><dd>{{ "{:,}".format(s.head) }}명</dd></div>{% endif %}
+      </dl>{% endif %}
+      {% for name, xs in d.groups[:3] %}<p class="rsum__grp"><b>{{ name }}</b> {% for x in xs %}<span class="kw" title="{{ x.detail }}">{{ x.point }}</span>{% endfor %}</p>{% endfor %}
+      <a class="link small" href="/companies/{{ rv.sid }}">기업 분석 전체 보기</a>
+    </details>
+    {% else %}<p class="muted small">{{ rv.company }} 기업 분석이 아직 없어요.</p>
+    <form method="post" action="/companies/open" data-nobusy><input type="hidden" name="company" value="{{ rv.company }}"><input type="hidden" name="report" value="1">
+      <button class="btn btn--weak btn--sm" type="submit">기업 분석 만들기 · AI 1번</button></form>{% endif %}
+  </section>
+  {% endif %}
   {% set sv = v.swot %}{% if sv.company %}
   <section class="card swopt" id="swot">
     <div class="card__head"><h2 class="card__title">회사 분석 참고 {{ tip("켜면 이 문항의 AI 초안·검토에 회사 분석 글 전체(직접 고친 내용 포함)를 넣어 사업·전략 사실로 지원 동기·포부를 구체적으로 이어요. 처음엔 지원 동기·포부·회사를 묻는 문항만 켜져 있어요.") }}</h2>
@@ -172,6 +195,7 @@
   {% endif %}
   </div>
 </form>
+{% if v.report.company %}<form id="reportf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/report" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.report.on else '1' }}"></form>{% endif %}
 {% if v.swot.company %}<form id="swotf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/swot" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.swot.on else '1' }}"></form>
 <form id="swotmk" method="post" action="/companies/open" hidden><input type="hidden" name="company" value="{{ v.swot.company }}"><input type="hidden" name="refresh" value="1"></form>{% endif %}
   {% for f in v.feedback %}<form id="fbdel-{{ f.id }}" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/feedback/{{ f.id }}/delete" data-nobusy hidden></form>{% endfor %}

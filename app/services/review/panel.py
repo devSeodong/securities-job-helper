@@ -125,8 +125,9 @@ def shared_prefix(conn, answer) -> str:
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):
             head.append(f"{label}: " + ", ".join(card[k][:6]))
-    from app.services.company import swot
+    from app.services.company import report, swot
     head += swot.essay_lines(conn, p["company"], q, limit=1500)   # 검토는 전송량을 지키려고 짧게
+    head += report.essay_lines(conn, p["company"], q, limit=800)
     head += ["", f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",
              "답:", answer["text"], "", "경험 카드:"]
     cards = _cards(conn, answer)

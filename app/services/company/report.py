@@ -16,11 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from app.services.company import sources, swot
+from app.services.company import fin as finmod, sources, swot
 from app.services.llm import client
 
-VERSION = "report-1"
-WEB_VERSION = "report-web-1"
+VERSION = "report-2"
+WEB_VERSION = "report-web-2"
 DEAL_DAYS = 365
 FIN_RE = re.compile(r"증권|투자|자산운용|운용|캐피탈|금융|은행|보험|카드|저축|신탁|선물|저축은행")
 
@@ -44,6 +44,7 @@ PROMPT = """취업 준비생이 「{company}」에 지원하려고 해요. 증�
 - peers: 비교할 경쟁사 이름 2~5개.
 - interview: 이 회사·직무 면접에서 나올 만한 회사·업계 질문 3~5개와 답할 때 짚을 포인트(point, 50자 안).
 - check: 자료만으로는 알 수 없어 직접 확인하면 좋은 것 1~3개.
+- news_sum: 뉴스 N번·자본시장 기사 B번 중 이 회사에 중요한 것 많아야 12개를, 지원자가 알아야 할 점 한 줄(40자 안)로.
 {fin_rule}- 오래된 기사보다 최근 기사를 더 무겁게 봐요. 오늘은 {today}.
 
 JSON 하나로만 답해 주세요:
@@ -51,7 +52,8 @@ JSON 하나로만 답해 주세요:
   "business": [{{"name": "", "detail": "", "share": "", "src": []}}],
   "peers": [""],
   "position": [{{"point": "", "detail": "", "src": []}}], "results": [], "drivers": [], "risks": [], "deals": [],{fin_key}
-  "interview": [{{"q": "", "point": ""}}], "check": [""]}}
+  "interview": [{{"q": "", "point": ""}}], "check": [""],
+  "news_sum": [{{"src": "N1", "say": ""}}]}}
 
 자료
 {material}
@@ -96,60 +98,6 @@ def links(company: str) -> list[dict]:
     ]
 
 
-# ---------------------------------------------------------------- 재무 지표(앱이 계산)
-
-PICK = {
-    "sales": ("매출액", "수익(매출액)", "영업수익"),
-    "op": ("영업이익", "영업이익(손실)"),
-    "net": ("당기순이익", "당기순이익(손실)"),
-    "debt": ("부채총계",),
-    "equity": ("자본총계",),
-}
-
-
-def _acc(fin: dict, k: str) -> list[int | None]:
-    for a in fin.get("accounts") or []:
-        if a["account"] in PICK[k]:
-            return [a.get("now"), a.get("prev"), a.get("prev2")]
-    return [None, None, None]
-
-
-def money(v: int | None) -> str:
-    """원 → 「1.2조」「3,456억」."""
-    if v is None:
-        return "-"
-    if abs(v) >= 10 ** 12:
-        return f"{v / 10 ** 12:,.1f}조"
-    return f"{round(v / 10 ** 8):,}억"
-
-
-def _pct(a: int | None, b: int | None) -> float | None:
-    return None if a is None or not b else a / b * 100
-
-
-def metrics(fin: dict | None) -> list[str]:
-    """사업보고서 주요 계정 → 「매출 1.2조(전년 +8.1%)」 같은 줄. 계산할 수 없는 건 뺀다."""
-    if not fin:
-        return []
-    y = fin["year"]
-    sales, op, net, debt, eq = (_acc(fin, k) for k in PICK)
-    out = []
-    if sales[0] is not None:
-        g = _pct(sales[0] - sales[1], abs(sales[1])) if sales[1] else None
-        out.append(f"매출(영업수익) {money(sales[0])}" + (f" · 전년보다 {g:+.1f}%" if g is not None else "")
-                   + f" ({y - 2}년 {money(sales[2])} → {y - 1}년 {money(sales[1])} → {y}년 {money(sales[0])})")
-    if op[0] is not None:
-        m = _pct(op[0], sales[0])
-        out.append(f"영업이익 {money(op[0])}" + (f" · 영업이익률 {m:.1f}%" if m is not None else "") + f" (전년 {money(op[1])})")
-    if net[0] is not None:
-        out.append(f"순이익 {money(net[0])} (전년 {money(net[1])})")
-    if debt[0] is not None and eq[0]:
-        out.append(f"부채비율 {debt[0] / eq[0] * 100:.0f}%")
-    if net[0] is not None and eq[0]:
-        out.append(f"ROE(순이익 ÷ 기말 자본) {net[0] / eq[0] * 100:.1f}%")
-    return out
-
-
 # ---------------------------------------------------------------- 만들기
 
 def gather(conn, data_dir: Path, company: str) -> dict:
@@ -159,6 +107,8 @@ def gather(conn, data_dir: Path, company: str) -> dict:
     except sources.SourceError as e:
         src["deals"] = []
         src["notes"].append(f"자본시장 매체 기사: {e}")
+    src["fin"] = finmod.collect(conn, data_dir, company)
+    src["notes"] += [n for n in src["fin"]["notes"] if n not in src["notes"]]
     return src
 
 
@@ -166,9 +116,8 @@ def _material(src: dict) -> str:
     lines = [swot._material(src)] if (src.get("news") or src.get("dart")) else []
     for i, n in enumerate(src.get("deals") or [], 1):
         lines.append(f"B{i}. {n['date']} {n['title']} ({n['source']})")
-    fin = (src.get("dart") or {}).get("fin")
-    if k := metrics(fin):
-        lines.append(f"K. 앱이 계산한 재무 지표({fin['year']}년 사업보고서)")
+    if k := finmod.lines(src.get("fin")):
+        lines.append("K. 앱이 DART·주가로 계산한 숫자")
         lines += [f"   {x}" for x in k]
     return "\n".join(lines) or "(읽은 자료가 없어요. 일반 지식으로만, 근거는 [\"일반\"])"
 
@@ -196,7 +145,7 @@ def render(company: str, data: dict, src: dict) -> str:
                 out.append(f"[{s}]({filings[n - 1]['url']})")
             elif s[:1] == "W" and s in web:
                 out.append(f"[{s}]({web[s]['url']})")
-            elif s in ("F", "K") and fin:
+            elif s in ("F", "K") and (fin or (src.get("fin") or {}).get("annual")):
                 out.append("재무")
             elif s in ("일반", "GENERAL"):
                 out.append("일반")
@@ -209,7 +158,7 @@ def render(company: str, data: dict, src: dict) -> str:
     parts = [f"# {company} 기업 분석", "", f"> {data.get('one_line') or ''}".rstrip(), "",
              f"*{'심층 웹 서치' if web else '분석'} {day} · 뉴스 {len(news)}건 · 자본시장 기사 {len(deals)}건 · 공시 {len(filings)}건"
              + (f" · {fin['year']}년 재무" if fin else "") + (f" · 웹 자료 {len(web)}건" if web else "") + "*", ""]
-    if k := metrics(fin):
+    if k := finmod.lines(src.get("fin")):
         parts += ["## 숫자로 보기", *[f"- {x}" for x in k], ""]
     biz = []
     for x in (data.get("business") or [])[:6]:
@@ -254,10 +203,14 @@ def make(conn: sqlite3.Connection, data_dir: Path, sid: int, provider=None, web:
                            fin_rule=FIN_RULE if fin else "",
                            fin_key='\n  "finance_view": [{{"point": "", "detail": "", "src": []}}],'.replace("{{", "{").replace("}}", "}") if fin else "") \
         + (WEB_PROMPT.replace("{{", "{").replace("}}", "}") if web else "")
+    # 숫자는 AI 가 실패해도 화면에 보이게 먼저 남긴다
+    conn.execute("UPDATE company_swot SET report_sources_json = ? WHERE id = ?", (json.dumps(src, ensure_ascii=False), sid))
+    conn.commit()
     provider = provider or (client.web_provider(conn) if web else client.pick_provider(conn, "swot"))
     data = client.complete_json(conn, provider, "swot", WEB_VERSION if web else VERSION, prompt)
     if not isinstance(data, dict) or not any(_items(data, k) for k, _ in SECTIONS):
         raise client.LLMError("AI 답에 기업 분석이 없어요. 잠시 뒤 다시 해 주세요.")
+    finmod.add_peers(conn, data_dir, src["fin"], [str(p) for p in data.get("peers") or [] if str(p).strip()])
     md = render(company, data, src)
     swot._keep(conn, sid, cur.get("report_md") or "", "report-edit" if cur.get("report_edited_at") else "report")
     conn.execute("UPDATE company_swot SET report_md = ?, report_json = ?, report_sources_json = ?, report_at = ?, report_edited_at = NULL WHERE id = ?",
@@ -282,3 +235,83 @@ def save_md(conn: sqlite3.Connection, sid: int, md: str) -> bool:
 
 def view_sources(sw: dict) -> dict | None:
     return json.loads(sw["report_sources_json"]) if sw.get("report_sources_json") else None
+
+
+# ---------------------------------------------------------------- 화면(기업 분석 탭)
+
+GROUPS = (("drivers", "성장 포인트"), ("risks", "리스크"), ("deals", "최근 딜·자본시장"), ("position", "업계 위치"),
+          ("results", "실적 읽기"), ("finance_view", "금융업 관점"))
+DEAL_HOSTS = tuple(sources.DEAL_SITES)
+
+
+def _news(src: dict, data: dict) -> list[dict]:
+    """뉴스 N + 자본시장 기사 B 를 최신부터 하나로. AI 한 줄 요약이 있으면 붙인다."""
+    sums = {}
+    for x in (data or {}).get("news_sum") or []:
+        if isinstance(x, dict) and str(x.get("say") or "").strip():
+            sums[str(x.get("src") or "").strip().upper()] = str(x["say"]).strip()[:80]
+    seen: dict[str, dict] = {}
+    for pre, kind in (("B", "deal"), ("N", "news")):
+        for i, n in enumerate(src.get("deals" if pre == "B" else "news") or [], 1):
+            key = re.sub(r"\W", "", n["title"])
+            say = sums.get(f"{pre}{i}", "")
+            if key in seen:   # 같은 기사(경제지·자본시장 둘 다에서 찾음)는 하나로, 요약은 있는 쪽
+                seen[key]["say"] = seen[key]["say"] or say
+                continue
+            seen[key] = {**n, "kind": kind, "say": say}
+    return sorted(seen.values(), key=lambda x: x["date"], reverse=True)
+
+
+def dashboard(sw: dict) -> dict:
+    src = view_sources(sw) or {}
+    data = json.loads(sw["report_json"]) if sw.get("report_json") else {}
+    fin = src.get("fin") or {}
+    groups = [(name, _items(data, k)) for k, name in GROUPS]
+    biz = [x for x in (data.get("business") or [])[:6] if isinstance(x, dict) and str(x.get("name") or "").strip()]
+    return {"fin": fin, "sum": finmod.summary(fin), "news": _news(src, data), "one_line": data.get("one_line") or "",
+            "groups": [(n, xs) for n, xs in groups if xs], "biz": biz,
+            "interview": [x for x in (data.get("interview") or [])[:5] if isinstance(x, dict) and x.get("q")],
+            "notes": src.get("notes") or [], "has_ai": bool(data), "has_fin": bool(fin.get("annual"))}
+
+
+# ---------------------------------------------------------------- 자소서(문항마다 켜고 끔)
+
+ESSAY_CHARS = 2000
+
+
+def wanted(question) -> bool:
+    """동생이 정했으면 그대로, 아니면 회사 분석(SWOT)과 같은 기준(지원 동기·포부·회사를 묻는 문항)."""
+    v = question["use_report"] if "use_report" in question.keys() else None
+    if v is not None:
+        return bool(v)
+    return bool(swot.ASK_RE.search(question["text"] or ""))
+
+
+def essay_lines(conn: sqlite3.Connection, company: str | None, question=None, limit: int = ESSAY_CHARS) -> list[str]:
+    """켠 문항이면 기업 분석의 숫자·한 줄·키워드(근거 R). AI 호출 없음."""
+    if not company or (question is not None and not wanted(question)):
+        return []
+    try:
+        sw = swot.find(conn, company)
+    except sqlite3.Error:
+        return []
+    if not sw or not (sw.get("report_md") or sw.get("report_sources_json")):
+        return []
+    d = dashboard(sw)
+    body = []
+    if d["one_line"]:
+        body.append(f"한 줄: {d['one_line']}")
+    body += finmod.lines(d["fin"])
+    for x in d["biz"]:
+        body.append(f"사업: {x['name']}" + (f"({x['share']})" if x.get("share") else "") + f" — {x.get('detail') or ''}")
+    for name, xs in d["groups"]:
+        body.append(f"{name}: " + "; ".join(f"{x['point']}({x['detail']})" for x in xs))
+    text = "\n".join(body)
+    if not text:
+        return []
+    if len(text) > limit:
+        text = text[:limit].rsplit("\n", 1)[0] + "\n(이하 생략)"
+    return ["", "기업 분석 (R, 지원자가 이 문항에 참고하라고 켠 자료: 실적 숫자·사업 구조·최근 딜):",
+            "- 회사 이해·지원 동기는 아래 숫자와 사업·딜 사실을 근거로 구체적으로 쓴다(근거는 src 에 \"R\"). 숫자는 아래 그대로만.",
+            "- 투자 의견처럼 회사를 평가하지 말고, 내 경험이 기여할 사업·과제와 잇는다. 없는 사실은 지어내지 않는다.",
+            "<<<", text, ">>>"]
