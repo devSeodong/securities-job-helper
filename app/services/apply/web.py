@@ -190,11 +190,38 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         if f.fmt == "YMD":
             return f"{y}.{mo}.{d or '01'}"
         return f"{y}.{mo}.{d}" if d else f"{y}.{mo}"
+    if f.options and (dp := _date_option(f.options, value)):
+        return dp
     if f.maxlength and len(value) > f.maxlength and f.kind != "essay":
         return value[: f.maxlength]
     if f.options and (lv := _level(f.options, value) or _initials(f.options, value) or _years(f.options, value)):
         return lv
     return value
+
+
+def date_part(options: list[str]) -> str | None:
+    """「2015년 · 2016년 …」「1월 · 2월 …」처럼 날짜를 나눠 고르는 목록이면 Y·M·D."""
+    nums = [int(m[1]) for o in options if (m := re.match(r"^\s*0?(\d{1,4})\s*[년월일]?\s*$", o))]
+    if len(nums) < 5 or len(nums) < len([o for o in options if o.strip()]) - 1:
+        return None
+    if all(1900 <= n <= 2100 for n in nums):
+        return "Y"
+    if any(re.search(r"\d\s*년", o) for o in options):   # 「1년 · 2년 …」은 사용기간 보기
+        return None
+    if all(1 <= n <= 12 for n in nums):
+        return "M"
+    if all(1 <= n <= 31 for n in nums):
+        return "D"
+    return None
+
+
+def _date_option(options: list[str], value: str) -> str | None:
+    part = date_part(options)
+    m = re.search(r"(\d{4})\D{1,3}(\d{1,2})(?:\D{1,3}(\d{1,2}))?", value or "")
+    if not part or not m:
+        return None
+    want = int(m[{"Y": 1, "M": 2, "D": 3}[part]] or 0)
+    return next((o for o in options if (x := re.match(r"^\s*0?(\d{1,4})", o)) and int(x[1]) == want), None)
 
 
 def _years(options: list[str], value: str) -> str | None:
@@ -275,11 +302,15 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
     # 4) 남은 칸은 이력서 표준표의 「묶음 제목 + 이름표」로. 같은 제목에 같은 이름표가 또 나오면 다음 줄
     seen: dict[tuple[str, str], int] = {}
+    last = None
     for f in fields:
         if f.kind in ("skip", "essay"):
             continue
         k = (f.section, norm_label(f.label))
-        seen[k] = seen.get(k, 0) + 1
+        # 연·월·일로 나뉜 목록(「입학 연도 [2015년][2월]」)은 한 날짜라서 같은 줄로 센다
+        if not (k == last and date_part(f.options) in ("M", "D")):
+            seen[k] = seen.get(k, 0) + 1
+        last = k
         # 양식 규칙이 이력서 칸으로 맞춘 것도 여기서 몇 번째 줄인지 다시 센다
         free = f.sjh not in known or (f.sjh not in by_name and known[f.sjh].startswith("r."))
         if free and (rk := resume.key_by_label(f.label, f.section, seen[k])):

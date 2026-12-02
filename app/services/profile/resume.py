@@ -248,6 +248,8 @@ def _piece(value: str, old: str, col: str) -> bool:
     v, o = re.sub(r"[^0-9A-Za-z]", "", value), re.sub(r"[^0-9A-Za-z]", "", old)
     if _PHONE_COL.search(col) and len(re.sub(r"\D", "", value)) < 9:
         return True                       # 전화번호 한 조각(장부가 비어 있어도 조각을 번호로 두지 않는다)
+    if col.endswith("일") and re.fullmatch(r"\d{1,2}\s*[월일]?", value.strip()):
+        return True                       # 연·월로 나뉜 날짜 목록의 「2월」 한 칸은 날짜가 아니다
     if not v or not o or len(v) >= len(o) or v not in o:
         return False
     return v.isdigit() or "@" in old      # 이름(정보처리기사 필기 → 정보처리기사)을 줄인 건 조각이 아니다
@@ -821,6 +823,8 @@ HEADINGS = (
     (r"희망\s*근무\s*지", "희망근무지역"), (r"추천인", "추천인"), (r"논문", "학술논문"), (r"특허", "특허"),
 )
 _PERIOD_RE = re.compile(r"기간|일자|날짜|년월")
+_HALF_RE = re.compile(r"\s*(시작|종료)$")
+_UNIT_RE = re.compile(r"\s*(연도|년도|연월|년월|일자|날짜)$")
 
 
 def _section_from_heading(head: str) -> str | None:
@@ -863,6 +867,13 @@ def key_by_label(label: str, heading: str, nth: int = 1) -> str | None:
     col = col_for(sec, label)
     if not col and (bare := re.sub(r"\s*(검색|찾기|조회)$", "", label or "").strip()) and bare != label:
         col = col_for(sec, bare)   # 「학교검색」「자격증검색」 칸 = 학교명·자격증명
+    label = re.sub(r"[\s*★:]+$", "", label or "")   # 「입학 연도 *」 필수 표시
+    if not col and (m := _HALF_RE.search(label or "")):   # 확장이 「~」 앞뒤로 가른 「재학기간 시작·종료」
+        pick = [c for c in cols(sec) if c in (START_COLS if m.group(1) == "시작" else END_COLS)]
+        col = pick[0] if pick else None
+        label = "" if col else label[:m.start()]
+    if not col and (bare := _UNIT_RE.sub("", label or "").strip()) and bare != (label or "").strip():
+        col = col_for(sec, bare + "일") or col_for(sec, bare)   # 「졸업 연도」「입사 년월」 = 졸업일·입사일
     if not col and _PERIOD_RE.search(label or ""):   # 「기간」 칸이 두 개면 앞이 시작
         starts = [c for c in cols(sec) if c in START_COLS]
         ends = [c for c in cols(sec) if c in END_COLS]

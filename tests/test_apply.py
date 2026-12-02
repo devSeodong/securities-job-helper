@@ -986,3 +986,39 @@ def test_same_company_and_title_merges_into_saved_posting(client, monkeypatch):
     assert db.execute("SELECT COUNT(*) FROM postings").fetchone()[0] == 1
     assert [r[0] for r in db.execute("SELECT text FROM essay_questions WHERE posting_id = 7 ORDER BY no")] == \
         ["지원 동기를 적어 주세요", "협업 경험을 적어 주세요"]
+
+
+RANGE = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<h3>고등학교</h3>
+<div class="row"><div class="th">입학/졸업 연도 *</div>
+ <div class="td"><select name="y1"><option value="">선택</option><option>2015년</option><option>2016년</option><option>2017년</option><option>2018년</option><option>2019년</option></select>
+ <select name="m1"><option value="">선택</option>""" + "".join(f"<option>{m}월</option>" for m in range(1, 13)) + """</select>
+ <span>~</span>
+ <select name="y2"><option value="">선택</option><option>2015년</option><option>2016년</option><option>2017년</option><option>2018년</option><option>2019년</option></select>
+ <select name="m2"><option value="">선택</option>""" + "".join(f"<option>{m}월</option>" for m in range(1, 13)) + """</select></div></div>
+<div class="row"><div class="th">휴대폰</div><div class="td"><input name="p1"> - <input name="p2"> - <input name="p3"></div></div>
+</body></html>"""
+
+
+def test_range_separator_splits_start_and_end(page, tmp_path, client):
+    """「입학/졸업 연도 [년][월] ~ [년][월]」: 「~」는 이름표가 아니고, 앞 두 칸은 입학, 뒤 두 칸은 졸업으로 읽어 연·월을 고른다.
+    전화번호 칸 사이 「-」는 기간으로 보지 않는다."""
+    fields = _open(page, tmp_path, RANGE)
+    by = {f["name"]: f["label"].rstrip(" *") for f in fields}
+    assert by["y1"] == by["m1"] == "입학 연도" and by["y2"] == by["m2"] == "졸업 연도"
+    assert "시작" not in by["p2"] and "종료" not in by["p2"] and "~" not in "".join(by.values())
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (5, '자차증권', '영업')")
+    for k, v in (("high_school", "가나고등학교"), ("hs_admission", "2015-03"), ("hs_graduation", "2018-02")):
+        db.execute("INSERT INTO profile_fields(key, value, status) VALUES (?, ?, 'ok')", (k, v))
+    db.commit()
+    rows = {r["f"]["name"]: r for r in web.plan(db, 5, web.fields_from(fields), use_ai=False)}
+    assert [rows[n]["value"] for n in ("y1", "m1", "y2", "m2")] == ["2015년", "3월", "2018년", "2월"]
+
+
+def test_period_halves_without_slash():
+    from app.services.profile import resume
+    assert resume.key_by_label("재학기간 시작", "고등학교") == "r.고등학교.1.입학일"
+    assert resume.key_by_label("재학기간 종료", "고등학교") == "r.고등학교.1.졸업일"
+    assert resume.key_by_label("근무기간 종료", "경력사항") == "r.직장경력.1.퇴사일"
+    assert resume.key_by_label("졸업 연도", "대학교") == "r.대학교.1.졸업일"
