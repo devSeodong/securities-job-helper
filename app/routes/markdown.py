@@ -1,6 +1,6 @@
 """AI 설명 글(총평·지적 이유·반박·배분 이유)을 가벼운 마크다운으로 그린다.
 
-굵게(**), 기울임(*), 코드(`), 목록(- · * · 1.), 줄바꿈만. 나머지는 글자 그대로 둔다.
+굵게(**), 기울임(*), 코드(`), 목록(- · * · 1.), 제목(#), 가름줄(---), 줄바꿈만. 나머지는 글자 그대로 둔다.
 모든 글을 먼저 이스케이프하므로 AI 답에 HTML 이 섞여도 실행되지 않는다.
 자소서 본문·고친 문장에는 쓰지 않는다(지원서에 그대로 붙여 넣는 글이라 기호가 섞이면 안 된다).
 """
@@ -16,6 +16,8 @@ _ITALIC = re.compile(r"(?<![\*\w])\*(?!\s)(.+?)(?<!\s)\*(?![\*\w])")
 _CODE = re.compile(r"`([^`]+)`")
 _UL = re.compile(r"^\s*[-*•]\s+(.*)$")
 _OL = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+_H = re.compile(r"^\s*(#{1,4})\s+(.*)$")
+_RULE = re.compile(r"^\s*(-{3,}|\*{3,})\s*$")
 
 
 def _inline(s: str) -> str:
@@ -43,6 +45,12 @@ def md(text) -> Markup:
             lst = None
 
     for line in str(text).splitlines():
+        m_h = _H.match(line)
+        if m_h or _RULE.match(line):
+            flush_para()
+            close_list()
+            out.append(f'<p class="md-h md-h{len(m_h.group(1))}">{_inline(m_h.group(2))}</p>' if m_h else "<hr>")
+            continue
         m_ul, m_ol = _UL.match(line), _OL.match(line)
         kind = "ul" if m_ul else "ol" if m_ol else None
         if kind:
