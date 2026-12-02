@@ -34,8 +34,10 @@ def companies_page(request: Request):
 
 
 @router.post(BACK + "/open")
-def open_company(request: Request, company: str = Form(...), refresh: str = Form(""), report: str = Form("")):
-    """공고 화면·목록에서: 회사 분석 화면으로(없으면 만든다). refresh 면 바로 최신화도."""
+def open_company(request: Request, company: str = Form(...), refresh: str = Form(""), report: str = Form(""), both: str = Form("")):
+    """공고 화면·목록에서: 회사 분석 화면으로(없으면 만든다). refresh 면 SWOT 최신화, report 면 기업 분석, both 면 둘 다."""
+    if both:
+        refresh = report = "1"
     try:
         sid = swot.get_or_create(request.app.state.db, company)
     except ValueError as e:

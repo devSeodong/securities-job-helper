@@ -530,3 +530,20 @@ def test_prices_v2_then_old_and_key_error(db, monkeypatch):
         raise AssertionError("키 오류가 나야 해요")
     except SourceError as e:
         assert "SERVICE_KEY_IS_NOT_REGISTERED" in str(e) and "금융위원회_주식시세정보" in str(e)
+
+
+def test_open_company_choice(client, monkeypatch):
+    """다른 회사 분석하기는 기업 분석·SWOT·둘 다 중에 고른다."""
+    from app.routes import companies as rc
+    calls = []
+    monkeypatch.setattr(rc, "_start", lambda request, sid: calls.append(("swot", sid)))
+    monkeypatch.setattr(rc, "_start_report", lambda request, sid: calls.append(("report", sid)))
+    page = client.get("/companies").text
+    assert "기업 분석 · AI 1번" in page and "SWOT · AI 1번" in page and "둘 다 · AI 2번" in page
+    r = client.post("/companies/open", data={"company": "가나증권", "report": "1"}, follow_redirects=False)
+    assert calls == [("report", 1)] and r.headers["location"] == "/companies/1"
+    r = client.post("/companies/open", data={"company": "가나증권", "refresh": "1"}, follow_redirects=False)
+    assert calls[-1] == ("swot", 1) and r.headers["location"] == "/companies/1?tab=swot"
+    calls.clear()
+    client.post("/companies/open", data={"company": "가나증권", "both": "1"}, follow_redirects=False)
+    assert sorted(calls) == [("report", 1), ("swot", 1)]

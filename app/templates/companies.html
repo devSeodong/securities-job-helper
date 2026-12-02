@@ -4,7 +4,7 @@
 <div class="pagehead">
   <div class="pagehead__text">
     <h1 class="headline">{{ page.headline }}</h1>
-    <p class="sub">회사마다 SWOT 을 한 번 만들어 두고, 공고가 여러 개여도 같이 써요</p>
+    <p class="sub">회사마다 기업 분석·SWOT 을 한 번 만들어 두고, 공고가 여러 개여도 같이 써요</p>
   </div>
 </div>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
@@ -25,8 +25,9 @@
     <td class="lt-kw">{{ ch.one_line if ch else "" }}</td>
     <td class="lt-swot">{% if ch %}{% for k, name, pts in ch.kinds %}<span><i>{{ k }}</i>{{ pts[:2]|join(", ") or "—" }}</span>{% endfor %}{% else %}<span class="is-none">아직 없어요</span>{% endif %}</td>
     <td class="lt-when">{% if sw and (sw.report_at or sw.ai_at) %}{{ (sw.report_at or sw.ai_at)|when }}{% else %}
-      <form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ c.company }}"><input type="hidden" name="report" value="1">
-        <button class="btn btn--weak btn--sm" type="submit">기업 분석 만들기 · AI 1번</button></form>{% endif %}</td>
+      <form method="post" action="/companies/open" class="lt-make"><input type="hidden" name="company" value="{{ c.company }}">
+        <button class="btn btn--weak btn--sm" type="submit" name="report" value="1">기업 분석 · AI 1번</button>
+        <button class="btn btn--weak btn--sm" type="submit" name="refresh" value="1">SWOT · AI 1번</button></form>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -46,11 +47,12 @@
 </section>
 
 <section class="lsection">
-  <h2 class="lsection__head">다른 회사 분석하기 {{ tip("공고 없이 회사 이름만으로도 만들 수 있어요. 최신화할 때 뉴스·공시를 읽고 AI를 1번 불러요.") }}</h2>
+  <h2 class="lsection__head">다른 회사 분석하기 {{ tip("공고 없이 회사 이름만으로도 만들 수 있어요. 기업 분석은 DART 숫자·기사로 대시보드를, SWOT 은 뉴스·공시로 강점·약점·기회·위협을 만들어요. 하나마다 AI 1번이에요.") }}</h2>
   <form method="post" action="/companies/open" class="row-form">
     <input class="input" name="company" placeholder="회사 이름 (예: 가나증권)" required>
-    <input type="hidden" name="refresh" value="1">
-    <button class="btn btn--primary" type="submit">분석 만들기 · AI 1번</button>
+    <button class="btn btn--primary" type="submit" name="report" value="1">기업 분석 · AI 1번</button>
+    <button class="btn btn--weak" type="submit" name="refresh" value="1">SWOT · AI 1번</button>
+    <button class="btn btn--weak" type="submit" name="both" value="1">둘 다 · AI 2번</button>
   </form>
   {% from "_dart_key.html" import dart_key_form %}{{ dart_key_form(has_dart, "/companies") }}
 </section>

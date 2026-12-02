@@ -34,8 +34,8 @@
   {% if p.company %}{% set ch = swot_chips(sw) %}
   <section class="card swcard">
     <div class="card__head"><h2 class="card__title">{{ p.company }} 분석 {{ tip("회사마다 한 번 만들어 이 회사 공고들이 같이 써요. 최신화하면 뉴스·공시를 다시 읽어요.") }}</h2>
-      {% if sw and sw.md %}<a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}">자세히{% if sw.ai_at %} · {{ sw.ai_at|when }}{% endif %}</a>
-      {% else %}<form method="post" action="/companies/open"><input type="hidden" name="company" value="{{ p.company }}"><input type="hidden" name="refresh" value="1"><button class="btn btn--weak btn--sm" type="submit">SWOT 만들기 · AI 1번</button></form>{% endif %}</div>
+      {% if sw and (sw.md or sw.report_at) %}<a class="btn btn--weak btn--sm" href="/companies/{{ sw.id }}{{ "" if sw.report_at else "?tab=swot" }}">자세히{% if sw.report_at or sw.ai_at %} · {{ (sw.report_at or sw.ai_at)|when }}{% endif %}</a>
+      {% else %}<form method="post" action="/companies/open" class="row-form"><input type="hidden" name="company" value="{{ p.company }}"><button class="btn btn--weak btn--sm" type="submit" name="report" value="1">기업 분석 · AI 1번</button><button class="btn btn--weak btn--sm" type="submit" name="refresh" value="1">SWOT · AI 1번</button></form>{% endif %}</div>
     {% if ch %}{% if ch.one_line %}<p class="muted small">{{ ch.one_line }}</p>{% endif %}
     <dl class="swchips">{% for k, name, pts in ch.kinds %}<div><dt>{{ k }} <small>{{ name }}</small></dt><dd>{{ pts|join(" · ") or "—" }}</dd></div>{% endfor %}</dl>{% endif %}
   </section>
