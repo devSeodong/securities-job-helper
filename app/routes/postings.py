@@ -237,6 +237,16 @@ def essay_plan(request: Request, pid: int):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/essays/{qid}/swot")
+def essay_swot(request: Request, pid: int, qid: int, on: str = Form("")):
+    """이 문항 초안·검토에 회사 분석을 넣을지."""
+    conn = request.app.state.db
+    conn.execute("UPDATE essay_questions SET use_swot = ? WHERE id = ? AND posting_id = ?", (1 if on else 0, qid, pid))
+    conn.commit()
+    request.app.state.flash = "이 문항은 회사 분석을 참고해서 써요." if on else "이 문항은 회사 분석 없이 써요."
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#swot", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/draft")
 def essay_draft(request: Request, pid: int, qid: int, exp: list[str] = Form([]), text: str | None = Form(None)):
     essays.keep_typed(request.app.state.db, pid, qid, text, exp)
@@ -257,6 +267,8 @@ def _draft_message(r: dict) -> str:
             msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
     for d in r.get("dropped") or []:
         msg += f" 「{d['title']}」은 {d['no']}번 문항에 썼던 경험이라 빼고 썼어요."
+    if r.get("missed"):
+        msg += f" 「{'」「'.join(r['missed'])}」은 글에 못 넣었어요. 한 번 더 쓰거나 직접 넣어 주세요."
     return msg
 
 

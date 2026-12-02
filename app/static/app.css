@@ -1412,3 +1412,20 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .cardedit .field__label { font-size: 13px; font-weight: 600; color: var(--t-gray600); }
 .cardedit__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
 .side__themebtn[data-reload] { display: block; margin-top: 8px; }
+
+/* 즐겨찾기 ⭐ */
+.starf { display: inline; margin: 0; }
+.star { border: 0; background: none; padding: 0 6px 0 0; font-size: 16px; line-height: 1; color: var(--t-gray400); cursor: pointer; }
+.star:hover { color: var(--t-orange-ink); }
+.star.is-on { color: var(--t-orange-ink); }
+.rtable__tags .starf { order: -1; }
+.rside__star { border: 0; background: none; width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.rside__star.is-on { color: var(--t-orange-ink); }
+
+/* 켜기·끄기 단추(문항별 회사 분석 참고) */
+.switch { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--t-gray600); cursor: pointer; }
+.switch i { width: 34px; height: 20px; border-radius: 10px; background: var(--t-line2); position: relative; transition: background .15s; }
+.switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--t-white); transition: left .15s; }
+.switch.is-on { color: var(--t-blue); font-weight: 600; }
+.switch.is-on i { background: var(--t-blue); }
+.switch.is-on i::after { left: 16px; }

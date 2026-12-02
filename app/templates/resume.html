@@ -38,6 +38,8 @@
 <div class="rlayout">
   <nav class="rside" aria-label="대분류">
     {% if lines > 1 %}{{ finder("#rmain", ".rtable__row, .rtable__line", "이력서 칸·값으로 찾기", ".rtable|.rgroup") }}{% endif %}
+    {% set st = namespace(n=0) %}{% for g in groups %}{% for s in g.filled %}{% set st.n = st.n + s.rows|selectattr("star")|list|length %}{% endfor %}{% endfor %}
+    {% if st.n %}<button class="rside__item rside__star" type="button" data-find-fill="즐겨찾기" title="⭐ 줄만 보기"><span>⭐ 즐겨찾기</span><b>{{ st.n }}</b></button>{% endif %}
     {% for g in groups %}<a href="#g-{{ loop.index }}" class="rside__item{% if not g.lines %} is-empty{% endif %}" title="{{ g.title }}"><span>{{ g.title }}</span><b>{{ g.lines or "" }}</b></a>{% endfor %}
   </nav>
 
@@ -53,8 +55,8 @@
       <div class="rtable__title"><h3>{{ s.key }}</h3><span>{{ s.rows|length }}줄</span></div>
       <div class="rtable__head">{% for c in s.shown %}<span>{{ c }}</span>{% endfor %}<span></span></div>
       {% for r in s.rows %}
-      <details class="rtable__row" id="item-{{ r.id }}" data-q="{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
-        <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.exp %}<a class="chip" href="/experiences/{{ r.exp }}" title="{{ r.exp_title }}">경험 보기</a>{% elif r.lonely %}<i class="chip chip--warn" title="이력서에는 있는데 경험 이야기가 없어요. 장부를 새로 정리하면 이야기를 찾아요.">이야기 없음</i>{% endif %}{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
+      <details class="rtable__row" id="item-{{ r.id }}"{% if r.star %} data-star{% endif %} data-q="{{ '즐겨찾기 ⭐ ' if r.star else '' }}{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
+        <summary>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags"><form method="post" action="/resume/item/{{ r.id }}/star" class="starf" data-nobusy><button class="star{% if r.star %} is-on{% endif %}" type="submit" title="{{ '즐겨찾기 풀기' if r.star else '즐겨찾기: 지원서 칸이 모자라면 이 줄부터 넣어요' }}" aria-pressed="{{ 'true' if r.star else 'false' }}">{{ '★' if r.star else '☆' }}</button></form>{% if r.exp %}<a class="chip" href="/experiences/{{ r.exp }}" title="{{ r.exp_title }}">경험 보기</a>{% elif r.lonely %}<i class="chip chip--warn" title="이력서에는 있는데 경험 이야기가 없어요. 장부를 새로 정리하면 이야기를 찾아요.">이야기 없음</i>{% endif %}{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
         {{ row_form(s, r) }}
         <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
           <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>

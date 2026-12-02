@@ -84,3 +84,13 @@ def delete(request: Request, item_id: int):
     resume.delete_item(request.app.state.db, item_id)
     request.app.state.flash = "지웠어요. 다시 정리해도 살아나지 않아요."
     return RedirectResponse("/resume", status_code=303)
+
+
+@router.post("/resume/item/{item_id}/star")
+def star(request: Request, item_id: int):
+    """⭐ 켜고 끄기. 지원서·양식 칸이 모자라면 ⭐ 줄부터 넣는다."""
+    try:
+        resume.toggle_star(request.app.state.db, item_id)
+    except KeyError:
+        pass
+    return RedirectResponse(f"/resume#item-{item_id}", status_code=303)

@@ -325,6 +325,8 @@ def dedupe(conn: sqlite3.Connection) -> int:
                      "WHERE item_id = ?", (keep, r["id"]))
         conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
         conn.execute("UPDATE para_verdicts SET item_id = ? WHERE item_id = ?", (keep, r["id"]))
+        conn.execute("UPDATE resume_items SET star = 1 WHERE id = ? AND (SELECT star FROM resume_items WHERE id = ?) = 1",
+                     (keep, r["id"]))   # 합쳐도 ⭐ 는 남는다
         conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
         gone += 1
     return gone

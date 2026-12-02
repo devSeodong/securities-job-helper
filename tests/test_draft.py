@@ -39,6 +39,11 @@ class DraftLLM:
                             {"slot": "G2", "exp": None, "field": "why", "ask": "가나증권을 처음 알게 된 계기는?", "why": ""}]}
         else:
             out = {"sentences": [{"text": "지원 동기입니다.", "src": ["P"]}], "gaps": []}
+        if "sentences" in out and "\n쓸 경험:\n" in prompt:   # 착한 가짜: 쓸 경험은 모두 근거로 쓴다
+            block = prompt.split("\n쓸 경험:\n", 1)[1].split("\n\n", 1)[0]
+            for i in re.findall(r"^E(\d+) ", block, re.M):
+                if not any(str(x).startswith(f"E{i}.") for t in out["sentences"] for x in t["src"]):
+                    out["sentences"].append({"text": f"경험 {i}도 이어 씁니다.", "src": [f"E{i}.title"]})
         return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=100, output_tokens=50)
 
 
@@ -75,7 +80,7 @@ def test_draft_gaps_flags_and_questions(db, posting):
     pid, q2 = posting
     llm = DraftLLM()
     r = draft.write_draft(db, pid, q2, llm)
-    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": []}
+    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": [], "missed": []}
     v = essays.versions(db, q2)[0]
     assert v["source"] == "ai" and "［빈 자리 1］" in v["text"] and "\n\n이 경험으로" in v["text"]
     assert v["notes"]["sentences"][2]["flags"] == ["근거 없음", "추상적"]
@@ -222,23 +227,85 @@ def test_draft_skips_experience_used_in_earlier_question(db, posting):
 
 
 def test_swot_reaches_draft_and_review_prompts(db, posting):
-    """회사 분석이 있으면 초안·빠른 검토·심사 프롬프트에 짧게 들어간다(없으면 안 들어감)."""
+    """문항마다 회사 분석을 켜면 분석 글 전체가 초안·빠른 검토·심사에 들어간다. 처음엔 지원 동기 같은 문항만 켜짐."""
     from app.services.company import swot
     from app.services.review import panel, quick
     pid, q2 = posting
-    llm = DraftLLM()
-    draft.write_draft(db, pid, q2, llm)
-    assert "회사 분석(SWOT" not in llm.prompts[-1]
+    q1 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 1", (pid,)).fetchone()[0]
     company = db.execute("SELECT company FROM postings WHERE id = ?", (pid,)).fetchone()[0]
     sid = swot.get_or_create(db, company)
-    item = lambda p: {"point": p, "detail": "근거 한 줄", "src": ["N1"]}
-    data = {"one_line": "", "S": [item("IB 최대 실적")], "W": [item("리테일 약세")], "O": [], "T": [],
-            "for_essay": [item("IB 확대 전략")], "check": []}
-    db.execute("UPDATE company_swot SET data_json = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), sid))
+    md = "# 가나증권 SWOT\n\n## 자소서 포인트\n- **IB 확대 전략** — 근거 한 줄 [N1](https://news.example/1)\n- 내가 고친 줄"
+    db.execute("UPDATE company_swot SET md = ? WHERE id = ?", (md, sid))
+    db.commit()
+    row = lambda qid: db.execute("SELECT * FROM essay_questions WHERE id = ?", (qid,)).fetchone()
+    assert swot.wanted(row(q1)) and not swot.wanted(row(q2))       # 1번은 지원 동기, 2번은 성과 문항
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm)
+    assert "회사 분석 (C" not in llm.prompts[-1]
+    db.execute("UPDATE essay_questions SET use_swot = 1 WHERE id = ?", (q2,))
     db.commit()
     draft.write_draft(db, pid, q2, llm)
     p = llm.prompts[-1]
-    assert "자소서 포인트: IB 확대 전략(근거 한 줄)" in p and "S 강점: IB 최대 실적" in p and "W 약점: 리테일 약세" in p
+    assert "회사 분석 (C" in p and "**IB 확대 전략** — 근거 한 줄 N1" in p and "내가 고친 줄" in p and "https://" not in p.split("회사 분석 (C")[1]
     ans = db.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()
     assert "IB 확대 전략" in quick.build_prompt(db, pid, q2, ans)
     assert "IB 확대 전략" in panel.shared_prefix(db, ans)
+
+
+def test_checked_experience_left_out_is_asked_again(db, posting):
+    """체크한 경험이 초안에 빠지면 그 경험을 짚어 한 번 더 쓴다. 그래도 빠지면 알린다."""
+    pid, q2 = posting
+
+    class Forgets(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            used = ["E1.role"] + (["E2.action"] if "E2 이(가) 빠졌어" in prompt else [])
+            out = {"sentences": [{"text": f"문장 {i}", "src": [u]} for i, u in enumerate(used)], "gaps": []}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    llm = Forgets()
+    r = draft.write_draft(db, pid, q2, llm, exp_ids=[1, 2])
+    assert len(llm.prompts) == 2 and r["missed"] == []
+    assert "하나도 빠짐없이" in llm.prompts[0]
+    assert "문장 1" in essays.versions(db, q2)[0]["text"]
+
+    class Stubborn(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            out = {"sentences": [{"text": "동아리 이야기만", "src": ["E1.role"]}], "gaps": []}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    db.execute("UPDATE experiences SET action = '재고 관리 표를 만듦' WHERE id = 2")   # 입력이 바뀌어 캐시를 안 씀
+    db.commit()
+    r = draft.write_draft(db, pid, q2, Stubborn(), exp_ids=[1, 2])
+    assert r["missed"] == ["카페 아르바이트"]
+
+
+def test_redraft_builds_on_current_text(db, posting):
+    """글이 있으면 다시 쓰기는 지금 글을 바탕으로(처음엔 지금 글 없이)."""
+    pid, q2 = posting
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    assert "지금 글 (T" not in llm.prompts[-1]
+    essays.save(db, pid, q2, "제가 직접 고친 문장입니다. 스터디 장면도 넣었습니다.", [1])
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    p = llm.prompts[-1]
+    assert "지금 글 (T, 이 글을 바탕으로 고쳐 써):\n제가 직접 고친 문장입니다. 스터디 장면도 넣었습니다." in p
+    assert "새로 쓰지 말고 그 글을 바탕으로" in p
+
+
+def test_swot_toggle_page(client):
+    db = client.app.state.db
+    from tests.test_panel_review import _setup
+    from app.services.company import swot
+    pid, qid = _setup(db)
+    page = client.get(f"/postings/{pid}/essays/{qid}").text
+    assert "회사 분석 참고" in page and "SWOT 만들기" in page
+    sid = swot.get_or_create(db, db.execute("SELECT company FROM postings WHERE id = ?", (pid,)).fetchone()[0])
+    db.execute("UPDATE company_swot SET md = '# 분석' WHERE id = ?", (sid,))
+    db.commit()
+    client.post(f"/postings/{pid}/essays/{qid}/swot", data={"on": "1"})
+    assert db.execute("SELECT use_swot FROM essay_questions WHERE id = ?", (qid,)).fetchone()[0] == 1
+    assert 'aria-checked="true"' in client.get(f"/postings/{pid}/essays/{qid}").text
+    client.post(f"/postings/{pid}/essays/{qid}/swot", data={"on": ""})
+    assert db.execute("SELECT use_swot FROM essay_questions WHERE id = ?", (qid,)).fetchone()[0] == 0

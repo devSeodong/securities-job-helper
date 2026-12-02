@@ -319,6 +319,8 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
                                       ensure_ascii=False)
     if not a["category"] and b["category"]:
         sets["category"] = b["category"]
+    if b["star"] and not a["star"]:      # 합쳐도 ⭐ 는 남는다
+        sets["star"] = 1
     conn.execute(f"UPDATE experiences SET {', '.join(f'{k} = ?' for k in sets)}, updated_at = datetime('now') WHERE id = ?",
                  (*sets.values(), keep))
     conn.execute("INSERT OR IGNORE INTO experience_sources(experience_id, text_hash) "

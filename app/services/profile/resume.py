@@ -36,11 +36,13 @@ def cols(section: str) -> list[str]:
 def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     """묶음 → 줄 목록(각 줄: 칸 값 + _id·_source·_exp). 숨긴 줄도 담는다(_source='hidden')."""
     out: dict[str, list[dict]] = {s: [] for s in SECTIONS}
-    for r in conn.execute("SELECT id, section, data_json, source, exp_id FROM resume_items ORDER BY section, pos, id"):
+    stars = star_keys(conn)
+    for r in conn.execute("SELECT id, section, data_json, source, exp_id, star FROM resume_items ORDER BY section, pos, id"):
         if r["section"] not in out:
             continue
         d = {c: "" for c in cols(r["section"])} | json.loads(r["data_json"] or "{}")
-        out[r["section"]].append(d | {"_id": r["id"], "_source": r["source"], "_exp": r["exp_id"]})
+        out[r["section"]].append(d | {"_id": r["id"], "_source": r["source"], "_exp": r["exp_id"],
+                                      "_star": bool(r["star"]) or f"{r['section']}|{_key(r['section'], d)}" in stars})
     for sec, rows in out.items():   # 원문에서 AI 가 찾은 줄(_exp 없음)은 같은 줄(학교명·자격명이 같은 것)의 빈 칸만 채운다
         keep = []
         for x in rows:
@@ -566,6 +568,7 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
             for c in cols(sec):
                 if not twin.get(c) and r.get(c):
                     twin[c] = r[c]
+            twin["_star"] = twin.get("_star") or r.get("_star")
     name = _name_col(sec) if sec in FAMILY else None
     for x in all_items.get(sec, []):
         # 이름 칸이 빈 줄(지원서에서 수준·사용기간만 적혀 생긴 줄)은 지원서 칸에 넣지 않는다: 어느 것의 수준인지 모른다
@@ -582,10 +585,40 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
                     row[to] = v
             if any(row.get(c) for c in cols(sec)):
                 add(row | {"_id": x.get("_id"), "_source": x.get("_source"), "_from": other, "_exp": x.get("_exp"),
-                           "_story": x.get("_story")})
+                           "_story": x.get("_story"), "_star": x.get("_star")})
     if sec in SORT_DATE:
         out.sort(key=lambda r: _when(sec, r) or "0", reverse=True)   # 날짜 없는 줄은 맨 뒤(파이썬 정렬은 안정이라 나머지 순서는 그대로)
+    out.sort(key=lambda r: not r.get("_star"))   # ⭐ 줄이 먼저: 지원서 칸이 모자라면 ⭐ 부터 들어간다
     return out
+
+
+# ---------------------------------------------------------------- 즐겨찾기 ⭐
+# 줄 id 의 star 칸 + 「묶음|줄 열쇠」 목록(설정). 앱이 옮긴 줄·AI 줄은 다시 정리할 때 새 줄로 바뀌어서 열쇠로도 기억한다.
+STARS = "resume.stars"
+
+
+def star_keys(conn: sqlite3.Connection) -> set[str]:
+    try:
+        return set(get_setting(conn, STARS) or [])
+    except sqlite3.Error:
+        return set()
+
+
+def toggle_star(conn: sqlite3.Connection, item_id: int) -> bool:
+    """줄 하나 ⭐ 켜고 끄기. 켜졌으면 True."""
+    r = conn.execute("SELECT section, data_json, star FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    if r is None:
+        raise KeyError(item_id)
+    k = f"{r['section']}|{_key(r['section'], {c: '' for c in cols(r['section'])} | json.loads(r['data_json'] or '{}'))}" \
+        if r["section"] in SECTIONS else ""
+    keys = star_keys(conn)
+    on = not (r["star"] or k in keys)
+    conn.execute("UPDATE resume_items SET star = ? WHERE id = ?", (int(on), item_id))
+    if k:
+        (keys.add if on else keys.discard)(k)
+        set_setting(conn, STARS, sorted(keys))
+    conn.commit()
+    return on
 
 
 def value(all_items: dict[str, list[dict]], key: str) -> str | None:
@@ -854,7 +887,7 @@ def view(conn: sqlite3.Connection) -> list[dict]:
         for s in sections_of(g):
             rows = [x for x in all_items[s.key] if x["_source"] != "hidden"]
             secs.append({"key": s.key, "cols": s.cols, "rows": [{
-                "id": x["_id"], "source": x["_source"],
+                "id": x["_id"], "source": x["_source"], "star": x.get("_star"),
                 "exp": x["_exp"] if x["_exp"] in titles else None, "exp_title": titles.get(x["_exp"]),
                 # 이야기가 될 줄인데 경험이 없음(한쪽에만 있음). 앱이 옮긴 줄은 장부 줄과 합쳐 보이므로 뺀다
                 "lonely": storyable(s.key) and x["_exp"] not in titles and x["_source"] != "auto",
