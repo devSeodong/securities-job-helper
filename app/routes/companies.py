@@ -109,12 +109,13 @@ def refresh(request: Request, sid: int):
 
 
 @router.post(BACK + "/{sid}/recent")
-def recent_news(request: Request, sid: int):
+def recent_news(request: Request, sid: int, tab: str = Form("report")):
     provider = getattr(request.app.state, "llm_provider", None)
     bg.start_for(request, f"recent:{sid}", "AI가 웹에서 최근 30일 소식을 찾고 있어요",
                  lambda conn: recent.find(conn, sid, provider),
                  hint="기사·커뮤니티 반응을 찾아 읽어요. 보통 2~5분", short="최근 소식 찾는 중")
-    return RedirectResponse(f"{BACK}/{sid}?tab=swot#recent", status_code=303)
+    tab = "swot" if tab == "swot" else "report"     # 누른 탭에 그대로 머문다(최근 소식은 두 탭 다 오른쪽에 있음)
+    return RedirectResponse(f"{BACK}/{sid}?tab={tab}#recent", status_code=303)
 
 
 @router.post(BACK + "/{sid}/deep")
