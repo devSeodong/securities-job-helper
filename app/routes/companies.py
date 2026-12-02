@@ -55,11 +55,12 @@ def company_page(request: Request, sid: int, edit: int = 0):
         return RedirectResponse(BACK, status_code=303)
     page = dict(nav_page(BACK))
     page["headline"] = f"{sw['company']} 분석" if sw["md"] else f"{sw['company']}은 아직 분석 전이에요"
-    n = sources.norm(sw["company"])
-    posts = [dict(r) for r in conn.execute("SELECT id, company, title FROM postings ORDER BY id DESC") if sources.norm(r["company"]) == n]
+    n = sw["norm"]
+    posts = [dict(r) for r in conn.execute("SELECT id, company, title FROM postings ORDER BY id DESC") if swot.key(conn, r["company"]) == n]
+    others = [c["company"] for c in swot.all_companies(conn) if swot.key(conn, c["company"]) != n]
     return templates.TemplateResponse(request, "company.html", {
         "nav": NAV, "page": page, "sw": sw, "links": swot.links(sw["company"]), "history": swot.history(conn, sid),
-        "postings": posts, "edit": bool(edit),
+        "postings": posts, "edit": bool(edit), "others": others, "merged": swot.names_of(conn, sid),
         "has_dart": bool(get_setting(conn, sources.DART_KEY)), "message": _flash(request)})
 
 
@@ -111,3 +112,20 @@ def dart_key(request: Request, key: str = Form(""), clear: str = Form(""), back:
     conn.commit()
     request.app.state.flash = msg
     return RedirectResponse(back if back.startswith("/companies") else BACK, status_code=303)
+
+
+@router.post(BACK + "/{sid}/merge")
+def merge(request: Request, sid: int, other: str = Form(...)):
+    try:
+        swot.merge(request.app.state.db, sid, other)
+    except KeyError:
+        return RedirectResponse(BACK, status_code=303)
+    request.app.state.flash = f"「{other}」를 같은 회사로 합쳤어요. 다음 공고에 이 이름이 나와도 여기로 모여요."
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/{sid}/split")
+def split(request: Request, sid: int, other: str = Form(...)):
+    swot.split(request.app.state.db, other)
+    request.app.state.flash = "다른 회사로 뗐어요."
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)

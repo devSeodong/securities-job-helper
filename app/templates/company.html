@@ -41,6 +41,15 @@
       <ul class="swlist">{% for p in postings %}<li><a href="/postings/{{ p.id }}">{{ p.title }}</a></li>{% endfor %}</ul>
     </section>
     {% endif %}
+    <section class="lsection">
+      <h2 class="lsection__head">같은 회사 {{ tip("이름이 달라도 같은 회사면 합쳐 주세요(예: NH투자증권 · 엔에이치투자증권). 그 이름의 공고도 여기로 모이고, 다음 공고에도 기억해요.") }}</h2>
+      {% if merged %}<ul class="swlist">{% for m in merged %}<li><span>{{ m.name }}</span>
+        <form method="post" action="/companies/{{ sw.id }}/split" data-nobusy><input type="hidden" name="other" value="{{ m.norm }}"><button class="link muted" type="submit">떼기</button></form></li>{% endfor %}</ul>{% endif %}
+      {% if others %}<form method="post" action="/companies/{{ sw.id }}/merge" class="row-form" data-nobusy>
+        <select class="input select" name="other">{% for o in others %}<option>{{ o }}</option>{% endfor %}</select>
+        <button class="btn btn--weak btn--sm" type="submit">합치기</button></form>
+      {% elif not merged %}<p class="muted small">합칠 다른 회사가 없어요.</p>{% endif %}
+    </section>
     {% if sw.sources %}
     <section class="lsection">
       <h2 class="lsection__head">읽은 자료 {{ tip("최신화할 때 앱이 먼저 읽어 AI에 넘긴 것이에요. AI는 인터넷을 직접 보지 않아요.") }}</h2>

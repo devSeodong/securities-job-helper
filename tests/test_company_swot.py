@@ -117,3 +117,19 @@ def test_pages(client, monkeypatch):
     assert "직접 씀" in r.text and "이전 버전 1개" in r.text
     r = client.post("/companies/dart-key", data={"key": "abc", "back": "/companies/1"}, follow_redirects=True)
     assert "DART 인증키를 저장했어요" in r.text
+
+
+def test_merge_and_split(db, paths):
+    db.execute("INSERT INTO postings(company, title) VALUES ('NH투자증권', '신입'), ('엔에이치투자증권', '인턴')")
+    db.commit()
+    a = swot.get_or_create(db, "NH투자증권")
+    b = swot.get_or_create(db, "엔에이치투자증권")
+    swot.save_md(db, b, "# 엔에이치 분석")
+    assert len(swot.all_companies(db)) == 2
+    swot.merge(db, a, "엔에이치투자증권")
+    assert len(swot.all_companies(db)) == 1 and len(swot.all_companies(db)[0]["postings"]) == 2
+    assert swot.get_or_create(db, "엔에이치 투자증권") == a          # 다음에 나와도 여기로
+    assert any("엔에이치 분석" in r[0] for r in db.execute("SELECT md FROM company_swot_history WHERE swot_id = ?", (a,)))
+    assert [m["name"] for m in swot.names_of(db, a)] == ["엔에이치투자증권"]
+    swot.split(db, swot.names_of(db, a)[0]["norm"])
+    assert len(swot.all_companies(db)) == 2
