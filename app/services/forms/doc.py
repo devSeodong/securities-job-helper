@@ -31,6 +31,9 @@ PHOTO_RE = re.compile(r"^[\(\[]?\s*(증명\s*)?사\s*진\s*(부착|첨부|붙이
 SIGN_RE = re.compile(r"\(\s*(인|서명|signature)\s*\)|^서\s*명$|^날\s*인$", re.I)
 
 
+DOC_TITLE_RE = re.compile(r"지\s*원\s*서|이\s*력\s*서|입\s*사\s*원\s*서|신\s*청\s*서")   # 문서 제목은 표 제목으로 안 씀
+
+
 class FormError(Exception):
     """화면에 그대로 보여 줄 해요체 문장."""
 
@@ -44,6 +47,7 @@ class FormField:
     limit: int | None = None
     header: str = ""   # 세로 표의 머리글 줄 전체(자격증 표인지 어학 표인지 가를 때 씀)
     row_no: int = 0    # 세로 표에서 몇 번째 빈 줄인지(1부터)
+    section: str = ""  # 표 앞 제목(「2. 학력사항」)과 줄 이름표(「고등학교」)를 「 > 」로 이은 것. 이력서 묶음을 가를 때 씀
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -91,6 +95,30 @@ class _Doc:
                 for tr in tbl.findall(self.q("tr")):
                     rows.append([tc for tc in tr.findall(self.q("tc"))])
                 yield part, ti, rows
+
+    def headings(self) -> dict[tuple[str, int], str]:
+        """표마다 바로 앞의 짧은 글 줄(표 밖 문단) = 그 표의 제목(「2. 학력사항」)."""
+        out = {}
+        p_tag, tbl_tag, t_tag = self.q("p"), self.q("tbl"), self.q("t")
+        for part, root in self.parts.items():
+            last, ti = "", 0
+            for el in root.iter(p_tag, tbl_tag):
+                if el.tag == tbl_tag:
+                    if not any(a.tag == tbl_tag for a in el.iterancestors()):
+                        out[(part, ti)] = last
+                        last = ""          # 제목은 바로 뒤 표 하나에만
+                    else:
+                        out[(part, ti)] = ""   # 표 안 표는 바깥 표 제목을 따로 안 씀
+                    ti += 1
+                    continue
+                if any(a.tag == tbl_tag for a in el.iterancestors()):
+                    continue
+                # HWPX 는 표가 문단 안에 들어 있어 그 문단의 글에서 표 글은 뺀다
+                txt = "".join(t.text or "" for t in el.iter(t_tag) if _outside(t, el, tbl_tag))
+                txt = re.sub(r"\s+", " ", txt).strip()
+                if txt and len(txt) <= 30 and not DOC_TITLE_RE.search(txt):
+                    last = txt
+        return out
 
     def text(self, tc) -> str:
         if self.fmt == "docx":
@@ -166,6 +194,16 @@ class _Doc:
         tmp.replace(out)
 
 
+def _outside(t, el, tbl_tag) -> bool:
+    """글 조각 t 가 문단 el 안의 표에 든 글이 아니면 True."""
+    for a in t.iterancestors():
+        if a is el:
+            return True
+        if a.tag == tbl_tag:
+            return False
+    return True
+
+
 def _clean_label(s: str) -> tuple[str, bool]:
     required = "*" in s or "필수" in s
     s = re.sub(r"[\*※]|\(필수\)", "", s)
@@ -181,10 +219,15 @@ def _is_question(s: str) -> bool:
     return len(s) >= 12 and bool(QUESTION_RE.search(s) or LIMIT_RE.search(s))
 
 
+def _join(*parts: str) -> str:
+    return " > ".join(p for p in parts if p)
+
+
 def read_fields(path: Path) -> list[FormField]:
     d = _Doc(path)
     fields: list[FormField] = []
     taken: set[str] = set()
+    heads = d.headings()
 
     def add(f: FormField):
         if f.id not in taken:
@@ -194,46 +237,89 @@ def read_fields(path: Path) -> list[FormField]:
     for part, ti, rows in d.tables():
         texts = [[d.text(tc) for tc in row] for row in rows]
         hidden = [[d.merged_away(tc) for tc in row] for row in rows]
+        title = heads.get((part, ti), "")      # 표 앞 제목
+        inner = ""                               # 표 안 제목 줄(「학력사항」 한 칸짜리 줄)
+        side = ""                                # 왼쪽 세로로 합친 칸의 제목(「학 력」 | 구분 | 학교명 …)
         for ri, row in enumerate(texts):
+            # 표 안 제목 줄: 글이 한 칸뿐인 짧은 줄이고 다음 줄에 글이 있으면 그 아래 칸들의 제목
+            filled = [x for x in row if x]
+            if (len(row) == 1 and len(filled) == 1 and _is_label(filled[0])
+                    and ri + 1 < len(texts) and any(texts[ri + 1])):
+                inner = _clean_label(filled[0])[0]
+                continue
+            # 왼쪽 첫 칸이 여러 줄에 걸쳐 합쳐진 제목이면 그 칸은 빼고 본다
+            off = 0
+            if len(row) >= 3 and ri + 1 < len(rows) and len(rows[ri + 1]) == len(row) and hidden[ri + 1][0] and row[0] and _is_label(row[0]):
+                side = _clean_label(row[0])[0]
+            if hidden[ri][0] and side:
+                off = 1
+            elif row and row[0] == side and side:
+                off = 1
+            else:
+                side = ""
+            section = _join(title, inner, side)
+            cells = row[off:]
+            hid = hidden[ri][off:]
+            nxt_cells = texts[ri + 1][off:] if ri + 1 < len(texts) else None
+
+            def fid(r, c):
+                return f"{part}:{ti}:{r}:{c + off}"
+
             # 사진·서명: 「사진」 칸 자체가 붙일 자리, 「(인)」「(서명)」이 든 칸은 그 뒤에 서명 이미지
-            for ci, x in enumerate(row):
+            for ci, x in enumerate(cells):
                 if PHOTO_RE.match(x.replace("\n", " ")):
-                    nxt = row[ci + 1] if ci + 1 < len(row) else None
-                    target = ci + 1 if nxt == "" and not hidden[ri][ci + 1] else ci
-                    add(FormField(f"{part}:{ti}:{ri}:{target}", "증명사진", "photo"))
+                    nxt = cells[ci + 1] if ci + 1 < len(cells) else None
+                    target = ci + 1 if nxt == "" and not hid[ci + 1] else ci
+                    add(FormField(fid(ri, target), "증명사진", "photo"))
                 elif SIGN_RE.search(x):
-                    nxt = row[ci + 1] if ci + 1 < len(row) else None
-                    target = ci + 1 if nxt == "" and not hidden[ri][ci + 1] and not re.search(r"\(", x) else ci
-                    add(FormField(f"{part}:{ti}:{ri}:{target}", "서명", "sign"))
+                    nxt = cells[ci + 1] if ci + 1 < len(cells) else None
+                    target = ci + 1 if nxt == "" and not hid[ci + 1] and not re.search(r"\(", x) else ci
+                    add(FormField(fid(ri, target), "서명", "sign"))
             # 자소서: 질문 칸 + 다음 줄 빈 칸
-            if any(_is_question(x) for x in row) and ri + 1 < len(texts):
-                qtext = next(x for x in row if _is_question(x))
-                nxt = texts[ri + 1]
-                ci = next((c for c, x in enumerate(nxt) if not x and not hidden[ri + 1][c]), None)
-                if ci is not None and all(not x for x in nxt):
+            if any(_is_question(x) for x in cells) and nxt_cells is not None:
+                qtext = next(x for x in cells if _is_question(x))
+                ci = next((c for c, x in enumerate(nxt_cells) if not x and not hidden[ri + 1][c + off]), None)
+                if ci is not None and all(not x for x in nxt_cells):
                     m = LIMIT_RE.search(qtext)
                     label, req = _clean_label(qtext)
-                    add(FormField(f"{part}:{ti}:{ri + 1}:{ci}", label, "essay", req,
-                                  int(m.group(1).replace(",", "")) if m else None))
+                    add(FormField(fid(ri + 1, ci), label, "essay", req,
+                                  int(m.group(1).replace(",", "")) if m else None, section=section))
                     continue
+            is_head = len(cells) >= 2 and all(_is_label(x) for x in cells)
             # 세로: 이름표만 있는 줄 + 아래 빈 줄들
-            if len(row) >= 2 and all(_is_label(x) for x in row) and ri + 1 < len(texts) and all(not x for x in texts[ri + 1]):
-                header = " ".join(row)
+            if is_head and nxt_cells is not None and all(not x for x in nxt_cells):
+                header = " ".join(cells)
                 k, rj = 0, ri + 1
-                while rj < len(texts) and all(not x for x in texts[rj]) and len(texts[rj]) == len(row):
+                while rj < len(texts) and all(not x for x in texts[rj][off:]) and len(texts[rj]) == len(row):
                     k += 1
-                    for ci, h in enumerate(row):
+                    for ci, h in enumerate(cells):
                         label, req = _clean_label(h)
-                        add(FormField(f"{part}:{ti}:{rj}:{ci}", f"{label} {k}", "text", req, header=header, row_no=k))
+                        add(FormField(fid(rj, ci), f"{label} {k}", "text", req, header=header, row_no=k, section=section))
+                    rj += 1
+                continue
+            # 격자: 이름표 줄 + 아래 줄마다 「고등학교 | 빈 칸 …」 (학력 표). 칸 이름표는 머리글, 줄 이름표는 제목에
+            if is_head and len(cells) >= 3 and nxt_cells is not None and nxt_cells[0] and all(not x for x in nxt_cells[1:]):
+                header = " ".join(cells)
+                rj = ri + 1
+                while (rj < len(texts) and len(texts[rj]) == len(row) and texts[rj][off]
+                       and _is_label(texts[rj][off]) and all(not x for x in texts[rj][off + 1:])):
+                    rlabel = _clean_label(texts[rj][off])[0]
+                    for ci in range(1, len(cells)):
+                        if hidden[rj][ci + off]:
+                            continue
+                        label, req = _clean_label(cells[ci])
+                        add(FormField(fid(rj, ci), f"{rlabel} {label}", "text", req, header=header,
+                                      section=_join(section, rlabel)))
                     rj += 1
                 continue
             # 가로: 이름표 → 빈 칸
-            for ci in range(len(row) - 1):
-                if (_is_label(row[ci]) and not row[ci + 1] and not hidden[ri][ci + 1]
-                        and not PHOTO_RE.match(row[ci]) and not SIGN_RE.search(row[ci])):
-                    label, req = _clean_label(row[ci])
-                    m = LIMIT_RE.search(row[ci])
-                    add(FormField(f"{part}:{ti}:{ri}:{ci + 1}", label, "text", req, int(m.group(1).replace(",", "")) if m else None))
+            for ci in range(len(cells) - 1):
+                if (_is_label(cells[ci]) and not cells[ci + 1] and not hid[ci + 1]
+                        and not PHOTO_RE.match(cells[ci]) and not SIGN_RE.search(cells[ci])):
+                    label, req = _clean_label(cells[ci])
+                    m = LIMIT_RE.search(cells[ci])
+                    add(FormField(fid(ri, ci + 1), label, "text", req, int(m.group(1).replace(",", "")) if m else None,
+                                  section=section))
     return fields
 
 

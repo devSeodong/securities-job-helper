@@ -38,7 +38,7 @@ RULES = {
     "hs_admission": ("고등학교입학", "고교입학", "고등학교입학일", "고교입학일", "고등학교입학년월"),
     "hs_graduation": ("고등학교졸업", "고교졸업", "고등학교졸업일", "고교졸업일", "고등학교졸업년월"),
     "gpa": ("학점", "평점", "평균학점", "평균평점", "학점평균"),
-    "military": ("병역", "병역사항", "군필여부", "군별"),
+    "military": ("병역", "병역사항", "군필여부", "병역구분"),
     "hobby": ("취미",),
     "specialty": ("특기",),
 }
@@ -96,6 +96,11 @@ def rule_map(conn: sqlite3.Connection, pid: int, fields: list[FormField]) -> dic
             continue
         base = re.sub(r"\s*\d+$", "", f.label)
         if f.row_no:
+            # 제목이 자격·어학 아닌 묶음(대외활동 「기관」·경력 「기간」)이면 이력서 항목 칸이 먼저
+            rk = resume.key_by_label(base, f.header, f.row_no)
+            if rk and resume._split_key(rk)[0] not in ("자격증", "공인외국어시험"):
+                m[f.id] = rk
+                continue
             hint = _norm(f.header + " " + base)
             if any(h in hint for h in LANG_HINT) and (col := _lookup(LANG_COLS, base)):
                 m[f.id] = f"lang.{f.row_no}.{col}"
@@ -109,6 +114,11 @@ def rule_map(conn: sqlite3.Connection, pid: int, fields: list[FormField]) -> dic
         if key := _lookup(RULES, base):
             if "대학원" in (f.header or "") and key in SCHOOL_KEYS:
                 continue   # 대학원 칸에 대학교 값을 넣지 않는다
+            if _is_high_school(f.header) and key in SCHOOL_KEYS and key not in HIGH_SCHOOL_KEYS:
+                # 고등학교 줄의 전공·학점 칸에 대학교 값을 넣지 않는다. 장부 고등학교 줄에 같은 칸이 있으면 그것
+                if rk := resume.key_by_label(base, f.header, 1):
+                    m[f.id] = rk
+                continue
             m[f.id] = HIGH_SCHOOL_KEYS.get(key, key) if _is_high_school(f.header) else key
         elif rk := resume.key_by_label(base, f.header, 1):   # 경력·수상·교육 … 은 이력서 항목에서
             m[f.id] = rk

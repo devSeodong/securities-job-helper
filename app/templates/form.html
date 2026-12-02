@@ -60,7 +60,7 @@
       {% for r in g.rows %}
       <div class="ffield ffield--{{ r.state }}" id="{{ r.anchor }}">
         <div class="ffield__head"><strong class="wrap">{{ r.label }}{% if r.required %} <span class="is-red">*</span>{% endif %}</strong>
-          <span class="tag {{ {'filled': 'tag--gray', 'over': 'tag--red', 'wait': 'tag--orange', 'stop': 'tag--orange'}[r.state] }}">{{ {'filled': '직접 넣음' if r.source == 'manual' else '입력됨', 'over': '글자 수 넘음', 'wait': '비워 둠', 'stop': '멈춤'}[r.state] }}</span>
+          <span class="tag {{ {'filled': 'tag--gray', 'over': 'tag--red', 'wait': 'tag--orange', 'stop': 'tag--orange', 'none': 'tag--gray'}[r.state] }}">{{ {'filled': '직접 넣음' if r.source == 'manual' else '입력됨', 'over': '글자 수 넘음', 'wait': '비워 둠', 'stop': '멈춤', 'none': '비워 둠'}[r.state] }}</span>
           {% if r.limit %}<span class="muted small">{{ "{:,}".format(r.value|length if r.value else 0) }} / {{ "{:,}".format(r.limit) }}</span>{% endif %}</div>
         {% if r.kind in ("photo", "sign") %}
         <div class="ffield__value{% if not r.image %} is-empty{% endif %}">{% if r.image %}<img class="ffield__img ffield__img--{{ r.kind }}" src="/settings/images/{{ r.kind }}" alt="{{ r.key_label }}">{% else %}{{ r.note }} <a href="/settings#images">설정으로 가기</a>{% endif %}</div>
@@ -72,6 +72,7 @@
             <input type="hidden" name="field_id" value="{{ r.id }}">
             <select class="input select" name="key">
               <option value="" {% if not r.key %}selected{% endif %}>내 자료와 잇지 않음</option>
+              {% if r.key and r.key not in v.catalog_keys %}<option value="{{ r.key }}" selected>{{ r.key_label or r.key }}</option>{% endif %}
               {% for k, label in v.catalog %}<option value="{{ k }}" {% if k == r.key %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
             {% if r.kind == "essay" %}<textarea class="input textarea" name="value" rows="3" placeholder="직접 넣을 글 (비우면 내 자료 값을 써요)">{{ r.value if r.source == "manual" else "" }}</textarea>

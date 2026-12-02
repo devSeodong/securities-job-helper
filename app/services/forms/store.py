@@ -74,8 +74,7 @@ def add_form(conn: sqlite3.Connection, data_dir: Path, pid: int, filename: str, 
     if not fields:
         path.unlink(missing_ok=True)
         raise FormError("양식에서 채울 칸을 찾지 못했어요. 표로 된 지원서 양식인지 확인해 주세요.")
-    m = mapping.rule_map(conn, pid, fields)
-    m.update(mapping.ai_map(conn, pid, fields, m, provider))
+    m = plan_keys(conn, pid, fields, provider)
     fid = conn.execute(
         "INSERT INTO forms(posting_id, file_path, format, form_hash, mapping_json, fields_json, name, created_at)"
         " VALUES (?,?,?,?,?,?,?,?)",
@@ -83,6 +82,56 @@ def add_form(conn: sqlite3.Connection, data_dir: Path, pid: int, filename: str, 
          Path(filename).name, _now())).lastrowid
     conn.commit()
     return fid
+
+
+_PERIOD = re.compile(r"기간$")
+
+
+def _web_fields(fields: list[FormField]):
+    """문서 양식 칸 → 웹 지원서 칸 모양. 짝 맞추기를 웹 지원서와 같은 길(web.plan)로 한다."""
+    from app.services.apply import web
+    out = []
+    for f in fields:
+        if f.kind in ("photo", "sign"):
+            continue
+        label = re.sub(r"\s*\d+$", "", f.label) if f.row_no else f.label
+        last = (f.section or "").split(" > ")[-1]
+        if last and label.startswith(last + " "):   # 격자 표 「고등학교 학교명」 → 칸 이름은 「학교명」, 줄 이름은 제목에
+            label = label[len(last) + 1:]
+        out.append(web.WebField(sjh=f.id, label=label, type="text", tag="textarea" if f.kind == "essay" else "input",
+                                section=f.section or f.header, maxlength=f.limit, required=f.required,
+                                kind="essay" if f.kind == "essay" else "text"))
+    web._rows(out)
+    return out
+
+
+def _period_key(f, nth: int) -> str | None:
+    """「근무기간」「기간」처럼 시작·끝을 한 칸에 적는 칸 → r.묶음.n.시작일~종료일."""
+    from app.services.profile import resume
+    from app.services.profile.resume_catalog import END_COLS, START_COLS
+    if not _PERIOD.search(f.label):
+        return None
+    sec = resume._section_from_heading(f.section)
+    if not sec:
+        return None
+    cs = resume.cols(sec)
+    starts, ends = [c for c in cs if c in START_COLS], [c for c in cs if c in END_COLS]
+    return f"r.{sec}.{nth}.{starts[0]}~{ends[0]}" if starts and ends else None
+
+
+def plan_keys(conn: sqlite3.Connection, pid: int, fields: list[FormField], provider=None) -> dict[str, str]:
+    """칸 id → 항목 키. 웹 지원서와 같은 짝 맞추기(규칙 → 자소서 문항 → 제목+이름표 → 남은 칸만 AI 1번)."""
+    from app.services.apply import web
+    wf = _web_fields(fields)
+    rows = web.plan(conn, pid, wf, provider, use_ai=True)
+    keys = {r["f"]["sjh"]: r["key"] for r in rows if r["key"]}
+    seen: dict[tuple[str, str], int] = {}
+    for f in wf:   # 「기간」 한 칸은 웹처럼 시작·끝 두 칸으로 나누지 않고 이어 적는다
+        k = (f.section, web.norm_label(f.label))
+        seen[k] = seen.get(k, 0) + 1
+        if pk := _period_key(f, seen[k]):
+            keys[f.sjh] = pk
+    return keys
 
 
 def anchor(field_id: str) -> str:
@@ -114,6 +163,13 @@ def _group(key: str | None, conn, cache: dict) -> str:
     return "기타"
 
 
+def _section_group(section: str) -> str:
+    """양식의 표 제목(「2. 학력사항」)이 있으면 그 이름으로 묶는다(번호는 뺀다). 자소서 칸은 문항별로."""
+    head = (section or "").split(" > ")[0]
+    head = re.sub(r"^\s*[\dⅠ-Ⅻ①-⑳]+[.)]?\s*|^\s*[가-하][.)]\s*", "", head).strip()
+    return "" if not head or "자기소개" in head or "자소서" in head else head
+
+
 def view(conn: sqlite3.Connection, fid: int) -> dict:
     f = _form(conn, fid)
     p = conn.execute("SELECT id, company, title FROM postings WHERE id = ?", (f["posting_id"],)).fetchone()
@@ -121,6 +177,10 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
     m, manual = json.loads(f["mapping_json"]), json.loads(f["manual_json"])
     labels = dict(mapping.catalog(conn, f["posting_id"]))
     prof = mapping._profile(conn)
+    from app.services.apply import web
+    from app.services.profile import resume
+    resume.refresh_auto(conn)
+    res_items = resume.items(conn)
     rows, cache = [], {}
     img_ok = doc.images_supported(f["format"])
     for fd in fields:
@@ -140,19 +200,22 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
         val = manual.get(fd.id)
         source = "manual" if val else None
         if not val and key:
-            val = mapping.value_for(conn, key, prof)
+            val = web.key_value(conn, key, res_items, prof)
             source = "data" if val else None
+        gone = "" if val else web._not_in_history(res_items, key)
         n = len(val) if val else 0
         if val and fd.limit and n > fd.limit:
             state, note = "over", f"{n:,} / {fd.limit:,}자, {n - fd.limit:,}자 넘었어요"
         elif val:
             state, note = "filled", f"{n:,} / {fd.limit:,}자" if fd.limit else ""
+        elif gone:
+            state, note = "none", gone + ". 비워 둘게요"
         elif fd.kind == "essay" and key:
             state, note = "wait", "아직 확정한 답이 없어서 비워 둘게요"
         else:
             state, note = "stop", "내 자료에 없는 칸이라 멈췄어요"
-        rows.append({**fd.to_dict(), "key": key, "key_label": labels.get(key, ""), "value": val, "source": source,
-                     "state": state, "note": note, "anchor": anchor(fd.id), "group": _group(key, conn, cache) if fd.kind != "essay" or key else "자소서"})
+        rows.append({**fd.to_dict(), "key": key, "key_label": labels.get(key) or (resume.key_label(key) if (key or "").startswith("r.") else ""), "value": val, "source": source,
+                     "state": state, "note": note, "anchor": anchor(fd.id), "group": _section_group(fd.section) or (_group(key, conn, cache) if fd.kind != "essay" or key else "자소서")})
     order = {g: i for i, g in enumerate(GROUPS)}
     groups: dict[str, dict] = {}
     for r in rows:
@@ -165,7 +228,8 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
         g["summary"] = ", ".join(r["value"].splitlines()[0][:16] for r in filled[:2] if r["kind"] == "text" and r["value"])
         if g["name"].startswith("자소서") and filled:
             g["summary"] = f"{len(filled[0]['value']):,}자" + (f" / {filled[0]['limit']:,}자" if filled[0]["limit"] else "")
-    glist = sorted(groups.values(), key=lambda g: (order.get(g["name"], 50 if g["name"].startswith("자소서") else 99), g["name"]))
+    first = {g: i for i, g in enumerate(groups)}   # 양식 제목으로 묶은 건 양식 순서대로
+    glist = sorted(groups.values(), key=lambda g: (order.get(g["name"], 50 if g["name"].startswith("자소서") else 10 + first[g["name"]] / 1000), g["name"]))
     run = conn.execute("SELECT * FROM fill_runs WHERE form_id = ? ORDER BY id DESC LIMIT 1", (fid,)).fetchone()
     run = dict(run) if run else None
     if run:
@@ -177,6 +241,7 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
             g["summary"] = ", ".join(r["key_label"] for r in g["rows"] if r["state"] == "filled")
     return {"form": dict(f), "posting": dict(p), "rows": rows, "groups": glist, "done": done, "total": len(rows),
             "stopped": [r for r in rows if r["state"] == "stop"], "catalog": mapping.catalog(conn, f["posting_id"]),
+            "catalog_keys": {k for k, _ in mapping.catalog(conn, f["posting_id"])},
             "run": run}
 
 
@@ -221,7 +286,7 @@ def fill(conn: sqlite3.Connection, outputs_dir: Path, fid: int) -> dict:
     check = {
         "over": [{"label": r["label"], "note": r["note"]} for r in v["rows"] if r["state"] == "over"],
         "required_empty": [r["label"] for r in v["rows"] if r["required"] and not r["value"] and not r.get("image")],
-        "empty": [r["label"] for r in v["rows"] if not r["value"] and not r.get("image")],
+        "empty": [r["label"] for r in v["rows"] if not r["value"] and not r.get("image") and r["state"] != "none"],
         "cut": cut,
     }
     status = "done" if not check["empty"] else "paused"
