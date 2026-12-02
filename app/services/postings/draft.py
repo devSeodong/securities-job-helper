@@ -305,11 +305,16 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     current = (vs[0]["text"] or "").strip() if vs else ""      # 다시 쓰기는 지금 글을 바탕으로
     last = (vs[0]["notes"] or {}) if vs else {}
     feedback = open_feedback(conn, qid) if current else []
-    # 체크를 푼 경험: 지금 글(또는 그 바탕이 된 초안)에 쓰였는데 이번 쓸 경험에 없는 것
-    before = set(vs[0]["experience_ids"] if vs else []) | set(last.get("experience_ids") or [])
+    # 체크를 푼 경험: 지금 글(또는 그 바탕이 된 초안)에 쓰였는데 이번 쓸 경험에 없는 것.
+    # 체크를 풀고 「저장」부터 누르면 최신 버전엔 그 경험이 없으니, 앞 버전들에 쓰였고 지금 글에 그 이야기가 남은 것도 본다
+    latest = set(vs[0]["experience_ids"] if vs else []) | set(last.get("experience_ids") or [])
+    before = set(latest)
+    for v in vs[1:]:
+        before |= set(v["experience_ids"] or []) | set((v["notes"] or {}).get("experience_ids") or [])
     removed = [dict(r) for r in conn.execute(
         f"SELECT id, title, card_text FROM experiences WHERE id IN ({','.join('?' * len(before))})", tuple(before))
         if r["id"] not in exp_ids] if before and current else []
+    removed = [e for e in removed if e["id"] in latest or _lingering(conn, {"sentences": [{"text": current}]}, [e], exp_ids)]
     if vs and vs[0]["source"] == "ai" and not last.get("fit") and not feedback and not removed:
         current = last.get("base", "")      # 방금 AI 가 쓴 글 그대로면 그 초안의 바탕으로(누를 때마다 글이 떠돌지 않게, 같은 입력은 캐시)
     data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current, feedback=feedback, removed=removed))

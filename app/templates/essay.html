@@ -274,13 +274,15 @@
   const ta = document.getElementById("text"), btn = document.getElementById("fbbtn"), pop = document.getElementById("fbpop");
   if (!ta || !btn || !pop) return;
   let quote = "", at = null;
-  // 드래그를 끝낸 자리 바로 아래에 띄운다(답 칸 위 규칙 줄과 겹치지 않게). 키보드로 고르면 답 칸 아래쪽에
+  // 드래그를 끝낸 자리 바로 아래에 띄운다(화면 기준 fixed: 감싼 칸의 위치·스크롤과 상관없이 마우스 자리에).
+  // 키보드로 고르면 답 칸 안 커서 줄 근처(칸 위쪽)에. 화면 밖으로 나가면 안쪽으로 당긴다
   const place = (el) => {
     const r = ta.getBoundingClientRect();
-    const x = at ? at.x : r.left + 16, y = at ? at.y + 18 : r.bottom - 48;
-    const w = el.offsetWidth || 120;
-    el.style.left = (window.scrollX + Math.max(8, Math.min(x - 20, window.innerWidth - w - 16))) + "px";
-    el.style.top = (window.scrollY + y) + "px";
+    const w = el.offsetWidth || 120, h = el.offsetHeight || 32;
+    let x = at ? at.x - 20 : r.left + 16, y = at ? at.y + 14 : Math.max(r.top + 16, 16);
+    if (y + h > window.innerHeight - 8) y = (at ? at.y - h - 14 : window.innerHeight - h - 8);
+    el.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 16)) + "px";
+    el.style.top = Math.max(8, y) + "px";
   };
   const check = (e) => {
     at = e && e.type === "mouseup" ? {x: e.clientX, y: e.clientY} : null;
@@ -288,7 +290,9 @@
     btn.hidden = quote.length < 2 || !pop.hidden;
     if (!btn.hidden) place(btn);
   };
-  ta.addEventListener("mouseup", check);
+  // 드래그를 답 칸 밖에서 놓아도(글 끝을 넘겨 끌 때) 잡는다
+  document.addEventListener("mouseup", (e) => { if (document.activeElement === ta) setTimeout(() => check(e), 0); });
+  window.addEventListener("scroll", () => { btn.hidden = true; }, {passive: true});
   ta.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") check(e); });
   ta.addEventListener("input", () => { btn.hidden = true; });
   ta.addEventListener("scroll", () => { btn.hidden = true; });
