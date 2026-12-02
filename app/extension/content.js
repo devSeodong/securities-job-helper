@@ -64,7 +64,11 @@ S.scan = (base) => {
   };
   const shown = (el) => {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-    return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none";
+    if (!((r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none")) return false;
+    // 주소 복사용처럼 화면 밖(left:-9999px)·투명하게 숨겨 둔 칸은 동생이 적는 칸이 아니다
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0 || Number(s.opacity) === 0) return false;
+    if (el.tagName === "TEXTAREA" && (r.width < 20 || r.height < 10)) return false;
+    return true;
   };
   // 칸 주변 글에서 이름표 찾기: 표의 왼쪽 칸 → 표 머리글 → 앞 형제 → 부모 글 → placeholder
   const around = (el) => {

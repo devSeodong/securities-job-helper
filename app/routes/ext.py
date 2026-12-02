@@ -224,6 +224,13 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s·・()\[\]/_\-]+", "", s or "").lower()
 
 
+def _on_page(p: dict, seen: str) -> bool:
+    """저장해 둔 공고의 회사 이름이 지금 화면 글(`_norm(norm(글))`)에 나오는가. 회사 이름을 모르면 아니라고 본다."""
+    from app.services.company.sources import norm
+    name = _norm(norm(p.get("company") or ""))
+    return len(name) >= 2 and name in seen
+
+
 def _twin(conn, pid: int) -> int | None:
     """회사와 공고 이름이 같은 먼저 저장한 공고."""
     me = conn.execute("SELECT company, title FROM postings WHERE id = ?", (pid,)).fetchone()
@@ -266,13 +273,28 @@ async def posting(request: Request):
     # 지원서 안쪽 화면(자소서 문항 칸이 있는 화면)이면 새 공고로 만들지 않고, 저장해 둔 그 공고에 문항을 더한다.
     # 자소서 문항은 대개 「지원하기」를 누른 뒤에만 보여서 공고 화면만 읽어서는 못 가져온다
     fields = web.fields_from(body.get("fields") or [])
-    if web.essays_from(fields):
+    # 동생이 패널에서 저장한 공고를 골랐는데 이 화면에 자소서 칸이 없으면 새 공고를 만들지 않고 알려 준다
+    chosen = body.get("pid") if isinstance(body.get("pid"), int) and store.detail(conn, body.get("pid")) else None
+    if chosen and not web.essays_from(fields):
+        name = _label(dict(store.detail(conn, chosen)))
+        return {"ok": False, "msg": f"이 화면에서 자소서 문항 칸을 못 찾았어요. 「{name}」의 문항이 보이는 지원서 화면에서 다시 눌러 주세요. "
+                                    "문항을 직접 붙여 넣으려면 앱의 공고 화면에서 할 수 있어요.", "open": f"/postings/{chosen}"}
+    # 동생이 패널에서 「새 공고로 저장」을 고르면 칸은 보지 않고 공고로 저장한다
+    if web.essays_from(fields) and body.get("pid") != "new":
         pid = body.get("pid") if isinstance(body.get("pid"), int) and store.detail(conn, body.get("pid")) else None
-        pid = pid or _match(conn, url) or (body.get("last") if isinstance(body.get("last"), int)
-                                           and store.detail(conn, body.get("last")) else None)
+        if not pid:
+            # 앱이 짐작한 공고(지원 사이트 호스트·마지막 저장 공고)는 그 회사 이름이 이 화면에 나올 때만 쓴다.
+            from app.services.company.sources import norm
+            # 짐작만으로 붙이면 전혀 다른 회사 공고에 문항이 들어간다(다른 날 저장한 공고가 마지막 저장 공고로 남아 있을 때)
+            seen = _norm(norm(f"{title}\n{text}"))
+            for guess in (_match(conn, url), body.get("last")):
+                if isinstance(guess, int) and (p := store.detail(conn, guess)) and _on_page(dict(p), seen):
+                    pid = guess
+                    break
         if not pid:
             return {"ok": False, "pick": True,
-                    "msg": "자소서 문항이 있는 지원서 화면이에요. 새 공고로 만들지 않을게요. 어느 공고의 지원서인지 골라 주세요."}
+                    "msg": "자소서 칸이 있는 화면인데 어느 공고인지 모르겠어요. 저장해 둔 공고를 고르거나, "
+                           "이 화면이 공고라면 「새 공고로 저장」을 골라 다시 눌러 주세요."}
         n = web.import_essays(conn, pid, fields)
         if host := _host(url):   # 다음부터 이 지원 사이트는 이 공고로
             hosts = get_setting(conn, HOSTS) or {}
