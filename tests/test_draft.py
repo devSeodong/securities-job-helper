@@ -353,3 +353,25 @@ def test_plan_turns_on_swot_where_needed(db, posting):
     assert "swot 에 true/false" in llm.prompts[-1]
     use = dict(db.execute("SELECT id, use_swot FROM essay_questions WHERE posting_id = ?", (pid,)).fetchall())
     assert use[q1] == 1 and use[q2] == 0
+
+
+def test_unchecked_experience_is_taken_out(db, posting):
+    """체크를 푼 경험은 지금 글에서 빼라고 짚고, 그래도 남으면 한 번 더."""
+    pid, q2 = posting
+    db.execute("UPDATE experiences SET title = 'SSAFY 알고리즘 스터디' WHERE id = 2")
+    db.commit()
+    essays.save(db, pid, q2, "투자동아리 이야기. SSAFY 알고리즘 스터디를 열었습니다.", [1, 2])
+
+    class Sticky(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            keep = "그 문장을 빼고 다시 써" not in prompt
+            sents = [{"text": "투자동아리에서 보고서를 맡았습니다.", "src": ["E1.role"]}]
+            if keep:
+                sents.append({"text": "SSAFY 알고리즘 스터디도 열었습니다.", "src": ["T"]})
+            return Reply(text=json.dumps({"sentences": sents, "gaps": []}, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    llm = Sticky()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    assert "뺄 경험 (지원자가 체크를 풀었어" in llm.prompts[0] and "- SSAFY 알고리즘 스터디" in llm.prompts[0]
+    assert len(llm.prompts) == 2 and "SSAFY" not in essays.versions(db, q2)[0]["text"]

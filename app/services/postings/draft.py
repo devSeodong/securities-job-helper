@@ -19,7 +19,7 @@ from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v4"   # v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
-DRAFT_VERSION = "essay-draft-v8"   # v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+DRAFT_VERSION = "essay-draft-v9"   # v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -236,7 +236,7 @@ JSON 하나만 답해:
 
 
 def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], missed: list[str] | None = None,
-                  current: str = "", feedback: list[dict] | None = None) -> str:
+                  current: str = "", feedback: list[dict] | None = None, removed: list | None = None) -> str:
     exps = [conn.execute("SELECT * FROM experiences WHERE id = ?", (i,)).fetchone() for i in exp_ids]
     exp_lines = []
     for e in [e for e in exps if e]:
@@ -252,6 +252,9 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], misse
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
         *(["", "지금 글 (T, 이 글을 바탕으로 고쳐 써):", current[:MAX_CURRENT]] if current else []),
+        *(["", "뺄 경험 (지원자가 체크를 풀었어. 지금 글에 이 경험 이야기가 있으면 그 문장·문단을 모두 빼고, 남은 쓸 경험으로 채워):",
+               *[f"- {e['title']}" + (f" / {(e['card_text'] or '')[:120]}" if e["card_text"] else "") for e in removed]]
+          if removed and current else []),
         *(["", "지원자 피드백 (꼭 반영):", *[f"F{f['id']} 「{f['quote'][:300]}」 → {f['note'][:300]}" for f in feedback]]
           if feedback else []),
         *(["", f"앞서 쓴 초안에서 쓸 경험 {', '.join(missed)} 이(가) 빠졌어. 이 경험도 장면이나 받쳐 주는 문장으로 꼭 넣어 다시 써."]
@@ -302,18 +305,30 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
     current = (vs[0]["text"] or "").strip() if vs else ""      # 다시 쓰기는 지금 글을 바탕으로
     last = (vs[0]["notes"] or {}) if vs else {}
     feedback = open_feedback(conn, qid) if current else []
-    if vs and vs[0]["source"] == "ai" and not last.get("fit") and not feedback:
+    # 체크를 푼 경험: 지금 글(또는 그 바탕이 된 초안)에 쓰였는데 이번 쓸 경험에 없는 것
+    before = set(vs[0]["experience_ids"] if vs else []) | set(last.get("experience_ids") or [])
+    removed = [dict(r) for r in conn.execute(
+        f"SELECT id, title, card_text FROM experiences WHERE id IN ({','.join('?' * len(before))})", tuple(before))
+        if r["id"] not in exp_ids] if before and current else []
+    if vs and vs[0]["source"] == "ai" and not last.get("fit") and not feedback and not removed:
         current = last.get("base", "")      # 방금 AI 가 쓴 글 그대로면 그 초안의 바탕으로(누를 때마다 글이 떠돌지 않게, 같은 입력은 캐시)
-    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current, feedback=feedback))
+    data = complete_json(conn, provider, "essay_draft", DRAFT_VERSION, _draft_prompt(conn, p, card, q, exp_ids, notes, current=current, feedback=feedback, removed=removed))
     if not isinstance(data, dict):
         raise LLMError("AI 답을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.")
     missed = _missed(data, exp_ids)
     if missed:      # 쓸 경험이 빠진 초안이면 그 경험을 짚어 한 번만 다시
         again = complete_json(conn, provider, "essay_draft", DRAFT_VERSION,
-                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current, feedback))
+                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current, feedback, removed))
         if isinstance(again, dict) and again.get("sentences") and len(_missed(again, exp_ids)) < len(missed):
             data = again
         missed = _missed(data, exp_ids)
+    if removed and (left := _lingering(conn, data, removed, exp_ids)):   # 뺄 경험 이야기가 남았으면 한 번만 다시
+        again = complete_json(conn, provider, "essay_draft", DRAFT_VERSION,
+                              _draft_prompt(conn, p, card, q, exp_ids, notes, [f"E{i}" for i in missed], current, feedback, removed)
+                              + f"\n\n앞서 쓴 글에 뺄 경험 이야기({', '.join(left)})가 남았어. 그 문장을 빼고 다시 써.")
+        if isinstance(again, dict) and again.get("sentences") and len(_lingering(conn, again, removed, exp_ids)) < len(left):
+            data = again
+            missed = _missed(data, exp_ids)
 
     valid_exp = set(exp_ids)
     slot_no: dict[str, int] = {}
@@ -384,6 +399,19 @@ def add_feedback(conn, qid: int, quote: str, note: str) -> int:
         fid = conn.execute("INSERT INTO essay_feedback(essay_question_id, quote, note) VALUES (?, ?, ?)", (qid, quote, note)).lastrowid
     conn.commit()
     return fid
+
+
+def _lingering(conn, data: dict, removed: list[dict], exp_ids: list[int]) -> list[str]:
+    """뺄 경험의 제목 낱말 중 남은 쓸 경험엔 없는 낱말이 글에 남았으면 그 낱말들."""
+    text = " ".join(str(x.get("text") or "") for x in data.get("sentences") or [] if isinstance(x, dict))
+    kept = " ".join(f"{r[0]} {r[1] or ''}" for r in conn.execute(
+        f"SELECT title, card_text FROM experiences WHERE id IN ({','.join('?' * len(exp_ids))})", tuple(exp_ids))) if exp_ids else ""
+    out = []
+    for e in removed:
+        for w in re.findall(r"[A-Za-z]{3,}|[가-힣]{3,}", e["title"] or ""):
+            if w not in kept and w in text and w not in out:
+                out.append(w)
+    return out
 
 
 def _missed(data: dict, exp_ids: list[int]) -> list[int]:
