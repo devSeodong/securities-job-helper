@@ -52,6 +52,7 @@ def test_star_never_reaches_essay_recommendation():
     """⭐ 는 문항별 추천·AI 나누기·초안 코드에 들어가지 않는다."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "app" / "services" / "postings"
-    for name in ("draft.py", "essays.py"):
-        src = (root / name).read_text(encoding="utf-8")
-        assert "star" not in src, name
+    assert "star" not in (root / "draft.py").read_text(encoding="utf-8")
+    src = (root / "essays.py").read_text(encoding="utf-8")
+    sug = src[src.index("def suggest"):src.index("\ndef ", src.index("def suggest") + 5)]
+    assert "star" not in sug                 # 추천은 ⭐ 를 모른다(목록에서 보이는 순서만 ⭐ 가 앞)

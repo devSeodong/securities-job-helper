@@ -128,7 +128,7 @@
       {% for e in exps %}
       <li{% if loop.index > 7 %} class="is-more" hidden{% endif %} data-q="{{ (e.title ~ ' ' ~ (e.card_text or ''))|lower }}"><label class="item">
         <input type="checkbox" name="exp" value="{{ e.id }}" {{ "checked" if e.linked }}>
-        <span class="item__body"><strong>{{ e.title }}</strong>
+        <span class="item__body"><strong>{% if e.star %}<span class="star is-on" title="즐겨찾기">★</span>{% endif %}{{ e.title }}</strong>
           {% if e.why %}<span class="exp-pick__why">AI가 고른 까닭 · {{ e.why }}</span>{% endif %}
           {% if e.card_text %}<small class="exp-pick__card">{{ e.card_text }}</small>{% endif %}</span>
         {% if e.used_in %}<span class="tag tag--gray">{{ e.used_in }}번에 씀</span>{% elif e.suggested %}<span class="tag tag--blue">추천</span>{% endif %}

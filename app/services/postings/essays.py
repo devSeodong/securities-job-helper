@@ -117,7 +117,7 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     last_draft = next((x for x in vs if x["kind"] == "AI 초안"), None)
     linked = set(current["experience_ids"]) if current else set()
     exps = [dict(r) for r in conn.execute(
-        "SELECT id, title, card_text, tags_json FROM experiences WHERE status != 'removed' ORDER BY id")]
+        "SELECT id, title, card_text, tags_json, star FROM experiences WHERE status != 'removed' ORDER BY id")]
     pl = conn.execute("SELECT experience_ids_json, reason, exp_reasons_json FROM essay_plans WHERE essay_question_id = ?",
                       (qid,)).fetchone()
     plan = {"experience_ids": json.loads(pl[0]), "reason": pl[1], "why": json.loads(pl[2] or "{}")} if pl else None
@@ -130,7 +130,8 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
         e["linked"] = e["id"] in linked and not e["used_in"]
         e["suggested"] = e["id"] in sug and not e["used_in"]
         e["why"] = (plan or {}).get("why", {}).get(str(e["id"]), "") if not e["used_in"] else ""
-    exps.sort(key=lambda e: (bool(e["used_in"]), not e["linked"], not e["suggested"], e["id"]))
+    # 보이는 순서만: 체크 → 추천 → ⭐ → 나머지. ⭐ 는 추천(suggest)·AI 나누기·초안엔 섞지 않는다
+    exps.sort(key=lambda e: (bool(e["used_in"]), not e["linked"], not e["suggested"], not e["star"], e["id"]))
     others = [dict(r) for r in conn.execute(
         "SELECT id, no, text FROM essay_questions WHERE posting_id = ? ORDER BY no, id", (pid,))]
     gaps = [dict(r) for r in conn.execute(
