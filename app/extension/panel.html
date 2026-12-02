@@ -16,6 +16,7 @@
 <nav class="seg" role="tablist">
   <button class="seg__btn is-on" data-pane="apply" role="tab">지원서 채우기</button>
   <button class="seg__btn" data-pane="save" role="tab">공고 저장</button>
+  <button class="seg__btn" data-pane="story" role="tab">합격 수기</button>
 </nav>
 
 <section class="pane" id="pane-apply">
@@ -50,6 +51,13 @@
   <p class="msg" id="save-msg"></p>
   <h3 class="sites__title">공고 사이트 바로 가기</h3>
   <div class="sites" id="sites"></div>
+</section>
+
+<section class="pane" id="pane-story" hidden>
+  <p class="msg">카페·블로그에서 연 합격 수기 글 한 건을 앱에 저장해요. 글 속 이미지 글자와 첨부(PDF·한글·워드)도 지금 로그인된 그대로 받아 읽어요. 앱이 카페를 돌아다니며 모으지는 않아요.</p>
+  <button class="btn btn--primary" id="story">이 글을 합격 수기로 저장</button>
+  <p class="msg" id="story-msg"></p>
+  <p class="muted">첨부가 안 붙으면 첨부를 크롬에서 열고(PDF 가 탭에 열린 상태) 이 버튼을 한 번 더 누르세요. 방금 저장한 수기에 붙여요.</p>
 </section>
 
 <script src="panel.js"></script>

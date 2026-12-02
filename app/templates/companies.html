@@ -34,6 +34,16 @@
 <section class="card"><p class="muted">아직 공고가 없어요. 공고를 넣거나 아래에서 회사 이름으로 바로 만들 수 있어요.</p></section>
 {% endif %}
 
+<section class="lsection" id="stories">
+  <div class="lhead"><h2 class="lsection__head">합격 수기 {{ stories|length }}건 {{ tip("크롬 확장 패널의 「합격 수기」 탭에서 카페·블로그 글을 한 건씩 저장해요. 첨부 PDF 도 같이 읽어요. 남의 경험이라 내 경험 장부에는 넣지 않아요.") }}</h2>
+    {% if stories|length > 1 %}{{ finder("#story-list", "li", "수기 찾기") }}{% endif %}</div>
+  {% if stories %}
+  <ul class="swlist" id="story-list">{% for st in stories %}<li data-q="{{ st.title }} {{ st.company }}"{% if loop.index > 10 %} class="find-off-more" hidden{% endif %}>
+    <a href="/stories/{{ st.id }}">{{ st.title or st.url }}</a><small class="muted">{{ st.company or "회사 모름" }}{% if st.files %} · 첨부 {{ st.files|length }}{% endif %} · {{ st.created_at|when }}</small></li>{% endfor %}</ul>
+  {% if stories|length > 10 %}<button class="link muted" type="button" onclick="document.querySelectorAll('#story-list .find-off-more').forEach(x => x.hidden = false); this.remove()">{{ stories|length - 10 }}건 더 보기</button>{% endif %}
+  {% else %}<p class="muted small">아직 없어요. 카페에서 수기 글을 열고 확장 패널 「합격 수기」 탭의 「이 글을 합격 수기로 저장」을 눌러 주세요.</p>{% endif %}
+</section>
+
 <section class="lsection">
   <h2 class="lsection__head">다른 회사 분석하기 {{ tip("공고 없이 회사 이름만으로도 만들 수 있어요. 최신화할 때 뉴스·공시를 읽고 AI를 1번 불러요.") }}</h2>
   <form method="post" action="/companies/open" class="row-form">

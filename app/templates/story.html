@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ s.title or "합격 수기" }} · 커리어원장{% endblock %}
+{% block content %}
+<a class="back" href="{{ '/companies/' ~ sw.id if sw else '/companies#stories' }}">‹ {{ sw.company ~ " 분석" if sw else "합격 수기" }}</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">{{ page.headline }}</h1>
+    <p class="sub">{{ s.company or "회사를 아직 몰라요" }} · {{ s.created_at|when }} 저장 · 글 {{ "{:,}".format(s.body|length) }}자</p>
+  </div>
+  <div class="pagehead__actions">
+    <a class="btn btn--weak" href="{{ s.url }}" target="_blank" rel="noopener">원문 보기</a>
+    <form method="post" action="/stories/{{ s.id }}/delete" data-confirm="이 수기를 지울까요? 저장한 첨부도 같이 지워져요." data-confirm-ok="지우기"><button class="btn btn--ghost" type="submit">지우기</button></form>
+  </div>
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+
+<div class="swgrid">
+  <section class="card"><div class="story__body">{{ s.body }}</div></section>
+  <aside class="swside">
+    <section class="lsection">
+      <h2 class="lsection__head">어느 회사 수기인가요</h2>
+      <form method="post" action="/stories/{{ s.id }}/company" class="row-form" data-nobusy>
+        <input class="input" name="company" list="company-names" value="{{ s.company }}" placeholder="회사 이름">
+        <datalist id="company-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+        <button class="btn btn--weak btn--sm" type="submit">저장</button>
+      </form>
+    </section>
+    {% if s.files %}
+    <section class="lsection">
+      <h2 class="lsection__head">첨부 {{ s.files|length }}개</h2>
+      <ul class="swlist">{% for f in s.files %}<li><a href="/stories/{{ s.id }}/files/{{ f.name|urlencode }}">{{ f.name }}</a><small class="muted">{{ "글 " ~ "{:,}".format(f.chars) ~ "자" if f.chars else "글자 못 읽음" }}</small></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

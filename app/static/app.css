@@ -1377,3 +1377,4 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .swchips dd { margin: 2px 0 0; font-size: 14px; color: var(--t-gray700); }
 .dartkey summary { cursor: pointer; font-size: 14px; }
 .md blockquote { margin: 6px 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--t-line2); color: var(--t-gray700); }
+.story__body { white-space: pre-wrap; line-height: 1.8; font-size: 15px; word-break: keep-all; overflow-wrap: anywhere; }

@@ -58,13 +58,73 @@ def links(company: str) -> list[dict]:
     ]
 
 
+# ---------------------------------------------------------------- 같은 회사 가르기
+# 이름으로 가른다(sources.norm: (주)·주식회사·띄어쓰기 무시). 이름을 다르게 쓴 같은 회사(NH투자증권·엔에이치투자증권)는
+# 동생이 「같은 회사로 합치기」로 묶고, 그 이름은 설정 company.alias(이름 → 대표 이름)에 남아 다음 공고에도 쓴다.
+ALIAS = "company.alias"
+
+
+def aliases(conn) -> dict[str, str]:
+    from app.db.settings import get_setting
+    return get_setting(conn, ALIAS) or {}
+
+
+def key(conn, company: str) -> str:
+    n = sources.norm(company)
+    return aliases(conn).get(n, n)
+
+
+def names_of(conn, sid: int) -> list[str]:
+    """이 회사로 합친 다른 이름들."""
+    n = get(conn, sid)["norm"]
+    out = {}
+    for r in conn.execute("SELECT company FROM postings WHERE company != ''"):
+        if sources.norm(r["company"]) != n and key(conn, r["company"]) == n:
+            out[sources.norm(r["company"])] = r["company"]
+    for a, t in aliases(conn).items():
+        if t == n and a not in out:
+            out[a] = a
+    return [{"norm": k, "name": v} for k, v in out.items()]
+
+
+def merge(conn, sid: int, other: str) -> None:
+    """다른 이름(other)을 이 회사로. 그 이름으로 만든 분석이 있으면 이 회사 기록에 옮기고 지운다."""
+    from app.db.settings import set_setting
+    target = get(conn, sid)["norm"]
+    o = key(conn, other)
+    if not o or o == target:
+        return
+    al = aliases(conn)
+    for a, t in list(al.items()):   # 그 이름에 묶였던 이름들도 같이
+        if t == o:
+            al[a] = target
+    al[o] = target
+    al.pop(target, None)
+    set_setting(conn, ALIAS, al)
+    row = conn.execute("SELECT id, md FROM company_swot WHERE norm = ?", (o,)).fetchone()
+    if row:
+        conn.execute("UPDATE company_swot_history SET swot_id = ? WHERE swot_id = ?", (sid, row["id"]))
+        _keep(conn, sid, row["md"] or "", "ai")
+        conn.execute("DELETE FROM company_swot WHERE id = ?", (row["id"],))
+    conn.commit()
+
+
+def split(conn, other_norm: str) -> None:
+    """합친 이름을 다시 다른 회사로."""
+    from app.db.settings import set_setting
+    al = aliases(conn)
+    al.pop(other_norm, None)
+    set_setting(conn, ALIAS, al)
+    conn.commit()
+
+
 # ---------------------------------------------------------------- 저장
 
 def get_or_create(conn: sqlite3.Connection, company: str) -> int:
     company = (company or "").strip()
     if not company:
         raise ValueError("회사 이름이 없어요.")
-    n = sources.norm(company)
+    n = key(conn, company)
     row = conn.execute("SELECT id FROM company_swot WHERE norm = ?", (n,)).fetchone()
     if row:
         return row[0]
@@ -74,7 +134,7 @@ def get_or_create(conn: sqlite3.Connection, company: str) -> int:
 
 
 def find(conn: sqlite3.Connection, company: str) -> dict | None:
-    row = conn.execute("SELECT * FROM company_swot WHERE norm = ?", (sources.norm(company),)).fetchone()
+    row = conn.execute("SELECT * FROM company_swot WHERE norm = ?", (key(conn, company),)).fetchone()
     return _row(row) if row else None
 
 
@@ -124,8 +184,10 @@ def restore(conn: sqlite3.Connection, sid: int, hid: int) -> None:
 def all_companies(conn: sqlite3.Connection) -> list[dict]:
     """공고에 나온 회사 + 분석을 만든 회사. 이름이 같은 회사는 하나로."""
     out: dict[str, dict] = {}
+    al = aliases(conn)
     for r in conn.execute("SELECT id, company, title, status, deadline_at FROM postings WHERE company != '' ORDER BY id DESC"):
         n = sources.norm(r["company"])
+        n = al.get(n, n)
         c = out.setdefault(n, {"company": r["company"], "postings": [], "swot": None})
         c["postings"].append(dict(r))
     for r in conn.execute("SELECT * FROM company_swot"):
@@ -152,8 +214,8 @@ def _material(src: dict) -> str:
 
 
 def _roles(conn, company: str) -> str:
-    n = sources.norm(company)
-    rows = [r for r in conn.execute("SELECT company, title, job_family, role FROM postings") if sources.norm(r["company"]) == n]
+    n = key(conn, company)
+    rows = [r for r in conn.execute("SELECT company, title, job_family, role FROM postings") if key(conn, r["company"]) == n]
     names = [" · ".join(x for x in (r["title"], r["job_family"], r["role"]) if x) for r in rows]
     return ", ".join(dict.fromkeys(x for x in names if x))[:300] or "(아직 없음)"
 
