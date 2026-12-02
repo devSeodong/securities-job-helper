@@ -186,3 +186,11 @@ def test_mark_question_done_and_see_it_everywhere(client):
     assert f"마무리 1/{total}" in client.get("/applications").text
     client.post(f"/postings/{pid}/essays/{qid}/done", data={"on": ""})
     assert not essays.progress(db, qid, None)["done"]
+
+
+def test_stay_in_place_after_submit_even_with_hash():
+    """마무리 체크·피드백 달기처럼 같은 화면으로 #자리를 붙여 돌아와도 보던 자리에 머문다."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "app/static/app.js").read_text(encoding="utf-8")
+    assert "if (y && !location.hash)" not in src
+    assert 'history.scrollRestoration = "manual"' in src and 'addEventListener("load", () => { stay();' in src
