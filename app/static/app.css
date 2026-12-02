@@ -312,13 +312,14 @@ a.btn { text-decoration: none; }
 .rv .steps li { font-size: 14px; color: var(--t-gray500); }
 .rv .steps li i { display: block; height: 4px; border-radius: 2px; background: var(--t-gray200); margin-bottom: 8px; }
 .rv .steps li strong { font-weight: 600; }
-.rv .steps li span { margin-left: 4px; color: var(--t-gray500); }
+.rv .steps li .steps__st { margin-left: 4px; color: var(--t-gray500); }
 .rv .steps li.is-done i,.rv .steps li.is-on i { background: var(--t-blue); }
 .rv .steps li.is-done,.rv .steps li.is-on { color: var(--t-gray900); }
-.rv .steps li.is-on span { color: var(--t-blue); }
+.rv .steps li.is-on .steps__st { color: var(--t-blue); }
 .panels { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 16px; margin-bottom: 20px; }
 .card.panel { padding: 20px; }
 .panels .card + .card, .arena .card + .card, .result .card + .card { margin-top: 0; }
+.arena > div { display: flex; flex-direction: column; gap: 20px; min-width: 0; }   /* 오른쪽 칸의 카드 사이도 다른 화면처럼 띄움 */
 .panel__title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; margin: 0 0 14px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--t-gray500); }
 .dot--gpt { background: var(--m-gpt); } .dot--claude { background: var(--m-claude); } .dot--gemini { background: var(--m-gemini); }
