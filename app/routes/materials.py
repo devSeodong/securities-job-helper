@@ -57,7 +57,7 @@ def _decorate_files(files: list[dict], folder: str | None) -> list[dict]:
     return files
 
 
-def _page(request: Request, message: str | None = None, error: str | None = None) -> HTMLResponse:
+def _page(request: Request, message: str | None = None, error: str | None = None, memo: dict | None = None) -> HTMLResponse:
     conn = request.app.state.db
     overview = materials_overview(conn)
     folder = get_setting(conn, FOLDER_KEY)
@@ -94,7 +94,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
             "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
-            "open_questions": eq_open(conn),
+            "open_questions": eq_open(conn), "memo": memo or {},
             "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
         },
     )
@@ -272,13 +272,37 @@ def _read_after_add(request: Request, what: str) -> RedirectResponse:
 def add_memo(request: Request, title: str = Form(""), body: str = Form("")):
     conn = request.app.state.db
     folder = get_setting(conn, FOLDER_KEY)
+    keep = {"title": title, "body": body}     # 못 넣었을 때 적은 글을 잃지 않게 칸에 다시 둔다
     if not folder:
-        return _page(request, error="먼저 취업 폴더를 골라 주세요. 메모는 그 폴더에 저장돼요.")
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 메모는 그 폴더에 저장돼요.", memo=keep)
     try:
         path = save_memo(Path(folder), title, body)
     except InboxError as e:
-        return _page(request, error=str(e))
+        return _page(request, error=str(e), memo=keep)
     return _read_after_add(request, f"메모를 폴더에 저장하고 읽었어요: {path.parent.name}/{path.name}")
+
+
+@router.post("/materials/memo/draft")
+def draft_memo(request: Request, title: str = Form(""), body: str = Form("")):
+    """마구 적은 메모를 경험 틀로 다시 써서 메모 칸에 넣기만 한다(저장은 동생이)."""
+    from app.services.ingest import memo_draft
+    from app.services.llm.client import LLMError
+    conn = request.app.state.db
+    try:
+        d = memo_draft.draft(conn, body)
+    except (memo_draft.MemoDraftError, LLMError) as e:
+        return _page(request, error=str(e), memo={"title": title, "body": body})
+    return _page(
+        request,
+        message="메모를 경험 초안으로 정리했어요. 「［모름］」 칸은 아는 만큼 채우고 「메모 저장」을 눌러 주세요. 못 채운 칸은 저장할 때 빠져요.",
+        memo={"title": title or d["title"], "body": d["markdown"], "before": body, "drafted": True},
+    )
+
+
+@router.post("/materials/memo/preview")
+def preview_memo(body: str = Form("")):
+    from app.routes.markdown import md
+    return HTMLResponse(str(md(body)) or '<p class="muted">적은 내용이 없어요.</p>')
 
 
 @router.post("/materials/photos")

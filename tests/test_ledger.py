@@ -220,7 +220,7 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
         time.sleep(0.5)
         ledger_calls = [x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]
         assert len(ledger_calls) == 2                                 # 이력서 정리·경험 정리 한 번씩. 분류·자격을 따로 부르지 않는다
-        assert len(llm.prompts) <= 4                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄) 한 번씩
+        assert len(llm.prompts) <= 5                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄)·한눈에 요약 한 번씩
         cats = {r[0] for r in db.execute("SELECT category FROM experiences")}
         assert cats == {"동아리·대외활동", "아르바이트"}                 # 분류는 장부 줄의 묶음에서
         secs = {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")}

@@ -37,8 +37,11 @@ def metric_bits(text: str | None) -> list[str]:
 
 
 def table_rows(conn, exps: list[dict]) -> None:
-    """장부 표 한 줄에 들어갈 짧은 글: 한 줄 요약과 숫자 성과 두 개만(긴 글은 상세 화면에)."""
+    """장부 표 한 줄에 들어갈 짧은 글: 한 줄 요약과 숫자 성과 두 개만(긴 글은 상세 화면에). 소속은 묶인 이력서 줄에서."""
+    from app.services.ledger.items import org_of
+    orgs = org_of(conn)
     for e in exps:
+        e["org"] = (orgs.get(e["id"]) or {}).get("org", "")
         dg = digest.get(conn, e["id"])
         d = (dg or {}).get("data") or {}
         role = digest.lines(e.get("role"), 1)
@@ -55,6 +58,12 @@ def table_rows(conn, exps: list[dict]) -> None:
         e["nums"], e["nums_more"] = nums[:2], max(0, len(nums) - 2)
 
 
+def _orgs(exps: list[dict]) -> list[tuple[str, int]]:
+    """소속 고르기 목록: 경험이 많은 소속부터."""
+    from collections import Counter
+    return Counter(e["org"] for e in exps if e.get("org")).most_common()
+
+
 @router.get("/experiences", response_class=HTMLResponse)
 def experiences_page(request: Request):
     """내 경험: 경험 카드, 자료마다 다른 값, 관심 직무별 더 필요한 경험."""
@@ -66,7 +75,7 @@ def experiences_page(request: Request):
     return templates.TemplateResponse(request, "experiences.html", {
         "nav": NAV, "page": nav_page("/experiences"), "ledger": lv, "gaps": gaps.view(conn),
         "groups": category.grouped(lv["experiences"]), "uncategorized": len(category.uncategorized(conn)),
-        "undigested": len(digest.stale_ids(conn)),
+        "orgs": _orgs(lv["experiences"]),
         "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
     })
@@ -98,6 +107,16 @@ def categorize(request: Request):
     request.app.state.flash = (f"경험 {n}개를 장부 묶음대로 나눴어요." if n else "") + (
         f" 아직 묶음이 없는 경험 {left}개는 이력서 항목에서 「장부 새로 정리」를 하면 나뉘어요." if left else "")
     return RedirectResponse("/experiences", status_code=303)
+
+
+@router.post("/experiences/{exp_id}/org")
+def change_org(request: Request, exp_id: int, pick: str = Form(""), text: str = Form("")):
+    """소속: 장부의 경력·학교 줄을 고르거나(item:N) 직접 적는다(text). 「앱이 찾은 값」을 고르면 둘 다 비운다."""
+    from app.services.ledger import items as ledger_items
+    item = int(pick[5:]) if pick.startswith("item:") and pick[5:].isdigit() else None
+    ledger_items.set_org(request.app.state.db, exp_id, item, text if pick == "text" else "")
+    request.app.state.flash = "소속을 바꿨어요."
+    return RedirectResponse(f"/experiences/{exp_id}", status_code=303)
 
 
 @router.post("/experiences/{exp_id}/category")
@@ -194,6 +213,7 @@ def detail(request: Request, exp_id: int):
     flash, request.app.state.flash = request.app.state.flash, None
     return templates.TemplateResponse(request, "experience.html", {
         "faces": faces, "need": need,
+        "org": ledger_items.org_of(conn).get(exp_id), "org_choices": ledger_items.org_choices(conn),
         "nav": NAV, "page": nav_page("/experiences"), "e": e, "categories": category.CATEGORIES,
         "dg": dg, "star": star, "numbers": numbers, "files": files_list, "message": flash,
         "num_bits": [] if numbers else digest.number_bits(" ".join(filter(None, [e.get("metrics"), e.get("result")]))),

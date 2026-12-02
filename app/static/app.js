@@ -109,6 +109,7 @@
     [/\/settings\/notion/, "노션에 연결하고 있어요", "보통 10~30초 걸려요"],
     [/\/postings\/found\/run$/, "새 공고를 찾고 있어요", "모을 곳마다 몇 초씩 걸려요"],
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
+    [/\/materials\/memo\/draft$/, "AI가 메모를 경험 초안으로 정리하고 있어요", "보통 10~30초 걸려요"],
     [/\/resume\/(re)?build$/, "AI가 자료를 읽어 장부를 정리하고 있어요", "자료 양에 따라 몇 분에서 수십 분 걸려요"],
   ];
   const toast = document.getElementById("busy");

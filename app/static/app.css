@@ -1319,3 +1319,34 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .rtable__row > summary .rtable__tags { overflow: visible; white-space: nowrap; }
 .rtable__tags .chip { white-space: nowrap; text-decoration: none; }
 .rtable__tags a.chip:hover { background: var(--t-gray200, var(--t-gray100)); color: var(--t-gray900); }
+
+/* 내 경험: 소속(회사·발주처·기관) 표시와 거르기 */
+.lt-org { font-style: normal; color: var(--t-gray700); font-weight: 600; margin-right: 6px; }
+.lt-org::after { content: "·"; margin-left: 6px; color: var(--t-gray400); font-weight: 400; }
+.lt-what span .lt-org:last-child::after { content: none; }
+.xorg { margin-left: auto; border: 0; border-bottom: 1px solid var(--t-line2); background: transparent; color: var(--t-gray700);
+  font: inherit; font-size: 14px; padding: 6px 4px; max-width: 220px; }
+.xorg + .find { margin-left: 12px; }
+.orgpick { flex-wrap: wrap; }
+.orgpick select { max-width: 260px; }
+.orgpick input[name="text"] { width: 180px; }
+.pagehead__actions:has(.orgpick) { gap: 24px; flex-wrap: wrap; justify-content: flex-end; }
+.side__ledbtn--idle { background: transparent; color: var(--t-gray700); box-shadow: inset 0 0 0 1px var(--t-line2); font-weight: 500; }
+.setmore { margin-top: 14px; border-top: 1px solid var(--t-line); padding-top: 10px; }
+.setmore summary { cursor: pointer; font-size: 14px; color: var(--t-gray700); }
+.setmore p { margin: 8px 0; }
+
+/* 메모 MD 에디터(내 자료 「바로 넣기」) */
+.mdedit__bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--t-line); }
+.mdedit__tabs { margin-bottom: 0; border-bottom: 0; }
+.mdedit__tabs button { background: none; border: 0; padding: 8px 0; font: inherit; font-size: 14px; color: var(--t-gray600); cursor: pointer; }
+.mdedit__tabs button.is-on { color: var(--t-gray900); font-weight: 700; box-shadow: inset 0 -2px 0 var(--t-gray900); }
+.mdedit__tools { display: flex; gap: 2px; padding-bottom: 4px; flex-wrap: wrap; }
+.mdedit__tools button { background: none; border: 0; border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 13px; color: var(--t-gray700); cursor: pointer; }
+.mdedit__tools button:hover { background: var(--t-gray100); }
+.mdedit__text { font-family: var(--font-mono, ui-monospace, "D2Coding", Consolas, monospace); font-size: 14px; line-height: 1.7; min-height: 140px; resize: vertical; }
+.mdedit__view { min-height: 140px; max-height: 520px; overflow: auto; padding: 4px 2px; line-height: 1.7; }
+.mdedit__foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md .md-h { font-weight: 700; margin: 14px 0 4px; }
+.md .md-h1 { font-size: 18px; } .md .md-h2 { font-size: 16px; } .md .md-h3, .md .md-h4 { font-size: 14px; color: var(--t-gray700); }
+.md hr { border: 0; border-top: 1px solid var(--t-line); margin: 12px 0; }
