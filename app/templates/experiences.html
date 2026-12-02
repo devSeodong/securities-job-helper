@@ -40,7 +40,7 @@
     <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length }}</b></button>
     {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
     {% set star_n = exps|selectattr("star")|list|length %}
-    {% if star_n %}<button class="xfilter__item" type="button" data-filter="star">⭐ 즐겨찾기 <b>{{ star_n }}</b></button>{% endif %}
+    <button class="xfilter__item" type="button" data-filter="star"{% if not star_n %} hidden{% endif %}>⭐ 즐겨찾기 <b data-star-count>{{ star_n }}</b></button>
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
     {% if orgs|length > 1 %}<select class="xorg" data-org-filter aria-label="소속으로 거르기"><option value="">모든 소속</option>{% for o, n in orgs %}<option value="{{ o }}">{{ o }} ({{ n }})</option>{% endfor %}</select>{% endif %}
     {% if exps|length > 1 %}{{ finder("#cards", ".xrow", "경험·소속·키워드로 찾기") }}{% endif %}
