@@ -1581,6 +1581,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
   .swgrid { display: block; }
   .rdash .rgrid { grid-template-columns: 1fr 1fr; }
   .rcard, .rkeys, .rnews { break-inside: avoid; }
+  .rdash .xstat { flex: 1 1 25%; padding: 10px 12px; }
+  .rdash .xstat__num { font-size: 20px; }
   .rtip { display: none !important; }
   .rnews__i[hidden] { display: grid !important; }
   .rprint-doc { margin-top: 24px; break-before: page; }

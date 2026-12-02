@@ -366,6 +366,15 @@ def test_panel_follows_app_theme(client):
     assert "prefers-color-scheme" not in (Path(ext.__file__).parents[1] / "static" / "app.css").read_text()
 
 
+def test_print_page_is_always_light(client):
+    # 인쇄·PDF 화면은 어두운 화면 설정이어도 밝게(흰 종이에 밝은 글씨가 남지 않게), Ctrl+P 도 찍을 때만 밝게
+    client.post("/settings/theme", data={"theme": "dark"})
+    assert 'data-theme="dark"' in client.get("/settings").text
+    assert 'data-theme="light"' in client.get("/settings?print=1").text
+    js = (Path(ext.__file__).parents[1] / "static" / "app.js").read_text()
+    assert "beforeprint" in js and "afterprint" in js
+
+
 def test_nav_theme_button_returns_to_page(client):
     r = client.post("/settings/theme", data={"theme": "dark", "next": "/experiences"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/experiences"
