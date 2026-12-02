@@ -16,6 +16,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.services.josa import attach
 from app.services.llm.cli_path import which
 
 INSTALL = {
@@ -130,7 +131,7 @@ def open_login(name: str) -> None:
     forget()
     exe = which(EXE[name])
     if not exe:
-        raise RuntimeError(f"{LABEL[name]}가 아직 설치되지 않았어요. 먼저 「설치하기」를 눌러 주세요.")
+        raise RuntimeError(f"{attach(LABEL[name], '가')} 아직 설치되지 않았어요. 먼저 「설치하기」를 눌러 주세요.")
     parts = LOGIN[name].split(" ")
     command = " ".join([shlex.quote(exe) if sys.platform != "win32" else f'"{exe}"', *parts[1:]])
     open_terminal(command, f"{LABEL[name]} 로그인")

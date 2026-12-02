@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app.services.josa import attach as josa_attach
 from app.config import resource_dir
 
 router = APIRouter()
@@ -155,6 +156,7 @@ def numbold(text: str | None):
 
 
 templates.env.filters["numbold"] = numbold
+templates.env.filters["josa"] = josa_attach   # {{ 이름|josa("은") }} → 「삼성전자는」
 
 
 def _won(v) -> str:

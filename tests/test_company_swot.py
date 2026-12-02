@@ -547,3 +547,40 @@ def test_open_company_choice(client, monkeypatch):
     calls.clear()
     client.post("/companies/open", data={"company": "가나증권", "both": "1"}, follow_redirects=False)
     assert sorted(calls) == [("report", 1), ("swot", 1)]
+
+
+def test_find_corp_names_and_pick(client, paths, monkeypatch):
+    """공시 이름이 다른 회사: 영문 이름·괄호 안팎으로 찾고, 그래도 없으면 화면에서 골라 다음부터 그 회사로 읽는다."""
+    import json as _json
+    from app.db.settings import set_setting
+    from app.routes import companies as rc
+    rows = [{"code": "1", "name": "케이티앤지", "stock": "033780", "eng": "KT&G Corporation"},
+            {"code": "2", "name": "더즌", "stock": "462860", "eng": "Dozn Co.,Ltd."},
+            {"code": "3", "name": "더존비즈온", "stock": "012510", "eng": "DOUZONE BIZON"},
+            {"code": "4", "name": "더존테크", "stock": "", "eng": ""}]
+    assert sources.find_corp(rows, "KT&G")["code"] == "1"
+    assert sources.find_corp(rows, "더즌(dozn)")["code"] == "2"
+    assert sources.find_corp(rows, "더존") is None                 # 비슷한 이름으로 짐작하지 않는다
+    assert [r["code"] for r in sources.candidates(rows, "더존")] == ["3", "4"]   # 상장사 먼저
+
+    db = client.app.state.db
+    set_setting(db, sources.DART_KEY, "k")
+    (paths.data_dir / "dart_corp.json").write_text(_json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(rc, "_start_report", lambda request, sid: calls.append(sid))
+    client.post("/companies/open", data={"company": "더존"})
+    page = client.get("/companies/1").text
+    assert "DART 에서 「더존」를 찾지 못했어요" in page and "더존비즈온" in page and "더존테크" in page
+    assert "케이티앤지" in client.get("/companies/1?dq=KT%26G").text
+    client.post("/companies/1/dart-pick", data={"code": "3"})
+    assert calls == [1] and sources.resolve(db, rows, "더존")["code"] == "3"
+    assert "지금 <b>더존비즈온</b>" in client.get("/companies/1").text
+    client.post("/companies/1/dart-pick", data={"code": ""})
+    assert sources.resolve(db, rows, "더존") is None
+
+
+def test_josa():
+    """회사·칸 이름 뒤 조사는 받침에 맞춘다(삼성전자는, 현대퓨처넷은)."""
+    from app.services.josa import attach
+    assert [attach(w, "은") for w in ("삼성전자", "현대퓨처넷", "KT&G", "SK")] == ["삼성전자는", "현대퓨처넷은", "KT&G는", "SK는"]
+    assert attach("서울", "으로") == "서울로" and attach("부산", "로") == "부산으로" and attach("한글", "을") == "한글을"
