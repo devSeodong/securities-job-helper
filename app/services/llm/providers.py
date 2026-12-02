@@ -63,7 +63,7 @@ def kill_running() -> int:
     return n
 
 
-def _run_cli(cmd: list[str], prompt: str) -> subprocess.CompletedProcess:
+def _run_cli(cmd: list[str], prompt: str, timeout: int | None = None) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory(prefix="sjh-ai-") as empty:
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -72,11 +72,11 @@ def _run_cli(cmd: list[str], prompt: str) -> subprocess.CompletedProcess:
             raise LLMError(f"AI 프로그램을 실행하지 못했어요: {e}") from e
         RUNNING.add(proc)
         try:
-            out, err = proc.communicate(prompt, timeout=TIMEOUT)
+            out, err = proc.communicate(prompt, timeout=timeout or TIMEOUT)
         except subprocess.TimeoutExpired as e:
             proc.kill()
             proc.communicate()
-            raise LLMError("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
+            raise LLMError(f"AI 답이 {(timeout or TIMEOUT) // 60}분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
         finally:
             RUNNING.discard(proc)
         return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
@@ -239,8 +239,13 @@ def _json_tail(stdout: str) -> dict:
     raise LLMError("AI 프로그램의 답을 읽지 못했어요.")
 
 
+# 「심층 웹 서치」(회사 분석)에서만 AI 가 직접 웹을 찾아 읽는다. 여러 번 찾아 읽어서 오래 걸린다
+WEB_TIMEOUT = 15 * 60
+
+
 class ClaudeCli:
     name = "claude"
+    web = False   # True 면 웹 검색·읽기 도구만 켠다(회사 분석 심층 웹 서치)
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -255,10 +260,13 @@ class ClaudeCli:
         exe = which("claude")
         if not exe:
             raise LLMError("Claude Code가 설치되지 않았어요.")
-        cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config"]
+        tools = "WebSearch,WebFetch" if self.web else ""
+        cmd = [exe, "-p", "--output-format", "json", "--tools", tools, "--strict-mcp-config"]
+        if self.web:
+            cmd += ["--allowedTools", tools]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt)
+        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else None)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         if proc.returncode != 0 or data.get("is_error"):
             msg = data.get("result") or proc.stderr.strip() or "알 수 없는 오류"
@@ -289,6 +297,7 @@ class ClaudeCli:
 
 class GeminiCli:
     name = "gemini"
+    web = False   # Gemini CLI 는 웹 검색(google_web_search)이 기본 도구라 따로 켤 것은 없고 기다리는 시간만 늘린다
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -306,7 +315,7 @@ class GeminiCli:
         cmd = [exe, "--output-format", "json"]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt)
+        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else None)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         err = data.get("error")
         if proc.returncode != 0 or err:
@@ -341,6 +350,7 @@ def _gemini_tokens(stats: dict) -> dict:
 class CodexCli:
     """ChatGPT 구독으로 로그인한 Codex CLI. 빈 임시 폴더에서 읽기 전용, 기록을 남기지 않고, 사용자 설정(MCP 등)도 안 읽는다."""
     name = "gpt"
+    web = False   # True 면 실시간 웹 검색(-c web_search="live")
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -359,10 +369,12 @@ class CodexCli:
                "--ignore-user-config", "--color", "never"]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
+        if self.web:
+            cmd += ["-c", 'web_search="live"']
         return cmd + ["-"]
 
     def run(self, prompt: str) -> Reply:
-        proc = _run_cli(self._cmd(), prompt)
+        proc = _run_cli(self._cmd(), prompt, WEB_TIMEOUT if self.web else None)
         try:
             reply = codex_stream(proc.stdout.splitlines(), lambda _t: None)
         except LLMError:

@@ -64,9 +64,14 @@ def company_page(request: Request, sid: int, edit: int = 0):
         "has_dart": bool(get_setting(conn, sources.DART_KEY)), "message": _flash(request)})
 
 
-def _start(request: Request, sid: int) -> None:
+def _start(request: Request, sid: int, web: bool = False) -> None:
     data_dir = request.app.state.paths.data_dir
     provider = getattr(request.app.state, "llm_provider", None)
+    if web:
+        bg.start_for(request, f"swot:{sid}", "AI가 웹을 직접 찾아 읽으며 회사 분석을 만들고 있어요",
+                     lambda conn: swot.deep(conn, data_dir, sid, provider),
+                     hint="기사·IR 자료를 여러 번 찾아 읽어요. 보통 3~10분", short="심층 웹 서치 중")
+        return
     bg.start_for(request, f"swot:{sid}", "회사 분석을 최신 자료로 만들고 있어요",
                  lambda conn: swot.refresh(conn, data_dir, sid, provider),
                  hint="뉴스·공시를 읽고 AI가 정리해요. 보통 30초~1분", short="회사 분석 중")
@@ -75,6 +80,12 @@ def _start(request: Request, sid: int) -> None:
 @router.post(BACK + "/{sid}/refresh")
 def refresh(request: Request, sid: int):
     _start(request, sid)
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
+@router.post(BACK + "/{sid}/deep")
+def deep(request: Request, sid: int):
+    _start(request, sid, web=True)
     return RedirectResponse(f"{BACK}/{sid}", status_code=303)
 
 

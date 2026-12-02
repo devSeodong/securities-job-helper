@@ -111,6 +111,7 @@
     [/\/postings\/found\/\d+\/save$/, "공고를 읽고 요건을 정리하고 있어요", "보통 20초~1분 걸려요"],
     [/\/materials\/memo\/draft$/, "AI가 메모를 경험 초안으로 정리하고 있어요", "보통 10~30초 걸려요"],
     [/\/companies\/(\d+\/refresh|open)$/, "뉴스·공시를 읽고 회사 분석을 시작하고 있어요", "AI 정리는 뒤에서 이어져요"],
+    [/\/companies\/\d+\/deep$/, "심층 웹 서치를 시작하고 있어요", "AI가 웹을 찾아 읽는 건 뒤에서 이어져요(3~10분)"],
     [/\/resume\/(re)?build$/, "AI가 자료를 읽어 장부를 정리하고 있어요", "자료 양에 따라 몇 분에서 수십 분 걸려요"],
   ];
   const toast = document.getElementById("busy");

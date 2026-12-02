@@ -11,7 +11,9 @@
     {% if sw.md and not edit %}<a class="btn btn--weak" href="/companies/{{ sw.id }}?edit=1">직접 고치기</a>{% endif %}
     {% if busy("swot:" ~ sw.id) %}<span class="btn btn--primary is-busy" data-job="swot:{{ sw.id }}" aria-busy="true"><span class="spinner"></span>최신 자료로 만드는 중</span>
     {% else %}<form method="post" action="/companies/{{ sw.id }}/refresh"{% if sw.edited_at %} data-confirm="직접 고친 글은 기록에 남기고, 최신 자료로 새로 만들어요." data-confirm-ok="최신화"{% endif %}>
-      <button class="btn btn--primary" type="submit">{{ "최신화" if sw.md else "분석 만들기" }} · AI 1번</button></form>{% endif %}
+      <button class="btn btn--primary" type="submit">{{ "최신화" if sw.md else "분석 만들기" }} · AI 1번</button></form>
+    <form method="post" action="/companies/{{ sw.id }}/deep" data-confirm="AI가 웹을 직접 여러 번 찾아 읽고 분석을 새로 만들어요. 3~10분 걸리고 구독 사용량을 더 써요.{% if sw.edited_at %} 직접 고친 글은 기록에 남겨요.{% endif %}" data-confirm-ok="심층 웹 서치">
+      <button class="btn btn--weak" type="submit" title="ChatGPT·Gemini·Claude 중 연결된 AI가 웹을 직접 찾아 읽어요">심층 웹 서치</button></form>{% endif %}
   </div>
 </div>
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
@@ -59,7 +61,7 @@
     </section>
     {% if sw.sources %}
     <section class="lsection">
-      <h2 class="lsection__head">읽은 자료 {{ tip("최신화할 때 앱이 먼저 읽어 AI에 넘긴 것이에요. AI는 인터넷을 직접 보지 않아요.") }}</h2>
+      <h2 class="lsection__head">읽은 자료 {{ tip("최신화할 때 앱이 먼저 읽어 AI에 넘긴 것이에요. 「최신화」의 AI는 인터넷을 직접 보지 않고, 「심층 웹 서치」에서만 AI가 웹을 직접 찾아 읽어요.") }}</h2>
       <details class="swsrc"><summary>뉴스 {{ sw.sources.news|length }}건</summary>
         <ol>{% for n in sw.sources.news %}<li><a class="link" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.title }}</a> <small class="muted">{{ n.source }} · {{ n.date }}</small></li>{% endfor %}</ol></details>
       {% if sw.sources.dart %}<details class="swsrc"><summary>공시 {{ sw.sources.dart.filings|length }}건{% if sw.sources.dart.fin %} · {{ sw.sources.dart.fin.year }}년 재무{% endif %}</summary>
