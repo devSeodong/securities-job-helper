@@ -318,9 +318,9 @@ def collect(conn, data_dir: Path, company: str) -> dict:
                  "notes": [], "at": datetime.now().isoformat(timespec="seconds")}
     try:
         key = _key(conn)
-        corp = sources.find_corp(sources._corp_list(data_dir, key), company)
+        corp = sources.resolve(conn, sources._corp_list(data_dir, key), company)
         if not corp:
-            raise SourceError(f"DART 에서 「{company}」를 찾지 못했어요(회사 이름이 공시 이름과 다를 수 있어요)")
+            raise SourceError(f"DART 에서 「{company}」를 찾지 못했어요. 공시 이름이 다를 수 있어요(오른쪽 「DART 회사」에서 골라 주세요)")
     except SourceError as e:
         out["notes"].append(str(e))
         return out

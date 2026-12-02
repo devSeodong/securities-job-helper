@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
 from app.services import jobs as bg, stories
+from app.services.josa import attach
 from app.services.company import fin, recent, report, sources, swot
 
 router = APIRouter()
@@ -66,8 +69,36 @@ def price_key(request: Request, key: str = Form(""), clear: str = Form(""), back
     return RedirectResponse(back if back.startswith("/companies") else BACK, status_code=303)
 
 
+def _dart_pick_view(request: Request, sw: dict, dq: str) -> dict | None:
+    """DART 에서 이 회사를 못 찾았을 때 고를 보기(받아 둔 회사 목록만, 화면을 그릴 때 내려받지 않음)."""
+    conn = request.app.state.db
+    if not get_setting(conn, sources.DART_KEY):
+        return None
+    rows = sources.cached_corps(request.app.state.paths.data_dir)
+    if not rows:
+        return None
+    hit = sources.resolve(conn, rows, sw["company"])
+    if hit and not dq:
+        return {"found": hit} if json.loads(get_setting(conn, sources.DART_PICK) or "{}").get(sources.norm(sw["company"])) else None
+    q = dq.strip() or sw["company"]
+    return {"found": hit, "q": q, "list": sources.candidates(rows, q)}
+
+
+@router.post(BACK + "/{sid}/dart-pick")
+def dart_pick(request: Request, sid: int, code: str = Form("")):
+    conn = request.app.state.db
+    sw = swot.get(conn, sid)
+    sources.pick(conn, sw["company"], code)
+    if code:
+        request.app.state.flash = "DART 회사를 정했어요. 이 회사로 기업 분석을 다시 만들어요."
+        _start_report(request, sid)
+    else:
+        request.app.state.flash = "고른 DART 회사를 풀었어요."
+    return RedirectResponse(f"{BACK}/{sid}", status_code=303)
+
+
 @router.get(BACK + "/{sid}", response_class=HTMLResponse)
-def company_page(request: Request, sid: int, edit: int = 0, tab: str = "report", full: int = 0, print: int = 0):
+def company_page(request: Request, sid: int, edit: int = 0, tab: str = "report", full: int = 0, print: int = 0, dq: str = ""):
     conn = request.app.state.db
     try:
         sw = swot.get(conn, sid)
@@ -78,7 +109,7 @@ def company_page(request: Request, sid: int, edit: int = 0, tab: str = "report",
     made = sw["report_md"] if tab == "report" else sw["md"]
     if tab == "report" and not made and sw.get("report_sources_json"):
         made = True
-    page["headline"] = f"{sw['company']} {'기업 분석' if tab == 'report' else 'SWOT'}" if made else f"{sw['company']}은 아직 {'기업 분석' if tab == 'report' else 'SWOT 분석'} 전이에요"
+    page["headline"] = f"{sw['company']} {'기업 분석' if tab == 'report' else 'SWOT'}" if made else f"{attach(sw['company'], '은')} 아직 {'기업 분석' if tab == 'report' else 'SWOT 분석'} 전이에요"
     n = sw["norm"]
     posts = [dict(r) for r in conn.execute("SELECT id, company, title FROM postings ORDER BY id DESC") if swot.key(conn, r["company"]) == n]
     others = [c["company"] for c in swot.all_companies(conn) if swot.key(conn, c["company"]) != n]
@@ -88,7 +119,7 @@ def company_page(request: Request, sid: int, edit: int = 0, tab: str = "report",
         "rsrc": report.view_sources(sw), "financial": report.is_financial(sw["company"]),
         "rd": report.dashboard(sw), "full": bool(full or edit), "print": bool(print), "has_price": bool(get_setting(conn, fin.PRICE_KEY)),
         "postings": posts, "edit": bool(edit), "stories": stories.all_stories(conn, sw["company"]), "others": others, "merged": swot.names_of(conn, sid),
-        "has_dart": bool(get_setting(conn, sources.DART_KEY)), "recent": recent.view(sw), "message": _flash(request)})
+        "has_dart": bool(get_setting(conn, sources.DART_KEY)), "recent": recent.view(sw), "dpick": _dart_pick_view(request, sw, dq), "message": _flash(request)})
 
 
 def _start(request: Request, sid: int, web: bool = False) -> None:

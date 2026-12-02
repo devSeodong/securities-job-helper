@@ -76,6 +76,19 @@
   {% endif %}
   </div>
   <aside class="swside">
+  {% if dpick and not print %}
+  <section class="lsection dpick" id="dpick">
+    <h2 class="lsection__head">DART 회사 {{ tip("기업 분석 숫자는 DART 공시 이름으로 찾아요. 공고에 적힌 이름과 공시 이름이 다르면(KT&G → 케이티앤지) 여기서 한 번 골라 주세요. 다음부터 이 회사로 읽어요.") }}</h2>
+    {% if dpick.found %}<p class="small">지금 <b>{{ dpick.found.name }}</b>{% if dpick.found.stock %} <span class="muted">({{ dpick.found.stock }})</span>{% endif %}로 읽어요.</p>{% else %}<p class="small">DART 에서 「{{ sw.company }}」를 찾지 못했어요. 공시 이름을 골라 주세요.</p>{% endif %}
+    {% if dpick.list is defined %}
+    {% if dpick.list %}<ul class="dpick__list">{% for c in dpick.list %}<li><form method="post" action="/companies/{{ sw.id }}/dart-pick"><input type="hidden" name="code" value="{{ c.code }}">
+      <button class="link" type="submit">{{ c.name }}</button> <small class="muted">{{ "상장 " ~ c.stock if c.stock else "비상장" }}{% if c.eng %} · {{ c.eng }}{% endif %}</small></form></li>{% endfor %}</ul>
+    {% else %}<p class="muted small">「{{ dpick.q }}」가 들어간 회사가 없어요. 다른 이름으로 찾아 주세요.</p>{% endif %}
+    {% endif %}
+    <form method="get" action="/companies/{{ sw.id }}#dpick" class="row-form"><input class="input input--sm" name="dq" value="{{ dpick.q or '' }}" placeholder="공시 이름으로 찾기"><button class="btn btn--weak btn--sm" type="submit">찾기</button></form>
+    {% if dpick.found and dpick.list is not defined %}<form method="post" action="/companies/{{ sw.id }}/dart-pick"><button class="link muted small" type="submit">고른 회사 풀기</button></form>{% endif %}
+  </section>
+  {% endif %}
   <section class="swrecent lsection" id="recent">
     <header class="swrecent__head">
       <h2 class="lsection__head">최근 30일 소식 {{ tip("AI가 웹을 직접 찾아 최근 한 달 기사·커뮤니티 반응을 한두 문장으로 모아요. 분석 글과 따로 두고, 다시 찾으면 새로 바꿔요. 회사 이름과 직무 이름만 보내요.") }}</h2>

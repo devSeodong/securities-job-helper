@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
+from app.services.josa import attach
 from app.config import resource_dir
 from app.db.settings import get_setting, set_setting
 from app.routes.pages import NAV, nav_page, templates
@@ -140,7 +141,7 @@ async def upload_image(request: Request, kind: str, file: UploadFile = File(...)
         forms_store.save_image(request.app.state.db, request.app.state.paths.data_dir, kind, file.filename or "", data)
     except FormError as e:
         return _flash(request, str(e))
-    return _flash(request, f"{IMAGE_NAME[kind]}을 저장했어요. 양식의 칸에 바로 들어가요.")
+    return _flash(request, f"{attach(IMAGE_NAME[kind], '을')} 저장했어요. 양식의 칸에 바로 들어가요.")
 
 
 @router.post("/settings/images/{kind}/delete")
@@ -153,7 +154,7 @@ def delete_image(request: Request, kind: str):
         path.unlink(missing_ok=True)
     set_setting(conn, forms_store.IMAGE_KEYS[kind], None)
     conn.commit()
-    return _flash(request, f"{IMAGE_NAME[kind]}을 지웠어요.")
+    return _flash(request, f"{attach(IMAGE_NAME[kind], '을')} 지웠어요.")
 
 
 @router.get("/settings/images/{kind}")

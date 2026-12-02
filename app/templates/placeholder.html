@@ -3,6 +3,6 @@
 {% block content %}
 <h1 class="headline">{{ page.headline }}</h1>
 <section class="card">
-  <p class="muted">이 화면은 피그마 {{ page.screen }}을 따라 만들 예정이에요.</p>
+  <p class="muted">이 화면은 피그마 {{ page.screen|josa("을") }} 따라 만들 예정이에요.</p>
 </section>
 {% endblock %}
