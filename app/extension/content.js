@@ -29,7 +29,39 @@ S.scan = (base) => {
   // 「답변을 선택하세요.」「- 선택 -」 같은 안내 글은 이름표가 아니다(목록 단추·첫 보기 글)
   const PH = /^[-\s]*(답변|항목|내용|값)?[을를]?\s*(선택|입력)\s*(하세요|해\s*주세요|하십시오)?[.\s-]*$/;
   const NOTE = /(^|[\s_-])(guide|help|hint|notice|desc\w*|tip|caution|wrapGuide)($|[\s_-])/i;
-  const lab = (s) => { const t = txt(s); return PH.test(t) || /^[-=_.\s]*$/.test(t) ? "" : t; };
+  // 기간 두 칸 사이 구분 글자(「~」「-」)도 이름표가 아니다
+  const SEP = /^[-=_.~～〜–—\s]*$/;
+  const lab = (s) => { const t = txt(s); return PH.test(t) || SEP.test(t) ? "" : t; };
+  const CTRL = "input:not([type=hidden]):not([type=button]):not([type=submit]),select,textarea";
+  // 「입학/졸업 연도 [년][월] ~ [년][월]」: 「~」 앞이면 시작, 뒤면 끝(같은 이름표를 받는 칸을 가른다).
+  // 「-」는 전화번호(010 - 1234 - 5678)에도 쓰여서 기간 구분으로 보지 않는다
+  const half = (el) => {
+    let node = el;
+    for (let i = 0; i < 4 && node.parentElement; i++) {
+      node = node.parentElement;
+      const ctrls = [...node.querySelectorAll(CTRL)];
+      if (ctrls.length < 2) continue;      // 이 칸 하나만 든 덩어리면 더 위로
+      if (ctrls.length > 8) return "";
+      const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const v = txt(t.nodeValue);
+        if (!/^[~～〜]$/.test(v) || t.parentElement.closest("select,option,button,label")) continue;
+        const before = ctrls.filter((c) => c.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const after = ctrls.filter((c) => c.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING);
+        if (!before.length || !after.length) continue;
+        return before.includes(el) ? "start" : "end";
+      }
+      return "";   // 다른 칸이 처음 같이 든 덩어리(한 줄)에서만 본다: 옆 줄의 「~」를 빌려 오지 않게
+    }
+    return "";
+  };
+  // 이름표에 반쪽을 붙인다: 「입학/졸업 연도」 → 「입학 연도」·「졸업 연도」, 그 밖엔 「재학기간 시작」·「재학기간 종료」
+  const halved = (label, h) => {
+    if (!h || !label) return label;
+    const m = /^(.*?)([^\s/]+)\s*\/\s*([^\s/]+)(.*)$/.exec(label);
+    if (m) return txt(m[1] + (h === "start" ? m[2] : m[3]) + m[4]);
+    return /(시작|종료|끝)$/.test(label) ? label : `${label} ${h === "start" ? "시작" : "종료"}`;
+  };
   const shown = (el) => {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none";
@@ -184,6 +216,8 @@ S.scan = (base) => {
       const sel = el.options[el.selectedIndex];
       f.value = sel && sel.index > 0 ? txt(sel.text) : "";
     }
+    // 기간 두 칸이 같은 이름표를 받으면 앞·뒤를 이름표에 적는다(이름표가 칸 바로 옆에 따로 있으면 그대로)
+    if (type !== "radio" && !many && !own(el)) f.label = halved(f.label, half(el)).slice(0, 300);
     if (type === "radio" || many) { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
     if (many) f.multi = true;
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
