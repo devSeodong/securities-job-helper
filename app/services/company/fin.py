@@ -12,16 +12,21 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 
 from app.db.settings import get_setting
 from app.services.company import sources
 from app.services.company.sources import DART, SourceError, _get
 
 PRICE_KEY = "company.price_key"
-PRICE_API = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+# 금융위원회_주식시세정보(공공데이터포털 15094808). 지금 신청한 키는 V2 주소만 받는다. 예전 키를 위해 옛 주소도 한 번 본다
+PRICE_API = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2"
+PRICE_API_OLD = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+PRICE_HELP = "공공데이터포털에서 「금융위원회_주식시세정보」를 활용신청했는지, 일반 인증키(Decoding)를 넣었는지 확인해 주세요"
 
 ANNUAL, Q1, H1, Q3 = "11011", "11013", "11012", "11014"
 
@@ -260,17 +265,40 @@ def peers(key: str, names: list[str], data_dir: Path, year: int) -> list[dict]:
     return out
 
 
+def _price_items(text: str):
+    """공공데이터포털 답에서 item 목록. 키 오류는 JSON 이 아니라 XML(returnAuthMsg)로 오기도 한다."""
+    try:
+        d = json.loads(text)
+    except ValueError:
+        m = re.search(r"<returnAuthMsg>([^<]+)</returnAuthMsg>", text) or re.search(r"<(?:errMsg|resultMsg)>([^<]+)<", text)
+        raise SourceError(f"주가 키 오류 {m.group(1).strip() if m else '알 수 없음'}")
+    try:
+        head = d["response"].get("header") or {}
+        if str(head.get("resultCode", "00")) not in ("00", "0"):
+            raise SourceError(f"주가 키 오류 {head.get('resultMsg') or head.get('resultCode')}")
+        return d["response"]["body"]["items"]["item"] or []
+    except (KeyError, TypeError):
+        raise SourceError("주가 답 모양이 달라요")
+
+
 def prices(conn, stock: str) -> list[list]:
     """최근 3년 종가·시가총액 [["2026-11-30", 종가, 시가총액], …] 옛것부터. 키가 없으면 SourceError."""
     k = (get_setting(conn, PRICE_KEY) or "").strip()
     if not k:
         raise SourceError("주가 키가 없어서 주가는 빼고 봤어요(공공데이터포털 「금융위원회_주식시세정보」 무료 키)")
+    if "%" in k:   # 포털의 Encoding 키를 넣었으면 풀어서(주소에 넣을 때 다시 인코딩됨)
+        k = unquote(k)
     begin = (date.today() - timedelta(days=3 * 366)).strftime("%Y%m%d")
-    d = _get(PRICE_API, {"serviceKey": k, "resultType": "json", "numOfRows": 1000, "pageNo": 1, "likeSrtnCd": stock, "beginBasDt": begin}, timeout=30).json()
-    try:
-        items = d["response"]["body"]["items"]["item"] or []
-    except (KeyError, TypeError):
-        raise SourceError("주가를 받지 못했어요(주가 키를 확인해 주세요)")
+    params = {"serviceKey": k, "resultType": "json", "numOfRows": 1000, "pageNo": 1, "likeSrtnCd": stock, "beginBasDt": begin}
+    items, why = None, ""
+    for url in (PRICE_API, PRICE_API_OLD):
+        try:
+            items = _price_items(_get(url, params, timeout=30).text)
+            break
+        except SourceError as e:
+            why = why or str(e)
+    if items is None:
+        raise SourceError(f"주가를 받지 못했어요({why}). {PRICE_HELP}")
     if isinstance(items, dict):
         items = [items]
     out = []

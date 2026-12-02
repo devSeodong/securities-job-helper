@@ -1,5 +1,5 @@
 // 기업 분석 차트(인터넷 없이 SVG 로 그림). 데이터는 <script id="rdata">(fin.collect 결과).
-// 막대 위에 올리면 숫자가 보인다(<title>). 색은 앱 토큰(파랑 = 이 회사·성과, 주황 = 부채·주의, 회색 = 나머지).
+// 차트에 마우스를 올리면 그 칸(연도·분기·줄)의 숫자를 모두 말풍선(.rtip)으로 보여 준다. 색은 앱 토큰(파랑 = 이 회사·성과, 주황 = 부채·주의, 회색 = 나머지).
 (function () {
   const raw = document.getElementById("rdata");
   const root = document.getElementById("rdash");
@@ -23,7 +23,29 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const tip = (e, text) => { el("title", {}, e).textContent = text; return e; };
+  const tip = (e) => e;
+  // 떠 있는 말풍선 하나를 모든 차트가 같이 쓴다. data-tip 이 있는 칸에 올리면 보임
+  const bub = document.createElement("div");
+  bub.className = "rtip"; bub.hidden = true;
+  document.body.appendChild(bub);
+  const showTip = (ev, lines) => {
+    bub.innerHTML = "";
+    lines.forEach((t, k) => { const d = document.createElement(k ? "div" : "b"); d.textContent = t; bub.appendChild(d); });
+    bub.hidden = false;
+    const r = bub.getBoundingClientRect();
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + r.width > window.innerWidth - 8) x = ev.clientX - r.width - 14;
+    if (y + r.height > window.innerHeight - 8) y = ev.clientY - r.height - 14;
+    bub.style.left = x + "px"; bub.style.top = y + "px";
+  };
+  const hideTip = () => { bub.hidden = true; };
+  // 칸 하나에 말풍선 줄들을 단다(투명 사각형, 맨 위에 그려 마우스를 받음)
+  const hover = (svg, box, lines, mark) => {
+    const r = el("rect", { x: box[0], y: box[1], width: Math.max(box[2], 1), height: Math.max(box[3], 1), class: "rhit" }, svg);
+    r.addEventListener("mousemove", (ev) => { showTip(ev, lines); if (mark) mark(true); });
+    r.addEventListener("mouseleave", () => { hideTip(); if (mark) mark(false); });
+    return r;
+  };
 
   function frame(box, h) {
     box.innerHTML = "";
@@ -67,6 +89,7 @@
     }
     const slot = pw / labels.length, gw = Math.min(slot * 0.7, 56);
     const n = opt.stack ? 1 : series.length, bw = gw / n;
+    const slotBars = labels.map(() => []);
     labels.forEach((lab, i) => {
       const x0 = L + slot * i + (slot - gw) / 2;
       let pos = 0, neg = 0;
@@ -79,7 +102,7 @@
         } else { top = Math.max(v, 0); bot = Math.min(v, 0); }
         const bx = opt.stack ? x0 : x0 + bw * j;
         const r = el("rect", { x: bx + 1, y: y(top), width: Math.max(bw - 2, 2), height: Math.max(y(bot) - y(top), 1), class: "rbar " + s.cls + (v < 0 ? " is-neg" : "") }, svg);
-        tip(r, `${lab} ${s.name} ${fmt(v)}`);
+        slotBars[i].push(r);
       });
       const every = Math.ceil(labels.length / 8);
       if (i % every === 0 || i === labels.length - 1)
@@ -99,6 +122,14 @@
         el("text", { x: L + pw + 6, y: ly(a) + 4, class: "rax" }, svg).textContent = Math.round(a) + opt.line.unit;
       }
     }
+    // 연도(분기) 칸마다 말풍선: 그 칸의 모든 막대 값 + 선 값
+    labels.forEach((lab, i) => {
+      const lines = [lab.replace(/^'/, "20")];
+      series.forEach((s) => { const v = s.vals[i]; if (v !== null && v !== undefined) lines.push(`${s.name} ${fmt(v)}`); });
+      if (opt.line) { const v = opt.line.vals[i]; if (v !== null && v !== undefined) lines.push(`${opt.line.name} ${v}${opt.line.unit}`); }
+      if (lines.length > 1)
+        hover(svg, [L + slot * i, T, slot, ph], lines, (on) => slotBars[i].forEach((b) => b.classList.toggle("is-hot", on)));
+    });
     legend(box, series.map((s) => [s.name, s.cls]).concat(opt.line ? [[opt.line.name, "is-line"]] : []));
   }
 
@@ -112,8 +143,9 @@
       const yy = 4 + i * rh;
       el("text", { x: L - 8, y: yy + 15, class: "rax rax--lab", "text-anchor": "end" }, svg).textContent = r.label.length > 12 ? r.label.slice(0, 11) + "…" : r.label;
       const bw = (Math.abs(r.value || 0) / mx) * pw;
-      tip(el("rect", { x: L, y: yy + 3, width: Math.max(bw, 1), height: rh - 10, class: "rbar " + (r.cls || "is-gray") + ((r.value || 0) < 0 ? " is-neg" : "") }, svg), `${r.label} ${r.text}`);
+      const bar = el("rect", { x: L, y: yy + 3, width: Math.max(bw, 1), height: rh - 10, class: "rbar " + (r.cls || "is-gray") + ((r.value || 0) < 0 ? " is-neg" : "") }, svg);
       el("text", { x: L + bw + 6, y: yy + 15, class: "rax rax--val" }, svg).textContent = r.text;
+      hover(svg, [0, yy, w, rh], [r.label, r.text], (on) => bar.classList.toggle("is-hot", on));
     });
     if (opt.note) { const p = document.createElement("p"); p.className = "rleg muted"; p.textContent = opt.note; box.appendChild(p); }
   }
@@ -139,15 +171,15 @@
     // 올리면 그날 종가
     const hit = el("rect", { x: L, y: T, width: pw, height: ph, fill: "transparent" }, svg);
     const dot = el("circle", { r: 4, class: "rdot", visibility: "hidden" }, svg);
-    const lab = el("text", { class: "rax rax--val", visibility: "hidden" }, svg);
     hit.addEventListener("mousemove", (ev) => {
       const r = svg.getBoundingClientRect();
       const i = Math.max(0, Math.min(pts.length - 1, Math.round(((ev.clientX - r.left) * (w / r.width) - L) / pw * (pts.length - 1))));
       dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(pts[i][1])); dot.setAttribute("visibility", "visible");
-      lab.setAttribute("x", Math.min(x(i) + 6, L + pw - 110)); lab.setAttribute("y", T + 12); lab.setAttribute("visibility", "visible");
-      lab.textContent = `${pts[i][0]} ${pts[i][1].toLocaleString()}원`;
+      const ln = [pts[i][0].replace(/-/g, "."), `종가 ${pts[i][1].toLocaleString()}원`];
+      if (pts[i][2]) ln.push(`시가총액 ${money(pts[i][2])}`);
+      showTip(ev, ln);
     });
-    hit.addEventListener("mouseleave", () => { dot.setAttribute("visibility", "hidden"); lab.setAttribute("visibility", "hidden"); });
+    hit.addEventListener("mouseleave", () => { dot.setAttribute("visibility", "hidden"); hideTip(); });
     const info = root.querySelector("[data-pinfo]");
     if (info) {
       const c = Math.round(((vs[vs.length - 1] - vs[0]) / vs[0]) * 1000) / 10;
@@ -192,6 +224,17 @@
     peer("peer-margin", (x) => pct(x.op, x.sales), (v) => v + "%");
     peer("peer-roe", (x) => pct(x.net, x.equity), (v) => v + "%");
     drawPrice();
+    pack();
+  }
+
+  // 두 줄 격자에서 카드 높이만큼 4px 줄을 차지하게 해 빈칸 없이 쌓는다(인쇄 땐 CSS 가 끔)
+  function pack() {
+    const g = root.querySelector(".rgrid");
+    if (!g) return;
+    g.querySelectorAll(":scope > .rcard").forEach((c) => {
+      c.style.gridRowEnd = "";
+      c.style.gridRowEnd = "span " + Math.ceil((c.getBoundingClientRect().height + 16) / 4);
+    });
   }
 
   function drawPrice() {
@@ -240,6 +283,8 @@
   if (more) more.addEventListener("click", () => { more.remove(); filterNews(); });
 
   draw();
+  window.addEventListener("load", pack);
+  if (document.fonts) document.fonts.ready.then(pack);
   let t;
   window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(draw, 150); });
   if (root.hasAttribute("data-print")) {
