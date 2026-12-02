@@ -13,7 +13,7 @@
   <aside class="side">
     <a class="side__brand" href="/materials"><img class="side__logo" src="{{ url_for('static', path='logo.png') }}" alt="">커리어원장</a>
     {% set side_counts = nav_counts(request) %}
-    {% set side_groups = [("", ["/", "/applications"]), ("장부", ["/materials", "/experiences", "/resume", "/questions"]), ("", ["/settings"])] %}
+    {% set side_groups = [("", ["/", "/applications", "/companies"]), ("장부", ["/materials", "/experiences", "/resume", "/questions"]), ("", ["/settings"])] %}
     <nav class="side__nav">
       {% for title, paths in side_groups %}
       {% if title %}<p class="side__grp">{{ title }}</p>{% elif not loop.first %}<p class="side__gap"></p>{% endif %}

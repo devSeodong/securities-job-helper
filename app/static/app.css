@@ -1350,3 +1350,30 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .md .md-h { font-weight: 700; margin: 14px 0 4px; }
 .md .md-h1 { font-size: 18px; } .md .md-h2 { font-size: 16px; } .md .md-h3, .md .md-h4 { font-size: 14px; color: var(--t-gray700); }
 .md hr { border: 0; border-top: 1px solid var(--t-line); margin: 12px 0; }
+
+/* 회사 분석(SWOT) */
+.lhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.row-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.row-form .input { flex: 1 1 240px; }
+.lt-swot span { display: block; font-size: 13px; line-height: 1.6; color: var(--t-gray700); }
+.lt-swot i { display: inline-block; width: 18px; font-style: normal; font-weight: 700; color: var(--t-gray900); }
+.swlinks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 18px; padding-bottom: 10px; border-bottom: 1px solid var(--t-line); }
+.swlinks__a { font-size: 14px; color: var(--t-blue); text-decoration: none; }
+.swlinks__a:hover { text-decoration: underline; }
+.swgrid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+@media (max-width: 960px) { .swgrid { grid-template-columns: 1fr; } }
+.swdoc__view { line-height: 1.75; }
+.swdoc__view .md-h1 { font-size: 22px; margin-top: 0; }
+.swdoc__view .md-h2 { font-size: 17px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--t-line); }
+.swdoc__view blockquote, .swdoc__view p:first-of-type { color: var(--t-gray700); }
+.swside .lsection { margin-top: 0; margin-bottom: 28px; }
+.swlist { list-style: none; padding: 0; margin: 0; }
+.swlist li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--t-line); font-size: 14px; }
+.swlist a { color: inherit; }
+.swsrc summary { cursor: pointer; font-size: 14px; padding: 6px 0; }
+.swsrc ol { padding-left: 18px; margin: 4px 0 10px; font-size: 13px; line-height: 1.6; max-height: 320px; overflow: auto; }
+.swchips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 8px 0 0; }
+.swchips dt { font-weight: 700; font-size: 13px; } .swchips dt small { font-weight: 400; color: var(--t-gray500); }
+.swchips dd { margin: 2px 0 0; font-size: 14px; color: var(--t-gray700); }
+.dartkey summary { cursor: pointer; font-size: 14px; }
+.md blockquote { margin: 6px 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--t-line2); color: var(--t-gray700); }
