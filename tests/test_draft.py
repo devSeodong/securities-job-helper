@@ -375,3 +375,18 @@ def test_unchecked_experience_is_taken_out(db, posting):
     draft.write_draft(db, pid, q2, llm, exp_ids=[1])
     assert "뺄 경험 (지원자가 체크를 풀었어" in llm.prompts[0] and "- SSAFY 알고리즘 스터디" in llm.prompts[0]
     assert len(llm.prompts) == 2 and "SSAFY" not in essays.versions(db, q2)[0]["text"]
+
+
+def test_unchecked_then_saved_is_still_taken_out(db, posting):
+    """체크를 풀고 「저장」부터 눌러 최신 버전엔 그 경험이 없어도, 앞 버전에 쓰였고 글에 이야기가 남았으면 뺄 경험으로 짚는다.
+    앞 버전에만 있고 글에 흔적이 없는 경험은 짚지 않는다."""
+    pid, q2 = posting
+    db.execute("UPDATE experiences SET title = 'SSAFY 알고리즘 스터디' WHERE id = 2")
+    db.execute("INSERT INTO experiences(id, title, card_text) VALUES (3, '카페 아르바이트 재고관리', '역할: 발주')")
+    db.commit()
+    essays.save(db, pid, q2, "투자동아리 이야기. 카페 재고 이야기.", [1, 2, 3], source="ai", notes={"experience_ids": [1, 2, 3]})
+    essays.save(db, pid, q2, "투자동아리 이야기. 알고리즘 스터디를 열어 8명이 되었습니다.", [1])   # 체크를 풀고 저장
+    llm = DraftLLM()
+    draft.write_draft(db, pid, q2, llm, exp_ids=[1])
+    p = llm.prompts[0]
+    assert "- SSAFY 알고리즘 스터디" in p and "- 카페 아르바이트" not in p

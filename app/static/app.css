@@ -1431,7 +1431,8 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .switch.is-on i::after { left: 16px; }
 
 /* 답에 피드백 달기 */
-.fbbtn, .fbpop { position: absolute; z-index: 30; }
+.fbbtn, .fbpop { position: fixed; z-index: 30; }
+.fbbtn { box-shadow: 0 4px 14px var(--t-shadow); }
 .fbpop { width: min(420px, calc(100vw - 32px)); background: var(--t-white); border: 1px solid var(--t-line2); border-radius: var(--t-radius-sm); padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
 .fbpop[hidden], .fbbtn[hidden] { display: none; }
 .fbpop__quote { font-size: 13px; color: var(--t-gray600); }
