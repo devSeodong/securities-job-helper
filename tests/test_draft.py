@@ -390,3 +390,30 @@ def test_unchecked_then_saved_is_still_taken_out(db, posting):
     draft.write_draft(db, pid, q2, llm, exp_ids=[1])
     p = llm.prompts[0]
     assert "- SSAFY 알고리즘 스터디" in p and "- 카페 아르바이트" not in p
+
+
+def test_plan_writes_question_focus_and_modal_shows_it(client):
+    """경험 나누기 AI 1번이 문항마다 「이 문항에서 중요한 것」도 같이 적고, 쓸 경험 전체 보기 모달에 보인다."""
+    db = client.app.state.db
+    pid, _ = store.add_posting(db, text="가나증권 IB 신입 채용 " * 10, provider=CardLLM())
+    for i in range(1, 8):
+        db.execute("INSERT INTO experiences(id, title, card_text) VALUES (?, ?, '역할: 분석')", (i, f"경험 {i}"))
+    db.commit()
+    q2 = db.execute("SELECT id FROM essay_questions WHERE posting_id = ? AND no = 2", (pid,)).fetchone()[0]
+
+    class FocusPlan(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            out = {"assign": [{"no": 2, "exps": ["E1"], "why": "성과"}],
+                   "focus": [{"no": 2, "keys": ["숫자로 성과", "분석 근거", "넷째", "다섯째"], "line": "분석이 바꾼 것을 숫자로"},
+                             {"no": "x"}]}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    llm = FocusPlan()
+    draft.plan(db, pid, llm)
+    assert "focus: 모든 문항" in llm.prompts[-1]
+    f = json.loads(db.execute("SELECT focus_json FROM essay_questions WHERE id = ?", (q2,)).fetchone()[0])
+    assert f == {"keys": ["숫자로 성과", "분석 근거", "넷째"], "line": "분석이 바꾼 것을 숫자로"}
+    page = client.get(f"/postings/{pid}/essays/{q2}").text
+    assert 'id="exp-all"' in page and "경험 7개 전체 보기" in page and "더 보기" not in page.split('id="exp-pick"')[1].split("</dialog>")[0]
+    assert '<span class="exp-modal__key">숫자로 성과</span>' in page and "분석이 바꾼 것을 숫자로" in page

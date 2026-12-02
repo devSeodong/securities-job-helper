@@ -1592,3 +1592,17 @@ tr[data-href] { cursor: pointer; }
 .lt-make { display: flex; flex-wrap: wrap; gap: 6px; }
 .dpick__list { list-style: none; margin: 6px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .dpick__list small { margin-left: 4px; }
+
+/* 쓸 경험 전체 보기 모달: 위에 문항과 이 문항에서 중요한 것, 아래 찾기와 목록(목록만 스크롤) */
+.exp-modal { width: min(720px, 92vw); display: none; }
+.exp-modal[open] { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.exp-modal .card__head { margin: 0; }
+.exp-modal__q { border-top: 2px solid var(--t-gray900); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.exp-modal__label { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--t-gray500); display: flex; align-items: center; gap: 6px; }
+.exp-modal__text { margin: 0; font-size: 15px; line-height: 1.6; color: var(--t-gray900); }
+.exp-modal__keys { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.exp-modal__key { font-size: 15px; font-weight: 700; color: var(--t-blue); border-bottom: 2px solid var(--t-blue); padding-bottom: 1px; }
+.exp-modal__line { margin: 0; font-size: 14px; color: var(--t-gray700); }
+.exp-modal .exp-search { margin: 4px 0 0; }
+.exp-modal__list { overflow-y: auto; min-height: 120px; max-height: 50vh; margin: 0 -4px; padding: 0 4px; }
+.exp-modal__list .exp-pick__card { -webkit-line-clamp: 2; }
