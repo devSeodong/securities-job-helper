@@ -85,6 +85,10 @@ def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
         data = card_mod.clean_card(complete_json(conn, provider, "posting", card_mod.VERSION,
                                                  card_mod.build_prompt(p["body_text"] or "")))
         data["_v"] = card_mod.VERSION
+        user = json.loads(have[1]).get("_user") if have else None
+        if user:      # 동생이 고친 칸은 카드를 다시 만들어도 그대로
+            data.update(user)
+            data["_user"] = user
     except LLMError as e:
         conn.execute("UPDATE postings SET card_error = ? WHERE id = ?", (str(e), pid))
         conn.commit()
@@ -111,6 +115,50 @@ def make_card(conn: sqlite3.Connection, pid: int, provider=None) -> bool:
     _sync_essay_questions(conn, pid, data["essay_questions"])
     conn.commit()
     return True
+
+
+CARD_EDIT_TEXT = ("company", "title", "job_family", "employment_type", "deadline", "summary")
+CARD_EDIT_LIST = ("duties", "qualifications", "preferred", "process", "documents", "keywords")
+
+
+def edit_card(conn: sqlite3.Connection, pid: int, form: dict) -> str:
+    """요건 카드 직접 고치기. 목록 칸은 한 줄에 하나. 고친 칸은 `_user` 에 남겨 카드를 다시 만들어도 지키고,
+    카드가 아직 없으면(AI 연결 전) 고친 값으로 카드를 만든다."""
+    p = conn.execute("SELECT * FROM postings WHERE id = ?", (pid,)).fetchone()
+    if p is None:
+        raise KeyError(pid)
+    have = conn.execute("SELECT card_json FROM requirement_cards WHERE posting_id = ?", (pid,)).fetchone()
+    card = json.loads(have[0]) if have else card_mod.clean_card({})
+    user = dict(card.get("_user") or {})
+    changed = []
+    for k in CARD_EDIT_TEXT + CARD_EDIT_LIST:
+        if k not in form:
+            continue
+        raw = str(form[k] or "")
+        if k in CARD_EDIT_LIST:
+            v = [ln.strip().lstrip("-•·*").strip() for ln in raw.splitlines()]
+            v = list(dict.fromkeys(x for x in v if x))
+        elif k == "deadline":
+            v = card_mod.norm_deadline(raw) if raw.strip() else None
+        else:
+            v = raw.strip()
+        if v != card.get(k):
+            card[k] = user[k] = v
+            changed.append(k)
+    if not changed:
+        return "바뀐 곳이 없어요."
+    card["_user"] = user
+    conn.execute(
+        """INSERT INTO requirement_cards(posting_id, body_hash, card_json, tokens, model) VALUES (?, ?, ?, 0, 'user')
+           ON CONFLICT(posting_id) DO UPDATE SET card_json = excluded.card_json""",
+        (pid, p["body_hash"] or "", json.dumps(card, ensure_ascii=False)))
+    sets = {"company": card.get("company") or p["company"] or "", "title": card.get("title") or p["title"],
+            "employment_type": card.get("employment_type") or None, "deadline_at": card.get("deadline")}
+    if not p["role"]:
+        sets["job_family"] = card.get("job_family") or None
+    conn.execute(f"UPDATE postings SET {', '.join(f'{k} = ?' for k in sets)}, card_error = NULL WHERE id = ?", (*sets.values(), pid))
+    conn.commit()
+    return "요건 카드를 고쳤어요. 공고를 다시 읽어도 고친 칸은 그대로 둬요."
 
 
 def set_role(conn: sqlite3.Connection, pid: int, role: str) -> str:

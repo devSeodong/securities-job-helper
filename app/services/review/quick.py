@@ -16,7 +16,7 @@ from datetime import datetime
 from app.services.llm.client import LLMError, complete_json, pick_provider
 from app.services.postings import essays
 
-VERSION = "quick-review-v3"   # v2: 고친 문장에 마크다운 금지, v3: 증권사 고정 빼고 공고 기준·초점과 나열
+VERSION = "quick-review-v4"   # v4: 회사 분석(SWOT) 몇 줄, v2: 고친 문장에 마크다운 금지, v3: 증권사 고정 빼고 공고 기준·초점과 나열
 MAX_PROMPT_CHARS = 6_000      # 한국어 기준 대략 4,000토큰
 KINDS = {"fit": "문항 적합", "specific": "구체성", "job": "직무 연결", "structure": "구성", "fact": "사실 확인",
          "style": "문장"}
@@ -53,6 +53,8 @@ def build_prompt(conn, pid: int, qid: int, answer) -> str:
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):
             post.append(f"{label}: " + ", ".join(card[k][:6]))
+    from app.services.company import swot
+    post += swot.essay_lines(conn, p["company"])
     from app.services.postings import rules
     head = [INSTRUCTIONS, *rules.reviewer_block(rules.get_rules(conn, pid)), "", "공고:", *post, "",
             f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",

@@ -1405,3 +1405,10 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .home-jobs em { font-style: normal; font-size: 12px; color: var(--t-orange-ink); margin-left: auto; }
 .home-steps { margin: 16px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; color: var(--t-gray700); }
 .home-todo__row.is-warn a { color: var(--t-gray900); }
+
+/* 요건 카드 고치기 */
+.cardedit { display: flex; flex-direction: column; gap: 14px; }
+.cardedit .field { display: flex; flex-direction: column; gap: 6px; }
+.cardedit .field__label { font-size: 13px; font-weight: 600; color: var(--t-gray600); }
+.cardedit__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.side__themebtn[data-reload] { display: block; margin-top: 8px; }

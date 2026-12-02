@@ -30,7 +30,7 @@ from app.services.llm.providers import PROVIDERS, LLMError, Provider
 from app.services.postings.essays import plain
 from app.services.review.seats import MODELS, Seat, allocate_seats, clamp, rebuttal_candidates, seat_counts
 
-VERSION = "panel-v3"   # v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
+VERSION = "panel-v4"   # v4: 회사 분석(SWOT) 몇 줄, v2: 고친 문장 글자 수 제한, v3: 증권사 고정 빼고 공고 직무 기준·초점과 나열을 보고 문단째 줄이기
 MAX_PREFIX_CHARS = 5_000   # 공통 앞부분. 역할 지시를 붙여도 한 번에 약 4,000토큰 이하
 MAX_REBUT_ISSUES = 10      # 반박에 올리는 지적 수(자리 많이 받은 순)
 DEFAULT_WORKERS = 3        # 구독 한도를 생각해 동시에 부르는 수
@@ -125,6 +125,8 @@ def shared_prefix(conn, answer) -> str:
     for k, label in (("duties", "하는 일"), ("keywords", "핵심 낱말")):
         if card.get(k):
             head.append(f"{label}: " + ", ".join(card[k][:6]))
+    from app.services.company import swot
+    head += swot.essay_lines(conn, p["company"])
     head += ["", f"문항: {q['text']}" + (f" ({q['char_limit']}자 이내)" if q["char_limit"] else ""), "",
              "답:", answer["text"], "", "경험 카드:"]
     cards = _cards(conn, answer)

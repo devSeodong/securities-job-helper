@@ -40,10 +40,31 @@
     <dl class="swchips">{% for k, name, pts in ch.kinds %}<div><dt>{{ k }} <small>{{ name }}</small></dt><dd>{{ pts|join(" · ") or "—" }}</dd></div>{% endfor %}</dl>{% endif %}
   </section>
   {% endif %}
-  {% if c %}
-  <section class="card">
-    <div class="card__head"><h2 class="card__title">요건 카드</h2>
-      <span>{% for t in c.keywords %}<span class="chip">{{ t }}</span> {% endfor %}</span></div>
+  {% set editing = request.query_params.get("edit") == "card" %}
+  {% if editing %}
+  <section class="card" id="card">
+    <div class="card__head"><h2 class="card__title">요건 카드 고치기 {{ tip("공고에서 빠졌거나 틀린 곳을 고쳐요. 목록은 한 줄에 하나씩 적어요. 공고를 다시 읽어도 고친 칸은 그대로예요.") }}</h2>
+      <a class="btn btn--white btn--sm" href="/postings/{{ p.id }}#card">그만 고치기</a></div>
+    {% set cc = c or {} %}
+    <form method="post" action="/postings/{{ p.id }}/card" class="cardedit">
+      <div class="cardedit__grid">
+        {% for key, label in [("company", "회사"), ("title", "공고 이름"), ("job_family", "직무"), ("employment_type", "채용 형태")] %}
+        <label class="field"><span class="field__label">{{ label }}</span><input class="input" name="{{ key }}" value="{{ cc[key] or '' }}"></label>
+        {% endfor %}
+        <label class="field"><span class="field__label">마감</span><input class="input" name="deadline" value="{{ cc.deadline or '' }}" placeholder="2026-12-15 18:00"></label>
+        <label class="field"><span class="field__label">핵심 낱말</span><textarea class="input textarea" name="keywords" rows="2" placeholder="한 줄에 하나">{{ (cc.keywords or [])|join("\n") }}</textarea></label>
+      </div>
+      <label class="field"><span class="field__label">한두 문장 요약</span><textarea class="input textarea" name="summary" rows="2">{{ cc.summary or '' }}</textarea></label>
+      {% for key, label in [("duties", "하는 일"), ("qualifications", "지원 자격"), ("preferred", "우대 사항"), ("process", "전형 절차"), ("documents", "제출 서류")] %}
+      <label class="field"><span class="field__label">{{ label }} <small class="muted">한 줄에 하나</small></span><textarea class="input textarea" name="{{ key }}" rows="{{ [3, (cc[key] or [])|length + 1]|max }}">{{ (cc[key] or [])|join("\n") }}</textarea></label>
+      {% endfor %}
+      <div class="actions"><button class="btn btn--primary" type="submit">저장</button><a class="btn btn--white" href="/postings/{{ p.id }}#card">취소</a></div>
+    </form>
+  </section>
+  {% elif c %}
+  <section class="card" id="card">
+    <div class="card__head"><h2 class="card__title">요건 카드{% if c._user %} <small class="muted">· 직접 고침</small>{% endif %}</h2>
+      <span class="actions">{% for t in c.keywords %}<span class="chip">{{ t }}</span> {% endfor %}<a class="btn btn--weak btn--sm" href="/postings/{{ p.id }}?edit=card#card">고치기</a></span></div>
     {% if c.summary %}<p>{{ c.summary|md }}</p>{% endif %}
     <dl class="kv">
       <div class="kv__row"><dt>직무</dt><dd>{{ p.job_family or "—" }}</dd></div>
@@ -56,9 +77,9 @@
     {% endfor %}
   </section>
   {% else %}
-  <section class="card">
+  <section class="card" id="card">
     <p class="muted">{{ p.card_error or "요건 카드를 만들려면 AI 연결이 필요해요." }}</p>
-    <a class="btn btn--weak" href="/settings">설정에서 AI 연결하기</a>
+    <div class="actions"><a class="btn btn--weak" href="/settings">설정에서 AI 연결하기</a><a class="btn btn--white" href="/postings/{{ p.id }}?edit=card#card">직접 적기</a></div>
   </section>
   {% endif %}
 

@@ -295,3 +295,9 @@
     if (box.dataset.start === "view") show(true);
   });
 })();
+
+// 왼쪽 아래 「화면 새로 고침」: 앱 창에서 F5 를 모를 때도 새 공고·새 자료를 다시 불러온다
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-reload]");
+  if (b) location.reload();
+});

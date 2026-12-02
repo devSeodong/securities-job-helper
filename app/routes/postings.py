@@ -84,6 +84,17 @@ def refresh(request: Request, pid: int):
     return RedirectResponse(f"/postings/{pid}", status_code=303)
 
 
+@router.post("/postings/{pid}/card")
+async def edit_card(request: Request, pid: int):
+    """요건 카드 직접 고치기(공고에서 빠진 전형 절차·자격 같은 것)."""
+    form = dict(await request.form())
+    try:
+        request.app.state.flash = store.edit_card(request.app.state.db, pid, form)
+    except KeyError:
+        return RedirectResponse("/", status_code=303)
+    return RedirectResponse(f"/postings/{pid}#card", status_code=303)
+
+
 @router.post("/postings/{pid}/role")
 def choose_role(request: Request, pid: int, role: str = Form("")):
     try:
