@@ -44,6 +44,7 @@
 - 한눈에(대시보드, `/home`, `app/services/dashboard.py`, T-00): 앱을 켜면 처음 여는 화면(`main.START_PATH`, 왼쪽 위 이름도 여기로). AI 호출 없음. 위에 큰 숫자(경험·채울 칸·한쪽에만 있는 것 `items.one_sided`·답할 질문·쓰는 중·7일 안 마감), 「지금 할 일」(안 읽은 문단 → 마감 가까운 공고 3개와 `applications.next_step` → 자소서 초안 질문 → 한쪽에만 → 경험 빈 칸 질문 → 바뀐 공고 → 새로 찾은 공고, 줄마다 그 일을 하는 화면으로), 경험 분류 막대, 채울 칸 많은 경험 5개, 2주 안 일정, 관심 직무별 빈 곳 키워드(`gaps.view` 결과만, 부르지 않음). 목록은 다섯 줄까지만
 - 표 줄(`tr data-href`)은 어디를 눌러도 상세로 간다(`app.js` 공통, 줄 안 링크·버튼·글 고르기는 그대로). ⭐ 는 내 경험 표에선 기간 앞, 이력서 항목 표에선 줄 맨 앞 칸(`.starb`)
 - 조사: 회사·칸 이름처럼 바뀌는 낱말 뒤 은/는·이/가·을/를·과/와·으로/로는 `app/services/josa.py` `attach`(템플릿은 `|josa("은")`)로 받침에 맞춘다. 낱말 뒤에 조사를 바로 붙여 쓰지 않는다
+- 보던 자리: 화면에서 버튼(폼)을 누르고 같은 화면으로 돌아오면 보던 스크롤 자리에 머문다(`app.js`, sessionStorage `scroll:주소`). 돌아오는 주소에 `#fb`·`#others` 같은 #자리가 붙어도 보던 자리가 먼저(다 뜬 뒤 한 번 더 둠). 다른 화면에서 #자리로 오면 그 자리로 간다
 - 화면 새로 고침: 앱 창에서 F5 를 모를 때를 위해 왼쪽 아래에 「↻ 화면 새로 고침」(`[data-reload]`) 버튼
 - MD 에디터(`_mdedit.html` 매크로 + `app.js` `[data-mdedit]`, 미리 보기 `/md/preview` = `|md` 그리기에 제목·가름줄·인용·링크): 메모·회사 분석이 같이 쓴다
 - `app/services/` 기능 로직 (ingest, refine, profile, ledger, questions, postings, review, forms, browser, llm)

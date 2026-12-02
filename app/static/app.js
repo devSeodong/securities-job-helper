@@ -226,7 +226,14 @@
     const key = "scroll:" + location.pathname;
     const y = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
-    if (y && !location.hash) window.scrollTo(0, Number(y));
+    if (y) {
+      // 이 화면에서 누르고 같은 화면으로 돌아왔으면 주소 끝 #자리(#fb·#others …)보다 보던 자리가 먼저다.
+      // 브라우저는 다 뜰 때까지 #자리로 몇 번 더 옮기므로 다 뜬 뒤에도 한 번 더 둔다.
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      const stay = () => window.scrollTo(0, Number(y));
+      stay();
+      window.addEventListener("load", () => { stay(); requestAnimationFrame(stay); }, {once: true});
+    }
   } catch (_) { /* 없어도 된다 */ }
 
   // 목록 찾기: <input type="search" data-find="#목록" data-find-item="줄 선택자" data-find-group="묶음|더 큰 묶음">
