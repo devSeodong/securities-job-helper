@@ -71,7 +71,8 @@ def live_page(request: Request, rid: int):
     page = dict(nav_page("/"))
     page["headline"] = {"done": "심사를 마쳤어요", "failed": "심사가 멈췄어요", "paused": "심사를 잠시 멈췄어요"}.get(
         v["status"], f"{len(v['seats'])}명이 답을 읽고 있어요")
-    return templates.TemplateResponse(request, "review_live.html", {"nav": NAV, "page": page, "v": v})
+    return templates.TemplateResponse(request, "review_live.html", {"nav": NAV, "page": page, "v": v,
+                                                                          "rounds": panel.ROUND_LABEL, "round_tips": panel.ROUND_TIP})
 
 
 @router.get("/reviews/{rid}/events")
