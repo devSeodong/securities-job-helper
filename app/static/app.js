@@ -239,6 +239,16 @@
     if (inp.value) run();
   });
 
+  // 「⭐ 즐겨찾기만」 같은 단추: 찾기 칸에 그 낱말을 넣었다 뺐다 한다
+  document.querySelectorAll("[data-find-fill]").forEach(b => b.addEventListener("click", () => {
+    const inp = document.querySelector("input[data-find]");
+    if (!inp) return;
+    const on = inp.value.trim() !== b.dataset.findFill;
+    inp.value = on ? b.dataset.findFill : "";
+    b.classList.toggle("is-on", on);
+    inp.dispatchEvent(new Event("input"));
+  }));
+
   // 「저장했어요」 같은 알림은 화면 위에 박지 않고 아래에 잠깐 떴다 사라진다
   document.querySelectorAll("p.toast[data-flash]").forEach(t => {
     t.classList.add("toast--float");

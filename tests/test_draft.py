@@ -39,6 +39,11 @@ class DraftLLM:
                             {"slot": "G2", "exp": None, "field": "why", "ask": "가나증권을 처음 알게 된 계기는?", "why": ""}]}
         else:
             out = {"sentences": [{"text": "지원 동기입니다.", "src": ["P"]}], "gaps": []}
+        if "sentences" in out and "\n쓸 경험:\n" in prompt:   # 착한 가짜: 쓸 경험은 모두 근거로 쓴다
+            block = prompt.split("\n쓸 경험:\n", 1)[1].split("\n\n", 1)[0]
+            for i in re.findall(r"^E(\d+) ", block, re.M):
+                if not any(str(x).startswith(f"E{i}.") for t in out["sentences"] for x in t["src"]):
+                    out["sentences"].append({"text": f"경험 {i}도 이어 씁니다.", "src": [f"E{i}.title"]})
         return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=100, output_tokens=50)
 
 
@@ -75,7 +80,7 @@ def test_draft_gaps_flags_and_questions(db, posting):
     pid, q2 = posting
     llm = DraftLLM()
     r = draft.write_draft(db, pid, q2, llm)
-    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": []}
+    assert r == {"version": 1, "new": True, "gaps": 2, "flagged": 1, "dropped": [], "missed": []}
     v = essays.versions(db, q2)[0]
     assert v["source"] == "ai" and "［빈 자리 1］" in v["text"] and "\n\n이 경험으로" in v["text"]
     assert v["notes"]["sentences"][2]["flags"] == ["근거 없음", "추상적"]
@@ -242,3 +247,32 @@ def test_swot_reaches_draft_and_review_prompts(db, posting):
     ans = db.execute("SELECT * FROM essay_answers WHERE essay_question_id = ? ORDER BY version DESC", (q2,)).fetchone()
     assert "IB 확대 전략" in quick.build_prompt(db, pid, q2, ans)
     assert "IB 확대 전략" in panel.shared_prefix(db, ans)
+
+
+def test_checked_experience_left_out_is_asked_again(db, posting):
+    """체크한 경험이 초안에 빠지면 그 경험을 짚어 한 번 더 쓴다. 그래도 빠지면 알린다."""
+    pid, q2 = posting
+
+    class Forgets(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            used = ["E1.role"] + (["E2.action"] if "E2 이(가) 빠졌어" in prompt else [])
+            out = {"sentences": [{"text": f"문장 {i}", "src": [u]} for i, u in enumerate(used)], "gaps": []}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    llm = Forgets()
+    r = draft.write_draft(db, pid, q2, llm, exp_ids=[1, 2])
+    assert len(llm.prompts) == 2 and r["missed"] == []
+    assert "하나도 빠짐없이" in llm.prompts[0]
+    assert "문장 1" in essays.versions(db, q2)[0]["text"]
+
+    class Stubborn(DraftLLM):
+        def run(self, prompt):
+            self.prompts.append(prompt)
+            out = {"sentences": [{"text": "동아리 이야기만", "src": ["E1.role"]}], "gaps": []}
+            return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=10, output_tokens=10)
+
+    db.execute("UPDATE experiences SET action = '재고 관리 표를 만듦' WHERE id = 2")   # 입력이 바뀌어 캐시를 안 씀
+    db.commit()
+    r = draft.write_draft(db, pid, q2, Stubborn(), exp_ids=[1, 2])
+    assert r["missed"] == ["카페 아르바이트"]

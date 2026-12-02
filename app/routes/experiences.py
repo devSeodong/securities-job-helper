@@ -253,3 +253,13 @@ def _eq_open(conn) -> int:
     from app.routes.materials import eq_open
     return eq_open(conn)
 
+
+
+@router.post("/experiences/{exp_id}/star")
+def star(request: Request, exp_id: int, next: str = Form("")):
+    """⭐ 켜고 끄기. 목록에서 거르고 앞에 보일 뿐, 문항별 추천·AI 초안엔 쓰지 않는다."""
+    conn = request.app.state.db
+    conn.execute("UPDATE experiences SET star = 1 - star WHERE id = ?", (exp_id,))
+    conn.commit()
+    back = next if next.startswith("/experiences") else "/experiences"
+    return RedirectResponse(back, status_code=303)

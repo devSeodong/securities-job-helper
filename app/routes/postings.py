@@ -257,6 +257,8 @@ def _draft_message(r: dict) -> str:
             msg += f" 근거가 약한 문장 {r['flagged']}개에 표시했어요."
     for d in r.get("dropped") or []:
         msg += f" 「{d['title']}」은 {d['no']}번 문항에 썼던 경험이라 빼고 썼어요."
+    if r.get("missed"):
+        msg += f" 「{'」「'.join(r['missed'])}」은 글에 못 넣었어요. 한 번 더 쓰거나 직접 넣어 주세요."
     return msg
 
 
