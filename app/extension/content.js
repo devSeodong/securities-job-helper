@@ -642,7 +642,7 @@ S.settle = settle;
 const POP = "[role=dialog],[aria-modal=true],.modal,.popup,.layer,[class*=modal],[class*=popup],[class*=Popup],[class*=layer],[class*=dialog]";
 
 // 검색 창은 칸 하나에 한 번만 연다. 이미 창이 떠 있으면 열지 않고, 못 고르면 앱이 연 창은 닫아 두고 동생에게 넘긴다(창이 겹치지 않게)
-const picked = new WeakSet();
+const picked = new WeakMap();   // 칸 → 이미 찾아본 이름들(같은 이름으로는 창을 또 열지 않는다)
 const closeIn = (pop) => {
   const x = [...pop.querySelectorAll("button, a, [role=button], input[type=button]")]
     .find((b) => visible(b) && /^(닫기|취소|close|×|x|✕)$/i.test(btnText(b) || b.getAttribute("aria-label") || ""));
@@ -654,9 +654,10 @@ S.pick = async (sjh, query, hint) => {
   if (!el || !query) return "none";
   const btn = searchBtn(el);
   if (!btn) return "nopopup";
-  if (picked.has(el)) return "nopopup";
+  const tried = picked.get(el) || new Set();
+  if (tried.has(query)) return "nopopup";
   if (openPop(el)) return "blocked";
-  picked.add(el);
+  picked.set(el, tried.add(query));
   const res = await pickIn(el, btn, query, hint);
   if (res !== "ok" && res !== "picked" && res !== "nopopup") {
     const pop = openPop(el);

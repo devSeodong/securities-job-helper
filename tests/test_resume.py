@@ -493,3 +493,59 @@ def test_split_fields_do_not_overwrite_whole_value(db):
     items = resume.items(db)
     assert resume.value(items, "r.연락처.1.휴대전화") == "010-9999-1234"
     assert not resume.learn(db, "r.연락처.2.비상연락처", "5678")   # 빈 칸이어도 조각은 번호로 두지 않는다
+
+
+def _put(db, sec, data, source="ai", exp=None):
+    return db.execute("INSERT INTO resume_items(section, data_json, source, exp_id) VALUES (?, ?, ?, ?)",
+                      (sec, json.dumps(data, ensure_ascii=False), source, exp)).lastrowid
+
+
+def test_application_reads_every_kind_of_the_same_thing_and_merges_twins(db):
+    """지원서 「자격증」 칸은 국가기술·국가공인민간 … 자격 줄을 모두 읽고, 같은 자격을 다른 묶음·다른 이름으로 적은 줄은
+    한 줄로 합쳐 빈 칸을 서로 채운다(하나만 고르지 않음). 「경력」 칸은 인턴 줄도 읽는다."""
+    _put(db, "자격증", {"자격증명": "SQLD", "취득일": "2023-06"})
+    _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원", "등록번호": "SQLD-1"})
+    _put(db, "국가기술자격", {"자격명": "정보처리기사", "발급기관": "한국산업인력공단", "취득일": "2024-09"})
+    _put(db, "인턴경력", {"회사명": "가나증권", "시작일": "2024-01", "종료일": "2024-02", "담당업무": "리서치 보조"})
+    db.commit()
+    rows = resume.rows_of(resume.items(db), "자격증")
+    assert [r["자격증명"] for r in rows] == ["정보처리기사", "SQLD"]           # 최근 것부터, SQLD 는 한 줄
+    sqld = rows[1]
+    assert sqld["발급기관"] == "한국데이터산업진흥원" and sqld["등록번호"] == "SQLD-1" and sqld["취득일"] == "2023-06"
+    assert len(sqld["_members"]) == 2
+    assert resume.value(resume.items(db), "r.직장경력.1.회사명") == "가나증권"
+    assert resume.value(resume.items(db), "r.직장경력.1.입사일") == "2024-01"
+    # 지원서가 「인턴 경력」을 따로 물으면 「경력」 칸엔 인턴을 넣지 않는다
+    it = resume.items(db)
+    it.asked = resume.asked_of(["r.직장경력.1.회사명", "r.인턴경력.1.회사명"])
+    assert resume.rows_of(it, "직장경력") == []
+    assert resume.rows_of(it, "인턴경력")[0]["회사명"] == "가나증권"
+
+
+def test_backfill_fills_empty_cells_of_every_merged_row(db):
+    """지원서를 채운 뒤: 한 줄로 합쳐 넣은 장부 줄들의 빈 칸을 서로 채운다. 숨긴 줄·적힌 칸은 그대로."""
+    a = _put(db, "자격증", {"자격증명": "SQLD", "취득일": "2023-06"})
+    b = _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원", "취득일": "2023-07"})
+    h = _put(db, "민간자격", {"자격명": "SQLD"}, source="hidden")
+    db.commit()
+    n = resume.backfill(db)
+    db.commit()
+    get = lambda i: json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (i,)).fetchone()[0])
+    assert get(a)["발급기관"] == "한국데이터산업진흥원" and get(a)["취득일"] == "2023-06"   # 적힌 칸은 안 바꿈
+    assert get(b)["취득일"] == "2023-07" and get(b)["자격명"] == "SQL개발자 (SQLD)"
+    assert get(h) == {"자격명": "SQLD"}
+    assert n == 1
+    assert resume.backfill(db) == 0                                                          # 두 번째는 할 게 없음
+
+
+def test_value_typed_on_a_merged_row_goes_into_every_member(db):
+    """지원서 n번째(합친) 줄에 직접 적은 값은 새 줄을 만들지 않고 그 줄을 이룬 장부 줄 모두의 빈 칸에 들어간다."""
+    a = _put(db, "수상", {"상훈명": "가나 해커톤 대상", "수상일": "2024-05"})
+    b = _put(db, "해커톤 수상", {"대회명": "가나 해커톤 대상", "주최기관": "가나재단"})
+    db.commit()
+    before = db.execute("SELECT COUNT(*) FROM resume_items").fetchone()[0]
+    assert resume.learn(db, "r.수상.1.수상등급", "대상")
+    db.commit()
+    assert db.execute("SELECT COUNT(*) FROM resume_items").fetchone()[0] == before
+    get = lambda i: json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (i,)).fetchone()[0])
+    assert get(a)["수상등급"] == "대상" and get(b)["등급"] == "대상"
