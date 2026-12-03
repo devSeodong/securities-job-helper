@@ -220,5 +220,16 @@
   {% if notion.oauth_ready %}<p class="muted">목록에 없는 페이지는 노션에서 그 페이지 「…」 › 「연결」에 앱을 더하거나 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용해 주세요.</p>{% endif %}
 </section>
 {% endif %}
+<section class="card" id="reset">
+  <div class="card__head"><h2 class="card__title">다시 시작하기 {{ tip("지우기 전에 지금 데이터를 데이터 폴더 backups 에 백업해 두니까, 잘못 눌러도 백업에서 되돌릴 수 있어요. 취업 폴더의 원본 파일과 AI 로그인은 그대로예요.") }}</h2></div>
+  <div class="setrow">
+    <span class="setrow__text"><strong>장부만 비우기</strong><span class="muted small">경험 카드·이력서 항목·채울 칸 질문을 비워요. 읽어 둔 자료·공고·자소서·설정은 남아요.</span></span>
+    <form method="post" action="/settings/reset/ledger" data-confirm="경험 카드·이력서 항목·채울 칸 질문을 모두 비워요. 내가 고친 줄도 같이 지워져요. 지우기 전에 백업부터 해요." data-confirm-ok="장부 비우기"><button class="btn btn--weak" type="submit">장부 비우기</button></form>
+  </div>
+  <div class="setrow">
+    <span class="setrow__text"><strong>앱 전체 초기화</strong><span class="muted small">취업 폴더 연결·장부·공고·자소서·회사 분석·설정까지 비우고 처음 켠 상태로 돌아가요.</span></span>
+    <form method="post" action="/settings/reset/all" data-confirm="앱에 쌓인 것을 모두 비우고 처음 켠 상태로 돌아가요. 지우기 전에 백업부터 해요. 취업 폴더의 원본 파일은 그대로예요." data-confirm-ok="모두 비우기"><button class="btn btn--danger" type="submit">전체 초기화</button></form>
+  </div>
+</section>
 </div>
 {% endblock %}
