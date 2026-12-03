@@ -135,18 +135,21 @@ def set_folder(request: Request, folder: str = Form(...)):
     return rescan(request)
 
 
+@router.get("/materials/browse", response_class=HTMLResponse)
+def browse(request: Request, path: str = ""):
+    """「폴더 고르기」: 앱 화면 안에서 폴더를 눌러 들어가며 고른다(윈도우 창은 브라우저 뒤로 숨어서 안 씀)."""
+    from app.services import folders
+    conn = request.app.state.db
+    current = get_setting(conn, FOLDER_KEY)
+    view = folders.listing(path or current or "")
+    return templates.TemplateResponse(request, "browse.html", {
+        "nav": NAV, "page": dict(nav_page("/materials")), "v": view, "starts": folders.starts(), "current": current})
+
+
 @router.post("/materials/pick")
 def pick(request: Request):
-    """「폴더 고르기」: 이 PC 의 폴더 선택 창을 띄운다."""
-    from app.services.pick import BUSY, pick_folder
-    chosen = pick_folder()
-    if chosen == BUSY:
-        return _page(request, error="폴더 고르는 창이 이미 열려 있어요. 작업 표시줄에서 「폴더를 골라 주세요」를 눌러 주세요. 경로를 직접 넣어도 돼요.")
-    if chosen is None:
-        return _page(request, error="폴더 고르기 창을 열지 못했어요. 폴더 경로를 직접 넣어 주세요.")
-    if not chosen:
-        return RedirectResponse("/materials", status_code=303)
-    return set_folder(request, chosen)
+    """예전 버튼(열어 둔 화면)에서 오면 앱 안 폴더 고르기로 보낸다."""
+    return RedirectResponse("/materials/browse", status_code=303)
 
 
 @router.post("/materials/rescan")

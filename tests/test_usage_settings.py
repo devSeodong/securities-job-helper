@@ -93,30 +93,26 @@ def test_settings_page_and_forms(client):
     assert "이번 달 AI 0번 / 500번" in client.get("/settings").text
 
 
-def test_pick_folder(monkeypatch, client, tmp_path):
-    from types import SimpleNamespace
-
-    from app.services import pick
-    monkeypatch.setattr(pick, "_command", lambda: ["x"])
-    assert pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=0, stdout="/a/b/\n")) == "/a/b"
-    assert pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=1, stdout="")) == ""
-    # 창이 떠 있는 동안 또 누르면 하나 더 열지 않는다
-    seen = []
-
-    def again(*a, **k):
-        seen.append(pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=0, stdout="/x")))
-        return SimpleNamespace(returncode=0, stdout="/a")
-    assert pick.pick_folder(again) == "/a" and seen == [pick.BUSY]
-    assert "SetForegroundWindow" in pick._WIN and "ShowInTaskbar=$true" in pick._WIN
-    monkeypatch.setattr(pick, "pick_folder", lambda: str(tmp_path))
-    client.post("/materials/pick")
+def test_pick_folder_in_app(client, tmp_path, monkeypatch):
+    """폴더 고르기는 앱 화면 안에서: 바로 가기 → 폴더 눌러 들어가기 → 「이 폴더로」."""
+    home = tmp_path / "home"
+    (home / "Desktop" / "취준" / "경험").mkdir(parents=True)
+    (home / "Desktop" / "취준" / "이력서.md").write_text("x", encoding="utf-8")
+    (home / "Desktop" / ".숨김").mkdir()
+    (home / "Documents").mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    page = client.get("/materials").text
+    assert 'href="/materials/browse"' in page and "폴더 고르기" in page
+    r = client.get("/materials/browse")
+    assert "바탕화면" in r.text and "문서" in r.text and "취준" in r.text and ".숨김" not in r.text
+    r = client.get("/materials/browse", params={"path": str(home / "Desktop" / "취준")})
+    assert "경험" in r.text and "파일 1개" in r.text and "이 폴더로" in r.text
+    assert client.post("/materials/pick", follow_redirects=False).headers["location"] == "/materials/browse"
+    client.post("/materials/folder", data={"folder": str(home / "Desktop" / "취준")})
     from app.db.settings import get_setting
-    assert get_setting(client.app.state.db, "materials.folder") == str(tmp_path.resolve())
-    monkeypatch.setattr(pick, "pick_folder", lambda: None)
-    assert "직접 넣어 주세요" in client.post("/materials/pick").text
-    monkeypatch.setattr(pick, "pick_folder", lambda: pick.BUSY)
-    assert "이미 열려 있어요" in client.post("/materials/pick").text
-    assert "폴더 고르기" in client.get("/materials").text
+    assert get_setting(client.app.state.db, "materials.folder") == str((home / "Desktop" / "취준").resolve())
+    # 없는 경로를 주면 내 폴더에서 시작
+    assert "바탕화면" in client.get("/materials/browse", params={"path": str(tmp_path / "없음")}).text
 
 
 def test_css_has_version(client):

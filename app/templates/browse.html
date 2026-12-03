@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}폴더 고르기 · 커리어원장{% endblock %}
+{% block content %}
+<a class="back" href="/materials">‹ 내 자료</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    <h1 class="headline">취업 준비 자료가 있는 폴더를 골라 주세요</h1>
+    <p class="sub">폴더를 눌러 들어가고, 맞는 폴더에서 「이 폴더로」를 눌러 주세요.</p>
+  </div>
+</div>
+
+<div class="browse">
+  <nav class="browse__starts card" aria-label="바로 가기">
+    <h2 class="card__title">바로 가기</h2>
+    <ul>
+      {% for label, path in starts %}
+      <li><a href="/materials/browse?path={{ path|urlencode }}"{% if path == v.path %} aria-current="true"{% endif %}>{{ label }}</a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+
+  <section class="card browse__main">
+    <ol class="browse__crumbs">
+      {% for name, path in v.crumbs %}
+      <li><a href="/materials/browse?path={{ path|urlencode }}">{{ name }}</a></li>
+      {% endfor %}
+    </ol>
+    <p class="muted small">폴더 {{ v.dirs|length }}{% if v.cut %}개 넘게{% else %}개{% endif %} · 파일 {{ v.files }}{% if v.more_files %}개 넘게{% else %}개{% endif %}{% if current == v.path %} · 지금 연결한 폴더예요{% endif %}</p>
+    {% if v.error %}<p class="toast toast--error">{{ v.error }}</p>{% endif %}
+    <ul class="browse__list">
+      {% if v.parent %}<li><a class="browse__up" href="/materials/browse?path={{ v.parent|urlencode }}">‹ 위 폴더로</a></li>{% endif %}
+      {% for d in v.dirs %}
+      <li><a href="/materials/browse?path={{ d.path|urlencode }}"><span class="browse__icon" aria-hidden="true">📁</span>{{ d.name }}</a></li>
+      {% endfor %}
+      {% if not v.dirs and not v.error %}<li class="muted small">안에 폴더가 없어요.</li>{% endif %}
+    </ul>
+    <div class="browse__foot">
+      <form method="post" action="/materials/folder">
+        <input type="hidden" name="folder" value="{{ v.path }}">
+        <button class="btn btn--primary" type="submit">이 폴더로</button>
+      </form>
+      <span class="muted small browse__path">{{ v.path }}</span>
+    </div>
+    <details class="muted small browse__type">
+      <summary>경로를 직접 넣을게요</summary>
+      <form method="get" action="/materials/browse" class="row">
+        <input class="input" name="path" placeholder="예: D:\취업준비" required>
+        <button class="btn btn--weak" type="submit">열기</button>
+      </form>
+    </details>
+  </section>
+</div>
+{% endblock %}
