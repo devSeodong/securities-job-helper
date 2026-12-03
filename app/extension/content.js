@@ -85,6 +85,8 @@ S.scan = (base) => {
       if (o) return o;
     }
     const cell = el.closest("td,th");
+    const g = grid(el);
+    if (g) return g.col;
     if (cell) {
       let p = cell.previousElementSibling;
       while (p) { const t = lab(bare(p)); if (t) return t; p = p.previousElementSibling; }
@@ -119,6 +121,18 @@ S.scan = (base) => {
 
     // 이름표가 따로 없고 묶음 제목이 곧 질문인 화면(「장애여부」 제목 아래 비대상·대상)
     return (section(el).split(" > ").pop() || "");
+  };
+  // 격자 표(머리글 줄 「학교명 | 전공 | 입학년월」 + 줄마다 맨 앞 「고등학교」「대학교」): 칸 이름은 그 열 머리글, 줄 이름은 묶음에 붙인다
+  const grid = (el) => {
+    const cell = el.closest("td"), row = cell && cell.parentElement, table = cell && cell.closest("table");
+    if (!table || !row) return null;
+    const head = table.querySelector("thead tr") || table.rows[0];
+    if (!head || head === row || head.closest("table") !== table || [...head.children].some((c) => c.tagName !== "TH")) return null;
+    const first = row.children[0];
+    if (!first || first.tagName !== "TH" || first === cell) return null;
+    const idx = [...row.children].indexOf(cell), h = head.children[idx];
+    const col = h ? lab(txt(h.innerText)) : "", name = lab(txt(first.innerText));
+    return col && name ? { col, row: name } : null;
   };
   // 보이는 글(innerText)에서 안에 든 목록·글 칸의 글만 뺀다(숨은 글은 원래 안 들어온다)
   const bare = (l) => {
@@ -217,7 +231,7 @@ S.scan = (base) => {
       sjh, tag: el.tagName.toLowerCase(), type, name: el.name || el.id || "",
       label: (type === "radio" || many ? around(el) : (own(el) || around(el))).slice(0, 300),
       ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
-      section: section(el), maxlength: el.maxLength > 0 ? el.maxLength : null,
+      section: [section(el), (grid(el) || {}).row].filter(Boolean).join(" > ").slice(0, 100), maxlength: el.maxLength > 0 ? el.maxLength : null,
       required: !!el.required || el.getAttribute("aria-required") === "true" || starred(el),
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
       options: [], off: !!el.disabled,
@@ -559,8 +573,9 @@ S.fillSteps = async (items, stop, tips) => {
     if (!el) continue;
     // 동생이 손을 댔거나 창이 떠 있으면 이 칸부터 멈춘다(뒤 칸은 그대로 남김). 창 위에서 계속 누르지 않는다
     if (asked()) halt = "confirm";   // 사이트가 confirm 으로 물었다: 앱이 정하지 않고 멈춘다
-    const held = halt || (openPop(el) ? "blocked" : "");
-    if (held) { for (const rest of items.slice(i)) res[rest.sjh] = held; break; }
+    if (halt) { for (const rest of items.slice(i)) res[rest.sjh] = halt; break; }
+    // 사이트 창이 떠 있으면 그 창 밖 칸은 건너뛰고(가려짐) 창 안 칸만 넣는다. 창을 닫으면 「이어서 채우기」로 남은 칸을
+    if (openPop(el)) { res[it.sjh] = "blocked"; continue; }
     const search = el.getAttribute("data-sjh-search");
     const isOff = () => el.disabled || (search === "1" && offBtn(searchBtn(el)));
     if (isOff() && changed) await until(() => !isOff(), 1500);   // 바로 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
@@ -574,7 +589,7 @@ S.fillSteps = async (items, stop, tips) => {
       continue;
     }
     if (!inView(el)) el.scrollIntoView({ block: "center" });
-    if (coverOf(el)) { for (const rest of items.slice(i)) res[rest.sjh] = "blocked"; break; }
+    if (coverOf(el)) { res[it.sjh] = "blocked"; continue; }
     await moveCursor(el);
     if (halt) { for (const rest of items.slice(i)) res[rest.sjh] = halt; break; }
     if (search === "1") {
@@ -772,24 +787,35 @@ S.pickInline = async (sjh, query, hint) => {
 
 // 「+」(추가) 버튼으로 줄 더 만들기: 장부에 자격증·수상·컴퓨터활용 … 줄이 화면 줄보다 많으면 그만큼 누른다.
 // 칸이 든 묶음(제목 하나 아래) 안의 마지막 추가 버튼을 누르고, 그 이름(award[1].…)의 줄이 늘었는지 본다. 안 늘면 멈춘다(최대 건수)
-const ADD_RE = /^\s*(\+|추가|행\s*추가|항목\s*추가|줄\s*추가|add)\s*$/i;
+// 「+」「추가」「+ 경력 추가」「자격증 추가하기」「Add」. 「추가 질문」처럼 추가가 앞에 오는 글은 아니다
+const ADD_RE = /^\s*[+＋]?\s*(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가(?:하기)?|더\s*하기|add(?:\s+more)?)\s*[+＋]?\s*$|^\s*[+＋]\s*$/i;
 const isAdd = (b) => /(^|[\s_-])(btn-?add|add-?btn|add)($|[\s_-])/i.test(typeof b.className === "string" ? b.className : "")
   || ADD_RE.test(btnText(b));
 S.addRows = async (sjh, n, prefix) => {
   const el = els(sjh)[0];
-  if (!el || !prefix || !(n > 0)) return 0;
-  const mine = () => [...document.querySelectorAll("[name]")].filter((e) => e.name.startsWith(prefix + "["));
-  const count = () => new Set(mine().map((e) => (e.name.slice(prefix.length).match(/^\[(\d+)\]/) || [])[1])).size;
+  if (!el || !(n > 0)) return 0;
+  // 칸 name 이 없는 화면(React 지원서): 그 칸이 든 묶음(제목 하나 아래) 안의 같은 이름표 칸 수로 줄을 센다
+  let box = null;
+  if (!prefix) {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (p.querySelectorAll(HEADS).length > 1) break;
+      box = p;
+    }
+    if (!box || !box.querySelector(HEADS)) return 0;
+  }
+  const mine = () => prefix ? [...document.querySelectorAll("[name]")].filter((e) => e.name.startsWith(prefix + "["))
+    : [...box.querySelectorAll("input,select,textarea")].filter((e) => e.tagName === el.tagName && (e.type || "") === (el.type || ""));
+  const count = () => prefix ? new Set(mine().map((e) => (e.name.slice(prefix.length).match(/^\[(\d+)\]/) || [])[1])).size : mine().length;
   const btns = (box) => [...box.querySelectorAll("button, a, [role=button], input[type=button]")].filter((b) => isAdd(b) && visible(b) && !b.disabled);
   // 지금 마지막 줄에서 위로 올라가며 가장 가까운 추가 버튼. 줄마다 「+」가 있고 마지막 줄 것만 보이는 화면이 많아서 누를 때마다 다시 찾는다
   const addBtn = () => {
     const rows = mine().filter((e) => e.type !== "hidden");
-    let box = (rows[rows.length - 1] || el).parentElement;
-    while (box && box !== document.body) {
-      const bs = btns(box);
+    let b = (rows[rows.length - 1] || el).parentElement;
+    while (b && b !== document.body) {
+      const bs = btns(b);
       if (bs.length) return bs[bs.length - 1];
-      if (box.querySelectorAll(HEADS).length > 1) return null;
-      box = box.parentElement;
+      if (b.querySelectorAll(HEADS).length > 1 || b === box) return null;
+      b = b.parentElement;
     }
     return null;
   };
@@ -804,6 +830,51 @@ S.addRows = async (sjh, n, prefix) => {
     await sleep(150);
   }
   return added;
+};
+
+// 「이 화면 구조 보내기」: 채우기가 잘 안 되는 화면을 연습 지원서로 만들 수 있게 화면 뼈대만 HTML 로 돌려준다.
+// 칸 값·숨은 값·주소 뒤 물음표 부분·이미지·스크립트는 빼고, 글 속 이메일·긴 숫자는 가린다(이름 같은 내 값은 앱이 한 번 더 가림)
+const MASK = (t) => t.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "＊@＊").replace(/\d[\d\s-]{5,}\d/g, (m) => m.replace(/\d/g, "0"));
+const cleanTree = (root) => {
+  root.querySelectorAll("[data-sjh-layer]").forEach((e) => e.remove());
+  root.querySelectorAll("script,noscript,template:not([shadowrootmode]),object,embed,canvas,video,audio").forEach((e) => e.remove());
+  root.querySelectorAll("svg").forEach((e) => { e.innerHTML = ""; });
+  for (const e of root.querySelectorAll("*")) {
+    for (const a of [...e.attributes]) {
+      const n = a.name.toLowerCase();
+      if (n === "value" || n === "checked" || n === "selected" || n === "srcdoc" || n === "srcset" || n.startsWith("data-sjh")) e.removeAttribute(a.name);
+      else if (n === "src" || n === "href" || n === "action") e.setAttribute(a.name, (a.value || "").split(/[?#]/)[0].slice(0, 200));
+      else if (n === "style" && /url\(/i.test(a.value)) e.setAttribute(a.name, a.value.replace(/url\([^)]*\)/gi, "none"));
+      else if (a.value) e.setAttribute(a.name, MASK(a.value).slice(0, 500));
+    }
+    if (e.tagName === "TEXTAREA") e.textContent = "";
+  }
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT);
+  const drop = [];
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n.nodeType === 8) drop.push(n); else n.nodeValue = MASK(n.nodeValue);
+  }
+  drop.forEach((n) => n.remove());
+};
+S.skeleton = () => {
+  const orig = [...document.documentElement.querySelectorAll("*")];
+  const root = document.documentElement.cloneNode(true);
+  const copy = [...root.querySelectorAll("*")];
+  // 열린 shadow DOM 은 복사본에 안 따라온다: <template shadowrootmode="open"> 으로 붙인다
+  orig.forEach((e, i) => {
+    if (!e.shadowRoot || !copy[i]) return;
+    const t = document.createElement("template");
+    t.setAttribute("shadowrootmode", "open");
+    const box = document.createElement("div");
+    box.innerHTML = e.shadowRoot.innerHTML;
+    cleanTree(box);
+    t.innerHTML = box.innerHTML;
+    copy[i].prepend(t);
+  });
+  cleanTree(root);
+  const html = "<!doctype html>\n" + root.outerHTML;
+  return { url: location.origin + location.pathname, title: MASK(document.title || ""), top: window === window.top,
+           html: html.length > 3000000 ? html.slice(0, 3000000) : html };
 };
 
 S.text = () => [document.title || "", document.body ? document.body.innerText : ""];

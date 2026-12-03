@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><title>입사지원 | 창 모양</title>
+<!-- 사람인 채용관리처럼 이력 줄을 「등록」 창(모달)으로 하나씩 넣는 꼴. 창이 떠 있는 동안 뒤 화면 칸(이름)은 가려져 있어서
+     앱이 넣지 않고, 창 안 칸만 넣는다. 창의 「저장」은 동생이 누른다(앱은 안 누름). 회사·사람 이름은 모두 가짜 -->
+<style>
+.dim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:90}
+.layer_pop{position:fixed;left:50%;top:10%;transform:translateX(-50%);width:520px;background:#fff;z-index:100;padding:16px;border-radius:8px}
+dl.row{display:flex;gap:8px;margin:6px 0} dl.row dt{width:110px}
+</style></head><body>
+<h2>기본정보</h2>
+<dl class="row"><dt>이름</dt><dd><input type="text" name="user_nm" data-expect=""></dd></dl>
+<dl class="row"><dt>이메일</dt><dd><input type="text" name="email" data-expect=""></dd></dl>
+<h2>자격증</h2>
+<ul id="licenseList"><li class="empty">등록된 자격증이 없습니다.</li></ul>
+<button type="button" id="openLic">자격증 등록</button>
+<div class="dim" id="dim"></div>
+<div class="layer_pop" id="pop" role="dialog" aria-modal="true" aria-labelledby="popTit">
+  <h3 id="popTit">자격증 등록</h3>
+  <dl class="row"><dt><label for="lic_nm">자격증명</label></dt><dd><input type="text" id="lic_nm" name="license_nm" data-expect="투자자산운용사"></dd></dl>
+  <dl class="row"><dt><label for="lic_org">발행처</label></dt><dd><input type="text" id="lic_org" name="license_org" data-expect="금융투자협회"></dd></dl>
+  <dl class="row"><dt><label for="lic_dt">취득일</label></dt><dd><input type="text" id="lic_dt" name="license_dt" placeholder="YYYY.MM" data-expect="2024.05"></dd></dl>
+  <button type="button" onclick="window.__submitted = true">저장</button> <button type="button" onclick="document.getElementById('pop').remove();document.getElementById('dim').remove()">닫기</button>
+</div>
+</body></html>

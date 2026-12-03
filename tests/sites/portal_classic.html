@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset="utf-8"><title>이력서 등록 | 나뉜 칸 모양</title>
+<!-- 오래된 취업 포털 이력서처럼 생년월일이 [연][월][일] 글 칸 셋, 이메일은 [아이디] @ [도메인 목록], 주소는 우편번호 버튼으로만 고르는 꼴.
+     도메인 목록에 내 도메인이 없으면 고르지 않고 직접 하게 둔다. 회사·사람 이름은 모두 가짜 -->
+</head><body>
+<h2>개인정보</h2>
+<div class="item"><span class="tit">이름<em class="essential">필수</em></span><input type="text" name="nm" title="이름" data-expect="{name}"></div>
+<div class="item"><span class="tit">생년월일</span>
+  <input type="text" name="birth_y" maxlength="4" title="생년월일" data-expect="1999"> 년
+  <input type="text" name="birth_m" maxlength="2" title="생년월일" data-expect="01"> 월
+  <input type="text" name="birth_d" maxlength="2" title="생년월일" data-expect="05"> 일</div>
+<div class="item"><span class="tit">이메일</span>
+  <input type="text" name="mail_id" title="이메일" data-expect="{email_id}"> @
+  <select name="mail_domain" title="이메일" data-expect=""><option value="">선택</option><option>naver.com</option><option>gmail.com</option><option value="self">직접입력</option></select></div>
+<div class="item"><span class="tit">주소</span>
+  <input type="text" name="zip" readonly title="우편번호" data-expect=""><button type="button">우편번호</button>
+  <input type="text" name="addr1" readonly title="주소" data-expect=""></div>
+<h2>학력</h2>
+<div class="item"><span class="tit">최종학교명</span><input type="text" name="school" data-expect="가나대학교"></div>
+<div class="item"><span class="tit">학점</span><input type="text" name="gpa" size="4" data-expect="3.95"> / <input type="text" name="gpa_max" size="4" title="만점" data-expect="4.5"></div>
+<button type="button" onclick="window.__submitted = true">등록하기</button>
+</body></html>

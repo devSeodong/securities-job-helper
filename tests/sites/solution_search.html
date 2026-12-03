@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><title>입사지원서 | 채용 솔루션 모양</title>
+<!-- 채용 솔루션(recruiter.co.kr 같은 곳)에 흔한 꼴: 칸 name 이 highschool.entranceDate · license[0].name 처럼 뜻을 담고,
+     자격증명은 읽기 전용이라 「자격증검색」 창에서 골라야 하며(같은 화면 안 창), 줄은 「+」로 늘린다. 날짜 칸은 data-format 을 단다.
+     회사·사람 이름은 모두 가짜 -->
+<style>.pop{position:fixed;left:30%;top:15%;width:420px;background:#fff;border:1px solid #333;z-index:50;padding:10px}
+.dim{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:40}.lic{margin:4px 0}</style></head><body>
+<h2>고등학교</h2>
+<div><label>재학기간</label><input name="highschool.entranceDate" data-format="YM" placeholder="입학일" data-expect="2015.03"> ~
+  <input name="highschool.graduationDate" data-format="YM" placeholder="졸업일" data-expect="2018.02"></div>
+<h2>자격증</h2>
+<div id="lics">
+  <div class="lic"><label>자격증명</label><input name="license[0].name" readonly data-expect="투자자산운용사"><button type="button" class="find">자격증검색</button>
+    <label>발급기관</label><input name="license[0].organization" data-expect="금융투자협회">
+    <label>취득일</label><input name="license[0].acquisitionDate" data-format="YM" data-expect="2024.05"></div>
+</div>
+<button type="button" class="btn-add" id="plus">+</button>
+<div id="dim" class="dim" style="display:none"></div>
+<div id="pop" class="pop" role="dialog" aria-modal="true" style="display:none"><h4>자격증 검색</h4>
+  <input id="q" type="text" placeholder="자격증명을 입력하세요"><button type="button" id="go">검색</button>
+  <ul id="list"></ul><button type="button" id="x">닫기</button></div>
+<button type="button" onclick="window.__submitted = true">최종제출</button>
+<script>
+const DB = ["투자자산운용사", "투자자산운용사(구 증권투자상담사)", "정보처리기사", "정보처리산업기사", "SQLD", "SQLP"];
+const want = [["정보처리기사", "한국산업인력공단", "2023.06"], ["SQLD", "한국데이터산업진흥원", "2022.12"]];
+let target = null, n = 1;
+const pop = document.getElementById("pop"), dim = document.getElementById("dim");
+function open(t) { target = t; pop.style.display = dim.style.display = "block"; document.getElementById("q").value = ""; document.getElementById("list").innerHTML = ""; }
+function close() { pop.style.display = dim.style.display = "none"; }
+document.addEventListener("click", (e) => { if (e.target.classList.contains("find")) open(e.target.previousElementSibling); });
+document.getElementById("x").onclick = close;
+document.getElementById("go").onclick = () => {
+  const q = document.getElementById("q").value.trim(), ul = document.getElementById("list");
+  ul.innerHTML = "";
+  for (const d of DB.filter((x) => x.includes(q))) {
+    const li = document.createElement("li"), a = document.createElement("a");
+    a.href = "#"; a.textContent = d; a.onclick = (e) => { e.preventDefault(); target.value = d; close(); };
+    li.appendChild(a); ul.appendChild(li);
+  }
+};
+document.getElementById("plus").onclick = () => {
+  if (n >= 3) return;
+  const row = document.querySelector(".lic").cloneNode(true), w = want[n - 1];
+  row.querySelectorAll("input").forEach((e, i) => { e.name = e.name.replace("[0]", `[${n}]`); e.value = ""; e.dataset.expect = w[i]; });
+  document.getElementById("lics").appendChild(row); n++;
+};
+</script>
+</body></html>
