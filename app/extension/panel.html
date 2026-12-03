@@ -44,12 +44,18 @@
 </section>
 
 <section class="pane" id="pane-save" hidden>
-  <p class="msg">지금 보는 탭의 공고를 앱에 한 건 저장해요. 로그인해야 보이는 공고도 돼요. 「지원하기」 뒤 자소서 문항이 보이는 화면에서 누르면 새 공고 대신 저장한 공고에 문항을 더해요.</p>
-  <div class="field" id="save-pick"><span>어디에 넣을까요?</span>
-    <input type="search" id="save-find" placeholder="저장한 공고 찾기 · 회사나 공고 이름">
-    <select id="save-posting"><option value="">앱이 알아서 · 공고면 새로 저장, 지원서면 맞는 공고에 문항</option></select>
+  <div class="modes" role="radiogroup" aria-label="무엇을 할까요?">
+    <label class="mode is-on"><input type="radio" name="save-mode" value="new" checked>
+      <b>이 공고 저장하기</b><small>공고 화면에서 눌러요. 공고를 앱에 저장하고 요건을 정리해요.</small></label>
+    <label class="mode"><input type="radio" name="save-mode" value="add">
+      <b>자소서 문항 더하기</b><small>「지원하기」 뒤 문항 화면에서 눌러요. 저장해 둔 공고에 문항만 붙여요.</small></label>
   </div>
-  <button class="btn btn--primary" id="save">이 화면을 공고로 저장</button>
+  <div class="picker" id="save-pick" hidden>
+    <div class="picker__head"><span>문항을 붙일 공고</span><b id="save-chosen">아직 안 골랐어요</b></div>
+    <input type="search" id="save-find" placeholder="회사나 공고 이름으로 찾기" autocomplete="off">
+    <ul class="picker__list" id="save-list" role="listbox"></ul>
+  </div>
+  <button class="btn btn--primary" id="save">이 공고 저장하기</button>
   <p class="msg" id="save-msg"></p>
   <h3 class="sites__title">공고 사이트 바로 가기</h3>
   <div class="sites" id="sites"></div>

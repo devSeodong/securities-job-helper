@@ -24,21 +24,35 @@ function theme(t) {
 }
 chrome.storage.local.get("theme").then((o) => { if (o.theme) document.documentElement.dataset.theme = o.theme; });
 
+// 도는 동안: 버튼 안에 도는 표시 + 「…하는 중 · N초」, 버튼은 막고 안내 글은 그대로. 돌려받은 함수로 끝낸다
+function busy(btn, label, out, text) {
+  const was = btn.textContent, t0 = Date.now();
+  btn.disabled = true; btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true");
+  btn.textContent = "";
+  const spin = document.createElement("span"); spin.className = "spin"; spin.setAttribute("aria-hidden", "true");
+  const words = document.createElement("span");
+  btn.append(spin, words);
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000); words.textContent = s >= 3 ? `${label} · ${s}초` : label; };
+  tick();
+  const iv = setInterval(tick, 1000);
+  if (out && text) out.textContent = text;
+  let done = false;
+  return () => {
+    if (done) return; done = true;
+    clearInterval(iv);
+    btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy");
+    btn.textContent = was; btn.disabled = false;
+  };
+}
+
 async function hello() {
   try {
     const j = await api("/ext/hello?url=" + encodeURIComponent(st.url));
     theme(j.theme);
     const sel = $("posting"), keep = sel.value;
-    const pick = $("save-posting"), keep2 = pick.value;
     sel.length = 1;
-    pick.length = 1;
-    pick.add(new Option("새 공고로 저장", "new"));
-    for (const p of j.postings) {
-      const text = p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : "");
-      sel.add(new Option(text, p.id));
-      pick.add(new Option(text, p.id));
-    }
-    if ([...pick.options].some((o) => o.value === keep2)) pick.value = keep2;
+    for (const p of j.postings) sel.add(new Option(p.label + (p.deadline ? ` · ~${p.deadline.slice(5)}` : ""), p.id));
+    save_list(j.postings);
     const saved = await host_pid();
     const want = keep || saved || j.match || "";
     if ([...sel.options].some((o) => o.value === String(want))) sel.value = String(want);
@@ -152,7 +166,7 @@ async function read() {
   if (!st.pid) return say("먼저 어느 공고에 지원하는지 골라 주세요.");
   if (st.reading) return;
   st.reading = true;
-  $("read").disabled = true;
+  const stop = busy($("read"), "화면을 읽는 중");
   say("화면의 칸을 읽고 내 자료와 맞추고 있어요. 보통 5~30초 걸려요.");
   try {
     await inject();
@@ -176,7 +190,7 @@ async function read() {
     $("essays").hidden = !j.essays_added;
   } catch (e) {
     say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
-  } finally { $("read").disabled = false; setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
+  } finally { stop(); setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
 }
 
 const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
@@ -497,31 +511,66 @@ addSites("sites", SITES);
 addSites("story-sites", STORY_SITES);
 
 // ---------------------------------------------------------------- 공고 저장
-// 「어디에 넣을까요?」 찾기: 저장한 공고가 많아도 회사·공고 이름 낱말로 좁힌다(띄어 쓴 낱말 모두)
-function find_posting() {
+// 두 갈래: 「이 공고 저장하기」(앱이 알아서) · 「자소서 문항 더하기」(찾기 칸 + 저장한 공고 목록이 한 상자)
+const save_st = { mode: "new", pid: null, postings: [] };
+function save_list(postings) {
+  save_st.postings = postings || [];
+  if (save_st.pid && !save_st.postings.some((p) => p.id === save_st.pid)) save_st.pid = null;
+  draw_list();
+}
+function draw_list() {
   const words = $("save-find").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const sel = $("save-posting");
-  let first = null;
-  for (const o of sel.options) {
-    if (!o.value || o.value === "new") { o.hidden = false; continue; }
-    o.hidden = !words.every((w) => o.text.toLowerCase().includes(w));
-    if (!o.hidden && !first) first = o;
+  const ul = $("save-list");
+  ul.textContent = "";
+  let shown = 0;
+  for (const p of save_st.postings) {
+    if (!words.every((w) => p.label.toLowerCase().includes(w))) continue;
+    shown++;
+    const li = document.createElement("li");
+    li.className = "pick" + (p.id === save_st.pid ? " is-on" : "");
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(p.id === save_st.pid));
+    li.tabIndex = 0;
+    const t = document.createElement("span"); t.textContent = p.label;
+    li.append(t);
+    if (p.deadline) { const d = document.createElement("small"); d.textContent = "~" + p.deadline.slice(5); li.append(d); }
+    li.onclick = () => { save_st.pid = save_st.pid === p.id ? null : p.id; draw_list(); };
+    li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); li.click(); } };
+    ul.append(li);
   }
-  const cur = sel.selectedOptions[0];
-  if (words.length && first && (!cur || cur.hidden || !/^\d+$/.test(cur.value))) sel.value = first.value;
-  save_label();
+  if (!shown) {
+    const li = document.createElement("li");
+    li.className = "pick is-empty";
+    li.textContent = save_st.postings.length ? "찾는 공고가 없어요." : "저장한 공고가 아직 없어요. 먼저 「이 공고 저장하기」로 공고를 저장해 주세요.";
+    ul.append(li);
+  }
+  save_ui();
 }
-function save_label() {
-  const v = $("save-posting").value;
-  $("save").textContent = /^\d+$/.test(v) ? "이 화면의 자소서 문항을 이 공고에 더하기" : "이 화면을 공고로 저장";
+function save_ui() {
+  const add = save_st.mode === "add";
+  for (const r of document.querySelectorAll('input[name="save-mode"]')) {
+    r.checked = r.value === save_st.mode;
+    r.closest(".mode").classList.toggle("is-on", r.checked);
+  }
+  $("save-pick").hidden = !add;
+  const p = save_st.postings.find((x) => x.id === save_st.pid);
+  $("save-chosen").textContent = p ? p.label : "아직 안 골랐어요";
+  $("save-chosen").classList.toggle("is-none", !p);
+  if (!$("save").classList.contains("is-busy")) {
+    $("save").textContent = add ? "이 화면의 문항을 이 공고에 더하기" : "이 공고 저장하기";
+    $("save").disabled = add && !p;
+  }
 }
-$("save-find").addEventListener("input", find_posting);
-$("save-posting").addEventListener("change", save_label);
+function save_mode(m) { save_st.mode = m; save_ui(); if (m === "add") $("save-find").focus(); }
+for (const r of document.querySelectorAll('input[name="save-mode"]')) r.addEventListener("change", () => save_mode(r.value));
+$("save-find").addEventListener("input", draw_list);
 
 async function save() {
   const out = $("save-msg");
-  $("save").disabled = true;
-  out.textContent = "보고 있는 공고를 읽고 요건을 정리하고 있어요. 보통 20초~1분 걸려요.";
+  const add = save_st.mode === "add";
+  if (add && !save_st.pid) return;
+  const stop = busy($("save"), add ? "문항을 더하는 중" : "저장하는 중", out,
+    add ? "화면의 자소서 문항을 읽고 있어요." : "보고 있는 공고를 읽고 요건을 정리하고 있어요. 보통 20초~1분 걸려요.");
   try {
     const res = await chrome.scripting.executeScript({
       target: { tabId: st.tabId, allFrames: true },
@@ -537,19 +586,19 @@ async function save() {
       if (b && !text.includes(b)) text += (text ? "\n\n" : "") + b;
       for (const u of imgs || []) if (!images.includes(u)) images.push(u);
     }
-    if (images.length) out.textContent = `공고 글과 이미지 ${Math.min(images.length, 6)}장을 읽고 요건을 정리하고 있어요. 1분쯤 걸릴 수 있어요.`;
+    if (images.length && !add) out.textContent = `공고 글과 이미지 ${Math.min(images.length, 6)}장을 읽고 요건을 정리하고 있어요. 1분쯤 걸릴 수 있어요.`;
     // 칸도 읽어 보낸다: 자소서 문항 칸이 있는 지원서 화면이면 앱이 새 공고 대신 저장해 둔 공고에 문항을 더한다
     let fields = [];
     try {
       await inject();
       for (const fr of await call_all("scan", "s")) fields.push(...(fr.result || []));
     } catch (e) { fields = []; }
-    const pv = $("save-posting").value;
-    const picked = pv === "new" ? "new" : Number(pv) || null;
+    // 「이 공고 저장하기」는 앱이 알아서(문항 화면이면 맞는 공고에), 「문항 더하기」는 고른 공고에만
+    const picked = add ? save_st.pid : null;
     const last = (await chrome.storage.local.get("last_pid")).last_pid || null;
     const j = await api("/ext/posting", { url: st.url, title, text, images, fields, pid: picked, last });
-    // 고른 공고는 이번 한 번만. 다음 화면에서 남아 있다가 엉뚱한 공고에 들어가지 않게 「앱이 알아서」로 돌린다
-    $("save-posting").value = ""; $("save-find").value = ""; find_posting(); save_label();
+    // 고른 공고는 이번 한 번만. 다음 화면에서 남아 있다가 엉뚱한 공고에 들어가지 않게 처음 모양으로 돌린다
+    save_st.pid = null; save_st.mode = "new"; $("save-find").value = "";
     if (j.pid) {
       await chrome.storage.local.set({ last_pid: j.pid });   // 다른 사이트(지원 사이트)에서 문항을 더할 때 이 공고로
       if (!j.essays) remember_pid(j.pid);
@@ -562,9 +611,9 @@ async function save() {
     hello();
   } catch (e) {
     out.textContent = /Cannot access|cannot be scripted/i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 공고 탭에서 눌러 주세요." : e.message;
-    // 어느 공고인지 모르거나 고른 공고에 넣을 문항이 없으면 「어디에 넣을까요?」에서 고르게 한다
-    if (/공고를 고르거나|문항 칸을 못 찾았어요/.test(String(e.message))) $("save-find").focus();
-  } finally { $("save").disabled = false; }
+    // 어느 공고인지 모르면 「자소서 문항 더하기」로 바꿔 공고를 고르게 한다
+    if (/공고를 고르거나/.test(String(e.message))) { stop(); save_mode("add"); }
+  } finally { stop(); draw_list(); }
 }
 
 // ---------------------------------------------------------------- 합격 수기 저장(F-30)
@@ -607,8 +656,7 @@ async function grab(url, frameId) {
 
 async function story() {
   const out = $("story-msg");
-  $("story").disabled = true;
-  out.textContent = "글과 첨부를 읽고 있어요. 첨부가 크면 1분쯤 걸려요.";
+  const stop = busy($("story"), "저장하는 중", out, "글과 첨부를 읽고 있어요. 첨부가 크면 1분쯤 걸려요.");
   try {
     let res = null;
     try {
@@ -658,7 +706,7 @@ async function story() {
     done(out, j);
   } catch (e) {
     out.textContent = e.message;
-  } finally { $("story").disabled = false; }
+  } finally { stop(); }
 }
 
 function done(out, j) {
