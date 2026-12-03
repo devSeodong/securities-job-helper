@@ -1707,3 +1707,10 @@ tr[data-href] { cursor: pointer; }
 .browse__type { margin-top: 14px; }
 @media (max-width: 720px) { .browse { grid-template-columns: 1fr; } }
 .browse > .card { margin: 0; }
+
+/* 내 자료 전체 보기 모달 */
+.files-modal { width: min(860px, 92vw); display: none; }
+.files-modal[open] { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.files-modal .card__head { margin: 0; }
+.files-modal .find { width: 100%; }
+.files-modal__list { overflow-y: auto; min-height: 120px; max-height: 64vh; margin: 0 -4px; padding: 0 4px; }
