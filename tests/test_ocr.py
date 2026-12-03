@@ -193,9 +193,8 @@ def test_windows_ocr_reads_english_text():
     draw.text((30, 60), "HELLO OCR 2026", fill="black", font=font)
     buf = io.BytesIO()
     img.save(buf, "PNG")
-    engine = ocr.WindowsOcr("en-US")
-    try:
-        lines = engine.recognize(buf.getvalue())
+    try:   # 영어 글자 인식 언어 팩이 없으면 엔진을 만들 때 바로 알린다
+        lines = ocr.WindowsOcr("en-US").recognize(buf.getvalue())
     except ocr.OcrUnavailable as e:   # 영어 글자 인식 언어 팩이 없는 PC(회사 PC 등)
         pytest.skip(str(e))
     text = " ".join(ln.text for ln in lines)
