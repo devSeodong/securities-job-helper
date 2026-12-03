@@ -161,7 +161,10 @@ def test_removed_file_keeps_experience_as_orphan(db, tmp_path):
 def test_no_provider_reports_reason(db, tmp_path, monkeypatch):
     import shutil
 
+    from app.services.ledger import update
+    from app.services.llm import client
     monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(update, "pick_provider", client.real_pick_provider)   # 고르는 규칙만: CLI 가 없다고 알리는지
     read_folder(db, setup_folder(tmp_path))
     s = update_ledger(db)
     assert "설치되지 않았어요" in s.error

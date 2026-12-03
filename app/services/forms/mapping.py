@@ -54,11 +54,21 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\*·:：()\[\]（）_\-]", "", s).lower()
 
 
+_LEAD = re.compile(r"^(최종|현재|본인|지원자)")   # 「최종학교명」 「현재주소」
+_TAIL = re.compile(r"(명|이름)$")                   # 「대학교명」
+
+
 def _lookup(table: dict, label: str) -> str | None:
+    """이름표가 표의 이름과 같으면 그 항목. 없으면 앞의 「최종·현재 …」, 뒤의 「명·이름」을 떼어 한 번 더 본다."""
     n = _norm(label)
-    for key, names in table.items():
-        if n in {_norm(x) for x in names}:
-            return key
+    tries = [n]
+    for t in (_LEAD.sub("", n), _TAIL.sub("", n), _TAIL.sub("", _LEAD.sub("", n))):
+        if len(t) >= 2 and t not in tries:
+            tries.append(t)
+    for t in tries:
+        for key, names in table.items():
+            if t in {_norm(x) for x in names}:
+                return key
     return None
 
 
