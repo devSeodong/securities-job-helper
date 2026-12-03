@@ -43,7 +43,7 @@ def settings_page(request: Request):
         "collect": {k: get_setting(conn, k, d) for k, d in COLLECT_DEFAULTS.items()},
         "collect_jobs": COLLECT_JOBS, "ext_seen": get_setting(conn, "ext.last_seen") or "",
         "ext_dir": str(resource_dir() / "extension"),
-        "paths": {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""},
+        "paths": {"data": str(request.app.state.paths.data_dir), "backups": str(request.app.state.paths.backups_dir), "materials": get_setting(conn, "materials.folder") or ""},
         "last_backup": backup.last(request.app.state.paths.backups_dir),
     })
 
@@ -77,7 +77,8 @@ def notion_state(conn, data_dir=None) -> dict:
             shared = []
         if not parent:  # 로그인은 했는데 올릴 페이지를 아직 안 고름
             st["pages"] = shared
-        chosen = {p["id"].replace("-", "") for p in st["read"]["pages"]} | nread.excluded_ids(conn)
+        picked = {p["id"].replace("-", "") for p in st["read"]["pages"]}
+        chosen = picked | nread.excluded_ids(conn) | notion.under(shared, picked)
         st["read"]["choices"] = [p for p in shared if p["id"].replace("-", "") not in chosen]
     return st
 
@@ -229,7 +230,7 @@ def chip(request: Request, group: str = Form(...), value: str = Form(...)):
 def make_backup(request: Request):
     paths = request.app.state.paths
     out = backup.make(request.app.state.db, paths.data_dir, paths.backups_dir)
-    return _flash(request, f"백업했어요. {out.name} (데이터 폴더 backups 안)")
+    return _flash(request, f"백업했어요. {out} 에 저장했어요. 「백업」 옆 「열기」로 폴더를 열 수 있어요.")
 
 
 @router.post("/settings/reset/{what}")
@@ -256,7 +257,11 @@ def reset_data(request: Request, what: str):
 def open_folder(request: Request, which: str):
     from pathlib import Path
     conn = request.app.state.db
-    target = {"data": str(request.app.state.paths.data_dir), "materials": get_setting(conn, "materials.folder") or ""}.get(which)
+    paths = request.app.state.paths
+    if which == "backups":
+        paths.backups_dir.mkdir(parents=True, exist_ok=True)
+    target = {"data": str(paths.data_dir), "backups": str(paths.backups_dir),
+              "materials": get_setting(conn, "materials.folder") or ""}.get(which)
     if not target:
         raise HTTPException(404)
     if backup.open_folder(Path(target)):
@@ -384,10 +389,15 @@ def _notion_token(request: Request) -> str | None:
 
 
 @router.post("/settings/notion/read/add")
-def notion_read_add(request: Request, page: str = Form(""), title: str = Form("")):
+def notion_read_add(request: Request, page: str = Form(""), title: str = Form(""), url: str = Form("")):
+    """목록에서 고르거나 주소를 붙여 넣는다(둘 다 있으면 주소가 먼저)."""
     from app.services.notion import read as nread
     if not _notion_token(request):
         return _flash(request, "노션에 먼저 로그인해 주세요.")
+    if url.strip():
+        page, title = url.strip(), ""
+    if not page.strip():
+        return _flash(request, "목록에서 페이지를 고르거나 노션 페이지 주소를 붙여 넣어 주세요.")
     try:
         p = nread.add_page(request.app.state.db, page, title)
     except notion.NotionError as e:

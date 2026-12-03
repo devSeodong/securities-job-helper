@@ -380,15 +380,28 @@ class NotionClient:
             cursor = data.get("next_cursor")
 
 
+SHARED_MAX = 1000
+
+
 def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> list[dict]:
     """로그인할 때 동생이 허용한 페이지 목록(부모 페이지 고르기용)."""
     client = NotionClient(token, transport)
-    try:
-        data = client.call("POST", "/search", {"filter": {"property": "object", "value": "page"}, "page_size": 50})
+    results: list[dict] = []
+    try:   # 한 번에 100개씩 끝까지(많아야 SHARED_MAX). 처음 50개만 읽어 허용한 페이지가 목록에서 빠지던 것
+        cursor = None
+        while len(results) < SHARED_MAX:
+            body = {"filter": {"property": "object", "value": "page"}, "page_size": 100}
+            if cursor:
+                body["start_cursor"] = cursor
+            data = client.call("POST", "/search", body)
+            results += data.get("results", [])
+            if not data.get("has_more") or not data.get("next_cursor"):
+                break
+            cursor = data["next_cursor"]
     finally:
         client.close()
     pages = []
-    for r in data.get("results", []):
+    for r in results:
         if r.get("archived") or r.get("in_trash"):
             continue
         title = ""
@@ -399,8 +412,24 @@ def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> li
             continue  # 우리가 만든 「경험 장부」 페이지는 부모 후보에서 뺀다
         if r.get("parent", {}).get("type") == "database_id":
             continue  # 표의 한 줄(경험 카드 페이지)도 뺀다
-        pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url")})
-    return pages
+        pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url"),
+                      "parent": (r.get("parent") or {}).get("page_id")})
+    return sorted(pages, key=lambda p: p["title"])
+
+
+def under(pages: list[dict], roots: set[str]) -> set[str]:
+    """roots(하이픈 뺀 id) 아래에 있는 페이지 id 들. 고른 페이지의 하위는 그 페이지를 읽을 때 같이 읽혀서 목록에서 뺀다."""
+    parent = {p["id"].replace("-", ""): (p.get("parent") or "").replace("-", "") for p in pages}
+    out = set()
+    for pid in parent:
+        seen, cur = set(), parent[pid]
+        while cur and cur not in seen:
+            if cur in roots:
+                out.add(pid)
+                break
+            seen.add(cur)
+            cur = parent.get(cur, "")
+    return out
 
 
 @dataclass
