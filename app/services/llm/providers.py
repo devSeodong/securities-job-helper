@@ -32,6 +32,10 @@ class LLMError(Exception):
     """AI 호출 실패. 메시지는 화면에 그대로 보여 준다."""
 
 
+class LLMTimeout(LLMError):
+    """AI 답이 기다리는 시간 안에 오지 않음. 보낸 양을 줄여 다시 부를 수 있다(장부 정리)."""
+
+
 @dataclass
 class Reply:
     text: str
@@ -76,7 +80,7 @@ def _run_cli(cmd: list[str], prompt: str, timeout: int | None = None) -> subproc
         except subprocess.TimeoutExpired as e:
             proc.kill()
             proc.communicate()
-            raise LLMError(f"AI 답이 {(timeout or TIMEOUT) // 60}분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
+            raise LLMTimeout(f"AI 답이 {(timeout or TIMEOUT) // 60}분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.") from e
         finally:
             RUNNING.discard(proc)
         return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
@@ -112,7 +116,7 @@ def _stream_cli(cmd: list[str], prompt: str, handle: Callable[[Iterable[str]], R
                 proc.kill()
         t_err.join(timeout=2)
         if proc.returncode == -9 or (proc.returncode and proc.returncode < 0):
-            raise LLMError("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.")
+            raise LLMTimeout("AI 답이 5분 넘게 오지 않았어요. 잠시 뒤 다시 시도해 주세요.")
         if reply is None:
             raise LLMError("AI 프로그램의 답을 읽지 못했어요. " + "".join(err).strip()[:200])
         return reply
@@ -246,6 +250,7 @@ WEB_TIMEOUT = 15 * 60
 class ClaudeCli:
     name = "claude"
     web = False   # True 면 웹 검색·읽기 도구만 켠다(회사 분석 심층 웹 서치)
+    timeout: int | None = None   # 기다리는 시간(초). 없으면 TIMEOUT. 장부 정리처럼 답이 긴 일은 늘린다
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -266,7 +271,7 @@ class ClaudeCli:
             cmd += ["--allowedTools", tools]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else None)
+        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         if proc.returncode != 0 or data.get("is_error"):
             msg = data.get("result") or proc.stderr.strip() or "알 수 없는 오류"
@@ -298,6 +303,7 @@ class ClaudeCli:
 class GeminiCli:
     name = "gemini"
     web = False   # Gemini CLI 는 웹 검색(google_web_search)이 기본 도구라 따로 켤 것은 없고 기다리는 시간만 늘린다
+    timeout: int | None = None   # 기다리는 시간(초). 없으면 TIMEOUT. 장부 정리처럼 답이 긴 일은 늘린다
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -315,7 +321,7 @@ class GeminiCli:
         cmd = [exe, "--output-format", "json"]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else None)
+        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         err = data.get("error")
         if proc.returncode != 0 or err:
@@ -351,6 +357,7 @@ class CodexCli:
     """ChatGPT 구독으로 로그인한 Codex CLI. 빈 임시 폴더에서 읽기 전용, 기록을 남기지 않고, 사용자 설정(MCP 등)도 안 읽는다."""
     name = "gpt"
     web = False   # True 면 실시간 웹 검색(-c web_search="live")
+    timeout: int | None = None   # 기다리는 시간(초). 없으면 TIMEOUT. 장부 정리처럼 답이 긴 일은 늘린다
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -374,7 +381,7 @@ class CodexCli:
         return cmd + ["-"]
 
     def run(self, prompt: str) -> Reply:
-        proc = _run_cli(self._cmd(), prompt, WEB_TIMEOUT if self.web else None)
+        proc = _run_cli(self._cmd(), prompt, WEB_TIMEOUT if self.web else self.timeout)
         try:
             reply = codex_stream(proc.stdout.splitlines(), lambda _t: None)
         except LLMError:

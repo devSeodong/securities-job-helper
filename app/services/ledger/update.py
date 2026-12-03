@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.services.llm.client import complete_json, pick_provider
-from app.services.llm.providers import LLMError, Provider
+from app.services.llm.providers import LLMError, LLMTimeout, Provider
 from app.services.ledger import items as ledger_items
 from app.services.ledger.prompt import FIELDS, STORY_VERSION, VERSION, build_resume_prompt, build_story_prompt
 from app.services.profile import store as profile_store
@@ -29,6 +29,10 @@ from app.services.refine.mask import mask_text
 # 한 달 한도(기본 300번)를 장부 한 번에 다 쓴다. 12,000 이면 50번 안팎.
 BATCH_TOKENS = 12000
 MAX_TRIES = 2         # 답에서 빠진 문단을 다시 보내는 횟수
+# 한 번 부를 때 기다리는 시간. 장부 AI 는 줄·설명 칸·이야기를 원문으로 길게 쓰므로 다른 일(5분)보다 길게 둔다.
+# 그래도 답이 안 오면 보내는 양을 반으로 줄여 남은 문단부터 다시 보낸다(MIN_BATCH 까지). 읽은 데까지는 이미 저장돼 있다.
+CALL_TIMEOUT = 12 * 60
+MIN_BATCH = 1500
 CARD_FIELDS = list(FIELDS)
 # 화면 위 진행 막대용. 「AI 몇 번째 / 전체」와 시작 시각(남은 시간 어림)
 PROGRESS = {"running": False, "done": 0, "total": 0, "started": 0.0}
@@ -47,6 +51,8 @@ class LedgerSummary:
     unclassified: int = 0
     error: str | None = None
     provider: str | None = None
+    shrunk: int = 0        # 답이 늦어 줄인 한 번 분량(토큰). 0 이면 안 줄임
+    no_ai: bool = False    # 연결된 AI 가 없어서 못 함(설정으로 안내). 아니면 중간에 멈춘 것
     touched: set[int] = field(default_factory=set)
     files: set[str] = field(default_factory=set)
     new_ids: set[int] = field(default_factory=set)
@@ -133,6 +139,7 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
         provider = provider or pick_provider(conn, "ledger")
     except LLMError as e:
         summary.error = str(e)
+        summary.no_ai = True
         return summary
     summary.provider = provider.name
 
@@ -142,13 +149,17 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
                     total=2 * len(batches(_pending(conn, "rows"))) + len(batches(_pending(conn, "story"))))
     try:
         # 첫 번째 읽기(이력서 정리)를 다 끝낸 뒤 두 번째 읽기(경험 정리). 경험 정리는 이력서 줄 목록을 보고 같은 일인 줄을 묶는다
+        _longer_wait(provider)
+        limit = BATCH_TOKENS
         for stage, run in (("rows", _run_rows), ("story", _run_stories)):
-            for _round in range(MAX_TRIES + 1):
+            rounds = 0
+            while rounds <= MAX_TRIES:
                 todo = _pending(conn, stage)
                 if not todo:
                     break
-                todo_batches = batches(todo)
+                todo_batches = batches(todo, limit)
                 PROGRESS["total"] = max(PROGRESS["total"], PROGRESS["done"] + len(todo_batches))
+                shrunk = False
                 for batch in todo_batches:
                     if summary.batches >= max_batches:
                         break
@@ -156,14 +167,21 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
                     summary.files.update(p["file"] for p in batch)
                     try:
                         run(conn, provider, batch, summary)
-                    except LLMError as e:
-                        summary.error = str(e)
+                    except LLMTimeout as e:
+                        # 답이 너무 길어 시간 안에 못 온 것: 양을 줄여 남은 문단부터 다시(같은 회차로 친다)
                         conn.commit()
-                        _refresh_status(conn)
-                        _record_run(conn, summary)
-                        return summary
+                        if limit > MIN_BATCH and len(batch) > 1:
+                            limit = max(MIN_BATCH, limit // 2)
+                            summary.shrunk = limit
+                            shrunk = True
+                            break
+                        return _stop(conn, summary, e)
+                    except LLMError as e:
+                        return _stop(conn, summary, e)
                     conn.commit()
                     PROGRESS["done"] += 1
+                if not shrunk:
+                    rounds += 1
     finally:
         PROGRESS["running"] = False
 
@@ -173,6 +191,20 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
     _refresh_status(conn)
     _record_run(conn, summary)
     conn.commit()
+    return summary
+
+
+def _longer_wait(provider: Provider) -> None:
+    for p in (provider, getattr(provider, "heavy", None)):
+        if p is not None and hasattr(p, "timeout"):
+            p.timeout = max(p.timeout or 0, CALL_TIMEOUT)
+
+
+def _stop(conn: sqlite3.Connection, summary: LedgerSummary, e: LLMError) -> LedgerSummary:
+    summary.error = str(e)
+    conn.commit()
+    _refresh_status(conn)
+    _record_run(conn, summary)
     return summary
 
 

@@ -69,7 +69,7 @@
     <a class="xstat" href="#files"><span>읽은 자료</span><b>{{ o.read }}<small>개</small></b>
       <em class="xstat__note">{% if o.ocr_check %}글자 인식 {{ o.ocr_check }}개 필요{% elif o.errors %}못 연 파일 {{ o.errors }}개{% elif not ls %}아직 안 읽음{% elif fresh %}{{ fresh }}개 새로 읽음{% else %}바뀐 파일 없음{% endif %}</em></a>
     <a class="xstat{% if watch.ledger_error %} is-warn{% endif %}" href="/experiences"><span>경험 카드</span><b>{{ n_exp }}<small>개</small></b>
-      <em class="xstat__note">{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}AI 연결 필요{% elif ledger.last_run %}{{ ledger.last_run.when }} 갱신{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</em></a>
+      <em class="xstat__note">{% if watch.ledger == "running" %}정리하는 중{% elif watch.ledger_error %}정리 멈춤{% elif ledger.last_run %}{{ ledger.last_run.when }} 갱신{% elif ledger.pending %}문단 {{ ledger.pending }}개 대기{% else %}아직 없음{% endif %}</em></a>
     <a class="xstat{% if open_questions %} is-warn{% endif %}" href="/questions"><span>채울 칸</span><b>{{ open_questions or 0 }}<small>개</small></b>
       <em class="xstat__note">{{ "답하러 가기 ›" if open_questions else "다 채웠어요" }}</em></a>
     <a class="xstat{% if checks.count %} is-warn{% endif %}" href="#check"><span>확인할 것</span><b>{{ checks.count }}<small>개</small></b>
@@ -103,10 +103,17 @@
     {% endfor %}
 
     {% if checks.ledger_error %}
+    {% if checks.ledger_needs_ai %}
     <a class="ask ask--link" href="/settings">
       <p class="ask__q">경험 장부를 만들려면 AI 연결이 필요해요</p>
       <p class="ask__hint">{{ checks.ledger_error }} 설정에서 연결할 수 있어요.</p>
     </a>
+    {% else %}
+    <div class="ask">
+      <p class="ask__q">경험 장부 정리가 중간에 멈췄어요</p>
+      <p class="ask__hint">{{ checks.ledger_error }} 읽은 데까지는 저장돼 있어서 왼쪽 아래 「장부 새로 정리」를 다시 누르면 남은 문단부터 이어서 해요.</p>
+    </div>
+    {% endif %}
     {% endif %}
 
     {% if checks.exp_conflicts %}
