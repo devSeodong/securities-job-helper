@@ -135,3 +135,30 @@ def test_screen_skeleton_keeps_structure_but_no_values(client, page, tmp_path):
     saved = (Path(j["dir"]) / j["files"][0]).read_text(encoding="utf-8")
     assert FAKE_NAME not in saved and "성명" in saved
     assert Path(j["dir"]).parts[-2:] == ("outputs", "화면구조")
+
+
+ESSAY_PAGE = """<!doctype html><meta charset="utf-8"><h3>자기소개서</h3>
+<div class="q"><p>학업·프로젝트에서 AI를 활용하여 문제를 해결한 경험을 기술해 주세요. <span class="req">*</span></p>
+  <div class="box"><textarea name="q1"></textarea><div class="cnt"><span>0</span>/800</div></div></div>
+<div class="q"><p>지원 동기를 적어 주세요 (최대 500자) *</p><div class="box"><textarea name="q2"></textarea></div></div>
+<div class="q"><p>입사 후 포부를 적어 주세요. *</p><div class="box"><textarea name="q3"></textarea><em>0 / 1,000 bytes</em></div></div>
+"""
+
+
+def test_essay_limit_from_counter_and_label(client, page, tmp_path):
+    """maxlength 없이 칸 옆 「0/800」으로만 글자 수를 보여 주는 지원서도 글자 수를 가져온다. 이름표 끝 필수 표시(*)는 문항에서 뗀다.
+    바이트로 세는 표시는 글자 수가 아니라 비워 둔다. 전에 글자 수 없이 들어온 같은 문항은 글자 수만 채운다."""
+    db = client.app.state.db
+    seed(db)
+    db.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit, source) VALUES "
+               "(1, 1, '학업·프로젝트에서 AI를 활용하여 문제를 해결한 경험을 기술해 주세요. *', NULL, 'paste')")
+    db.commit()
+    f = tmp_path / "essay.html"
+    f.write_text(ESSAY_PAGE, encoding="utf-8")
+    page.goto(f.as_uri())
+    fields, _ = _scan(page)
+    assert client.post("/ext/plan", json={"pid": 1, "url": "https://apply.example.test/form", "fields": fields}, headers=H).json()["ok"]
+    got = [tuple(r) for r in db.execute("SELECT no, text, char_limit FROM essay_questions WHERE posting_id = 1 ORDER BY no")]
+    assert got == [(1, "학업·프로젝트에서 AI를 활용하여 문제를 해결한 경험을 기술해 주세요.", 800),
+                   (2, "지원 동기를 적어 주세요", 500),
+                   (3, "입사 후 포부를 적어 주세요.", None)]
