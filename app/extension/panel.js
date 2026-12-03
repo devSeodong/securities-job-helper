@@ -723,6 +723,18 @@ const unhold = () => { st.held = false; for (const s of st.steps) if (s.who === 
 $("go").onclick = () => { unhold(); st.round = 0; st.final = false; st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
 $("all").onclick = () => { unhold(); st.round = 0; st.final = false; fill_all(); };
 $("essays").onclick = () => essays();
+// 「이 화면 구조 보내기」: 모든 프레임의 값 뺀 뼈대를 앱 데이터 폴더에 남긴다(이 PC 앱에만 보냄)
+$("skeleton").onclick = async () => {
+  const b = $("skeleton");
+  b.disabled = true;
+  try {
+    await inject();
+    const frames = (await call_all("skeleton").catch(() => [])).map((f) => f && f.result).filter(Boolean);
+    const j = await api("/ext/skeleton", { frames });
+    say(j.msg);
+  } catch (e) { say(e.message); }
+  finally { b.disabled = false; }
+};
 $("save").onclick = () => save();
 $("story").onclick = () => story();
 $("retry").onclick = () => hello();

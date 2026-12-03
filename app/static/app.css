@@ -950,7 +950,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .rtable__row .is-blank { color: var(--t-gray400); }
 .rtable__tags { display: flex; gap: 4px; justify-content: flex-end; }
 .rtable__tags .chip { font-style: normal; }
-.rtable__row[open] > summary { background: var(--t-blue-weak); border-radius: 10px; }
+.rtable__row[open] > summary { background: var(--t-blue-weak); border-radius: 10px 10px 0 0; }
 .rtable__row .rform { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px; }
 .rtable__add > summary { cursor: pointer; list-style: none; color: var(--t-blue); font-size: 13px; font-weight: 600; padding: 8px 12px; }
 .rtable__add .rform { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0 12px 12px; }
@@ -1633,9 +1633,23 @@ tr[data-href] { cursor: pointer; }
 .appcard__done { display: block; margin-top: 2px; font-size: 12px; color: var(--t-blue); }
 .ans-title { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
 
-/* 이력서 줄 합치기 */
-.rmerge { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; padding: 4px 0 10px; }
-.rmerge label { display: flex; flex-direction: column; gap: 4px; min-width: 260px; flex: 1; font-size: 12px; color: var(--t-gray600); }
+/* 이력서 항목: 펼친 줄 고치기(칸 이름·값·빈 칸·버튼이 또렷하게) */
+.redit { margin: 6px 0 14px; padding: 16px 16px 12px; border: 1px solid var(--t-gray200, var(--t-gray100)); border-top: 2px solid var(--t-blue); border-radius: 0 0 12px 12px; background: var(--bg, transparent); }
+.redit__head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 14px; }
+.redit__head b { font-weight: 700; color: var(--t-gray900); }
+.redit__head span { font-size: 12px; color: var(--t-gray600); }
+.redit .rform { padding: 0; gap: 12px 16px; }
+.redit .rform label span { font-size: 12px; font-weight: 600; color: var(--t-gray700); }
+.redit .rform .input { background: var(--t-gray50); border: 1px solid var(--t-gray200, var(--t-gray100)); color: var(--t-gray900); }
+.redit .rform .input:focus { border-color: var(--t-blue); background: transparent; }
+.redit .rform label.is-empty span::after { content: " · 빈 칸"; color: var(--t-orange-ink); font-weight: 600; }
+.redit .rform label.is-empty .input { border-style: dashed; border-color: var(--t-orange-ink); background: transparent; }
+.redit .rform .input::placeholder { color: var(--t-gray400); }
+.rform__btns { gap: 8px; align-items: center; padding-top: 4px; }
+.rform__del { margin-right: auto; color: var(--t-orange-ink); }
+.rmerge { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--t-gray100); }
+.rmerge__row { display: flex; gap: 8px; align-items: center; }
+.rmerge__row select { flex: 1; min-width: 0; }
 .rtwins > summary { cursor: pointer; list-style: none; }
 .rtwins > summary::-webkit-details-marker { display: none; }
 .rtwins__btns { display: flex; gap: 6px; justify-content: flex-end; }

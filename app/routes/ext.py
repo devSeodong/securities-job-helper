@@ -356,6 +356,43 @@ async def posting(request: Request):
     return {"ok": True, "pid": pid, "msg": msg, "open": f"/postings/{pid}"}
 
 
+SKELETON_DIR = "화면구조"
+
+
+def mask_mine(conn, text: str) -> str:
+    """화면 뼈대 글에서 내 값(이름·연락처·이메일·생년월일·주소 …)을 가린다. 확장이 이메일·긴 숫자는 먼저 가려 보낸다."""
+    vals = set()
+    for r in conn.execute("SELECT value, confirmed_value FROM profile_fields"):
+        vals |= {str(v).strip() for v in (r["value"], r["confirmed_value"]) if v and len(str(v).strip()) >= 2}
+    for v in sorted(vals, key=len, reverse=True):
+        text = text.replace(v, "＊" * min(len(v), 6))
+    return text
+
+
+@router.post("/skeleton")
+async def skeleton(request: Request):
+    """「이 화면 구조 보내기」: 값을 뺀 화면 뼈대(프레임마다 하나)를 데이터 폴더 outputs/화면구조/ 에 남긴다.
+    채우기가 잘 안 되는 사이트를 연습 지원서(tests/sites)로 만들 때 쓴다. 앱 밖으로 보내지 않는다."""
+    conn = request.app.state.db
+    body = await request.json()
+    frames = [f for f in (body.get("frames") or []) if isinstance(f, dict) and isinstance(f.get("html"), str)][:12]
+    if not frames:
+        return JSONResponse({"ok": False, "msg": "화면을 읽지 못했어요. 지원서 화면에서 다시 눌러 주세요."}, status_code=400)
+    frames.sort(key=lambda f: not f.get("top"))
+    host = re.sub(r"[^0-9a-z.-]", "", _host(str(frames[0].get("url") or ""))) or "화면"
+    out = request.app.state.paths.outputs_dir / SKELETON_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    names = []
+    for i, f in enumerate(frames):
+        name = f"{host}_{stamp}" + (f"_틀{i}" if i else "") + ".html"
+        head = f"<!-- 화면 구조: {str(f.get('url') or '')[:200]} · 값·개인 정보는 뺐어요 -->\n"
+        (out / name).write_text(head + mask_mine(conn, f["html"][:3_000_000]), encoding="utf-8")
+        names.append(name)
+    return {"ok": True, "files": names, "dir": str(out),
+            "msg": f"화면 구조 {len(names)}개를 저장했어요. 칸 값과 내 정보는 빼고, 데이터 폴더 outputs/화면구조 에 두었어요."}
+
+
 @router.post("/story")
 async def story(request: Request):
     """F-30 보고 있는 합격 수기 글 한 건 저장. 카페를 앱이 돌아다니지 않고, 동생이 연 글을 동생이 누를 때만.

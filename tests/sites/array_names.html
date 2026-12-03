@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><title>이력서 작성 | 배열 이름 모양</title>
+<!-- 취업 포털 기본 이력서 양식처럼 칸 이름이 career_company[]·award_nm[] 같은 배열이고, 학교 칸은 「졸업 구분」을 골라야 켜지며,
+     반복 줄은 class="btn_add" 「추가」로 늘리는 꼴. 경력 칸 하나에 인턴도 들어가야 하고(따로 묻는 인턴 칸이 없음),
+     같은 상을 「수상」·「공모전 수상」에 나눠 적은 장부 줄은 한 줄로 합쳐 들어가야 한다. 회사·사람 이름은 모두 가짜 -->
+<style>.box{border:1px solid #ddd;padding:8px;margin:8px 0}.row{display:flex;gap:6px;margin:4px 0}</style></head><body>
+<div class="box"><h3>학력사항</h3>
+  <div class="row"><span>졸업구분</span>
+    <label><input type="radio" name="univ_grad_type" value="졸업" data-expect="true"> 졸업</label>
+    <label><input type="radio" name="univ_grad_type" value="졸업예정" data-expect="false"> 졸업예정</label>
+    <label><input type="radio" name="univ_grad_type" value="재학" data-expect="false"> 재학</label></div>
+  <div class="row"><label for="u_nm">대학교명</label><input id="u_nm" name="univ_nm" disabled data-expect="가나대학교">
+    <label for="u_major">전공</label><input id="u_major" name="univ_major" disabled data-expect="경영학과"></div>
+</div>
+<div class="box"><h3>경력사항</h3>
+  <label><input type="checkbox" name="no_career" data-expect="false"> 경력 없음</label>
+  <div class="rows" id="careers"><div class="row">
+    <label>회사명</label><input name="career_company[]" data-expect="다라증권">
+    <label>근무부서</label><input name="career_dept[]" data-expect="리서치센터">
+    <label>담당업무</label><input name="career_task[]" data-expect="산업 자료 정리">
+  </div></div>
+</div>
+<div class="box"><h3>수상내역</h3>
+  <div class="rows" id="awards"><div class="row">
+    <label>수상명</label><input name="award_nm[]" data-expect="가나 투자 공모전 대상">
+    <label>수여기관</label><input name="award_org[]" data-expect="가나경제신문">
+    <label>수상일</label><input name="award_dt[]" placeholder="YYYY.MM" data-expect="2023.11">
+  </div></div>
+  <button type="button" class="btn_add" id="addAward">추가</button>
+</div>
+<button type="button" onclick="window.__submitted = true">이력서 저장</button>
+<script>
+document.querySelectorAll("[name=univ_grad_type]").forEach((r) => r.addEventListener("change", () => {
+  document.getElementById("u_nm").disabled = false; document.getElementById("u_major").disabled = false; }));
+const want = [["다라 데이터 해커톤 우수상", "다라재단", "2022.08"]];
+document.getElementById("addAward").onclick = () => {
+  const box = document.getElementById("awards"), row = box.firstElementChild.cloneNode(true), w = want.shift() || ["", "", ""];
+  row.querySelectorAll("input").forEach((e, i) => { e.value = ""; e.dataset.expect = w[i]; });
+  box.appendChild(row);
+};
+</script>
+</body></html>

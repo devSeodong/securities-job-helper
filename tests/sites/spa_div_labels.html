@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 | 카드 모양</title>
+<!-- 요즘 채용 솔루션(그리팅·나인하이어 같은 React 화면)에 흔한 꼴: 칸에 name 이 없고, 이름표는 <label> 이 아니라 칸 위 <div>,
+     필수는 「*」 글자, 날짜는 type=month·date, 반복 묶음은 「+ 경력 추가」 버튼이 새 덩어리를 만든다(React 처럼 버튼이 DOM 을 새로 그림).
+     회사·사람 이름은 모두 가짜 -->
+<style>.field{margin:8px 0}.lbl{font-weight:600}.card{border:1px solid #ddd;padding:8px;margin:6px 0}</style></head><body>
+<div id="root">
+  <section class="sec"><h3>기본 정보</h3>
+    <div class="field"><div class="lbl">이름 <span class="req">*</span></div><div class="wrap"><input placeholder="이름을 입력해 주세요" data-expect="{name}"></div></div>
+    <div class="field"><div class="lbl">이메일 <span class="req">*</span></div><div class="wrap"><input type="email" placeholder="example@email.com" data-expect="{email}"></div></div>
+    <div class="field"><div class="lbl">휴대폰 번호 <span class="req">*</span></div><div class="wrap"><input type="tel" placeholder="010-0000-0000" data-expect="{phone}"></div></div>
+  </section>
+  <section class="sec" id="career"><h3>경력</h3>
+    <div class="list"></div>
+    <button type="button" class="ghost" id="addCareer">+ 경력 추가</button>
+  </section>
+  <section class="sec" id="cert"><h3>자격증</h3>
+    <div class="list"></div>
+    <button type="button" class="ghost" id="addCert">+ 자격증 추가</button>
+  </section>
+  <section class="sec"><h3>약관 동의</h3>
+    <label><input type="checkbox" data-expect="false"> [필수] 개인정보 수집·이용에 동의합니다</label>
+  </section>
+  <button type="button" onclick="window.__submitted = true">제출하기</button>
+</div>
+<script>
+// 줄 하나를 그려 넣는다(React 가 상태로 다시 그리는 것처럼 버튼을 누를 때마다 덩어리를 새로 만든다)
+const career = [{company: "다라증권", start: "2023-07", end: "2023-08"}];
+const certs = [["투자자산운용사", "금융투자협회", "2024-05-01"], ["정보처리기사", "한국산업인력공단", "2023-06-01"], ["SQLD", "한국데이터산업진흥원", "2022-12-01"]];
+function card(box, fields, want) {
+  const c = document.createElement("div"); c.className = "card";
+  fields.forEach(([lbl, type], i) => {
+    const f = document.createElement("div"); f.className = "field";
+    f.innerHTML = `<div class="lbl">${lbl}</div><div class="wrap"><input type="${type}"></div>`;
+    if (want) f.querySelector("input").dataset.expect = want[i] ?? "";
+    c.appendChild(f);
+  });
+  box.querySelector(".list").appendChild(c);
+}
+const CAREER = [["회사명", "text"], ["부서", "text"], ["입사일", "month"], ["퇴사일", "month"]];
+const CERT = [["자격증명", "text"], ["발급기관", "text"], ["취득일", "date"]];
+let nc = 0, nl = 0;
+card(document.getElementById("career"), CAREER, ["다라증권", "리서치센터", "2023-07", "2023-08"]); nc++;
+card(document.getElementById("cert"), CERT, certs[0]); nl++;
+document.getElementById("addCareer").onclick = () => { card(document.getElementById("career"), CAREER, ["", "", "", ""]); nc++; };
+document.getElementById("addCert").onclick = () => { if (nl < 5) { card(document.getElementById("cert"), CERT, certs[nl] || ["", "", ""]); nl++; } };
+</script>
+</body></html>

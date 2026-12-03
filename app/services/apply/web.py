@@ -183,6 +183,7 @@ def _clean(f: WebField, value: str, marks: list[str]) -> str:
 
 DATE_KEYS = ("admission", "graduation", "hs_admission", "hs_graduation", "birth")
 YM_RE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
+PH_DATE_RE = re.compile(r"^(?:yyyy|YYYY)([.\-/]?)(?:mm|MM)(?:\1((?:dd|DD)))?$")
 
 
 def _fit(f: WebField, value: str, key: str | None = None) -> str:
@@ -192,6 +193,11 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
         if m:
             y, mo, d = m.group(1), int(m.group(2)), int(m.group(3) or 1)
             return f"{y}-{mo:02d}" if f.type == "month" else f"{y}-{mo:02d}-{d:02d}"
+    # 칸 안내 글이 날짜 모양을 알려 주면(「YYYY.MM」「YYYY-MM-DD」「YYYYMM」) 그 모양 그대로
+    if (pm := PH_DATE_RE.match((f.ph or "").strip())) and (m := YM_RE.match(value.strip())):
+        y, mo, d = m.groups()
+        sep, day = pm[1], bool(pm[2])
+        return sep.join([y, mo] + ([d or "01"] if day else []))
     if (key in DATE_KEYS or f.fmt or ((key or "").startswith("r.") and key.endswith((".start", ".end", ".date")))) and (m := YM_RE.match(value.strip())):
         y, mo, d = m.groups()
         if f.fmt == "YM":
@@ -331,6 +337,14 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             known[f.sjh] = rk
     if use_ai:
         known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 이미 맞춘 칸은 빼고 보낸다
+    # 학점 한 칸 바로 뒤에 만점 칸이 따로 있으면(「[3.95] / [4.5▼]」) 앞 칸엔 점수만
+    live = [f for f in fields if f.kind != "skip"]
+    for a, b in zip(live, live[1:]):
+        if known.get(a.sjh) == "gpa" and a.section == b.section and \
+                (known.get(b.sjh) == "gpa.max" or str(known.get(b.sjh) or "").endswith(".만점") or "만점" in b.label):
+            known[a.sjh] = "gpa.score"
+            if known.get(b.sjh) in (None, "gpa"):
+                known[b.sjh] = "gpa.max"
     prof = mapping._profile(conn)
     if any(k.startswith("r.") for k in known.values()):
         resume.refresh_auto(conn)
@@ -375,7 +389,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         if v:
-            row.update(value=_clean(f, _fit(f, v, key), marks), status="ready", why="")
+            row.update(value=_clean(f, _fit(f, v, key), marks), status="ready", why="", _raw=v)
         elif mine:
             row.update(value=_clean(f, _fit(f, mine), marks), status="ready", why="전에 적은 값")
         else:
@@ -391,10 +405,63 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             if v and (rk := key if (key or "").startswith("r.") else resume.r_key(key)):
                 row["hint"] = resume.row_words(res_items, rk)   # 결과가 여럿(OPIc(영어)·OPIc(일본어))일 때 가릴 같은 줄 값
         rows.append(row)
+    _pieces(rows)
     if use_ai:
         choose_options(conn, rows, res_items, provider)
         public_issuers(conn, rows, res_items, provider)
     return rows
+
+
+def _split_value(raw: str, n: int, opts: list[list[str]]) -> list[str] | None:
+    """한 값을 나뉜 칸 n개에 넣을 조각으로: 전화번호(010 | 1234 | 5678), 이메일(아이디 @ 도메인), 날짜(연 | 월 | 일)."""
+    raw = raw.strip()
+    if "@" in raw and n == 2:
+        return raw.split("@", 1)
+    nums = re.findall(r"\d+", raw)
+    if len(nums) == 1 and 9 <= len(nums[0]) <= 11 and nums[0].startswith("0"):   # 01012345678
+        d = nums[0]
+        nums = [d[:3], d[3:-4], d[-4:]] if not d.startswith("02") else [d[:2], d[2:-4], d[-4:]]
+    if len(nums) == n:
+        return nums
+    if n == 2 and len(nums) == 3 and opts[0]:   # 앞자리 목록 + 나머지 한 칸
+        return [nums[0], nums[1] + nums[2]]
+    return None
+
+
+def _pieces(rows: list[dict]) -> None:
+    """같은 이름표의 칸이 잇달아 여럿이면(휴대폰 [010]-[1234]-[5678], 이메일 [아이디]@[도메인], 생년월일 [연][월][일])
+    한 값을 통째로 칸마다 넣지 않고 조각을 나눠 넣는다. 목록 칸은 그 조각과 같은 보기를 고른다."""
+    # 이미 적힌 조각 칸(다시 읽었을 때 앞 칸만 채워져 있음)도 자리를 세야 남은 칸에 맞는 조각이 간다
+    live = lambda x: x.get("_raw") or (x["status"] == "filled" and x["f"].get("kind") != "skip")
+    i = 0
+    while i < len(rows):
+        r = rows[i]
+        j = i + 1
+        same = lambda x: (x["f"].get("label") == r["f"].get("label") and x["f"].get("section") == r["f"].get("section")
+                          and (x["key"] == r["key"] or not (x.get("_raw") and r.get("_raw"))))
+        while live(r) and j < len(rows) and live(rows[j]) and same(rows[j]):
+            j += 1
+        group = rows[i:j]
+        raw = next((g["_raw"] for g in group if g.get("_raw")), None)
+        key = next((g["key"] for g in group if g.get("_raw")), None) or ""
+        # 몇 번째 줄 칸(r.자격증.2.취득일 · cert.2.date)은 줄마다 다른 값이라 조각이 아니다. 연락처·생일처럼 하나뿐인 값만
+        if raw and len(group) > 1 and not re.search(r"\.\d+\.", key) and not any(date_part(g["f"].get("options") or []) for g in group):
+            parts = _split_value(raw, len(group), [g["f"].get("options") or [] for g in group])
+            if parts:
+                for g, v in zip(group, parts):
+                    if not g.get("_raw"):
+                        continue
+                    opts = g["f"].get("options") or []
+                    if opts:
+                        v = next((o for o in opts if o.strip() == v or (v.isdigit() and o.strip().lstrip("0") == v.lstrip("0") and o.strip().isdigit())), None) \
+                            or next((o for o in opts if v.lower() in o.lower()), None)
+                    if v:
+                        g["value"] = v
+                    else:
+                        g.update(value="", status="ask", why="보기에서 직접 골라 주세요")
+        i = j
+    for r in rows:
+        r.pop("_raw", None)
 
 
 ISSUER_VERSION = "1"
@@ -514,14 +581,15 @@ def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
         f, key = r["f"], r.get("key") or ""
         m = ROW_NAME_RE.match(f.get("name") or "")
         rk = key if key.startswith("r.") else resume.r_key(key) if key else None
-        if not m or not rk:
+        if not rk:
             continue
         try:
-            sec, _, _ = resume._split_key(rk)
+            sec, n, _ = resume._split_key(rk)
         except (ValueError, KeyError):
             continue
-        g = groups.setdefault(m[1], {"prefix": m[1], "sec": sec, "have": 0, "sjh": f["sjh"]})
-        idx = int(m[2]) + 1
+        # 칸 name 이 없는 화면(React 지원서)은 묶음 제목 + 장부 묶음으로 가르고 몇 번째 줄인지는 앱이 맞춘 번호로 센다
+        gk, prefix, idx = (m[1], m[1], int(m[2]) + 1) if m else (f"§{f.get('section')}|{sec}", "", n)
+        g = groups.setdefault(gk, {"prefix": prefix, "sec": sec, "have": 0, "sjh": f["sjh"]})
         if idx >= g["have"]:
             g["have"], g["sjh"] = idx, f["sjh"]
     out = []

@@ -1,0 +1,137 @@
+"""여러 채용 사이트 모양의 연습 지원서(tests/sites/*.html)를 처음부터 끝까지 돌린다: 화면 읽기 → 앱이 칸 짝·값 정하기 →
+「차례대로 하기」로 넣기 → 화면 다시 읽어 이어 넣기. 칸마다 data-expect(그림자 안 칸은 그 웹 컴포넌트의 data-want)에 적힌 값이 들어가야 하고(빈 값이면 건드리지 않아야 함),
+비밀번호·동의·제출은 절대 건드리지 않는다. 새 사이트 모양을 만나면 이 폴더에 html 하나를 더하면 된다(값은 모두 가짜).
+
+data-expect 의 {name}·{email_id} 같은 자리는 아래 PERSON 값으로 바꾼다. AI 는 부르지 않는다(이름표 규칙만으로 되는지 본다)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.services.ledger import items as ledger_items
+from tests.fixtures import FAKE_EMAIL, FAKE_NAME, FAKE_PHONE
+from tests.test_apply import CONTENT, DLG, H, page  # noqa: F401  (page 는 fixture)
+
+SITES = sorted((Path(__file__).parent / "sites").glob("*.html"))
+PERSON = {"name": FAKE_NAME, "email": FAKE_EMAIL, "email_id": FAKE_EMAIL.split("@")[0],
+          "email_domain": FAKE_EMAIL.split("@")[1], "phone": FAKE_PHONE}
+
+
+def seed(db) -> None:
+    """모든 연습 지원서가 쓰는 같은 가짜 장부. 같은 것을 다른 묶음에 나눠 적은 줄(수상·공모전 수상, 자격증·국가기술자격)도 일부러 둔다."""
+    db.execute("INSERT INTO postings(id, company, title) VALUES (1, '가나증권', 'IB 인턴')")
+    db.executemany("INSERT INTO profile_fields(key, value) VALUES (?, ?)",
+                   [("name", FAKE_NAME), ("phone", FAKE_PHONE), ("email", FAKE_EMAIL), ("birth", "1999.01.05")])
+    add = lambda sec, d: ledger_items.add(db, sec, d)
+    add("고등학교", {"학교명": "가나고등학교", "입학일": "2015-03", "졸업일": "2018-02"})
+    add("대학교", {"학교명": "가나대학교", "전공": "경영학과", "입학일": "2018-03", "졸업일": "2024-02", "평점": "3.95", "만점": "4.5"})
+    add("자격증", {"자격증명": "투자자산운용사", "발급기관": "금융투자협회", "취득일": "2024-05"})
+    add("국가기술자격", {"자격명": "정보처리기사", "발급기관": "한국산업인력공단", "취득일": "2023-06"})
+    add("국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원"})
+    add("자격증", {"자격증명": "SQLD", "취득일": "2022-12"})
+    add("공인외국어시험", {"언어": "영어", "시험명": "TOEIC", "점수": "905", "응시일": "2024-03"})
+    add("인턴경력", {"회사명": "다라증권", "부서": "리서치센터", "시작일": "2023-07", "종료일": "2023-08", "담당업무": "산업 자료 정리"})
+    add("수상", {"상훈명": "가나 투자 공모전 대상", "수상일": "2023-11"})
+    add("공모전 수상", {"공모전명": "가나 투자 공모전 대상", "주최기관": "가나경제신문", "기여내용": "기업 가치 평가 모형"})
+    add("공모전 수상", {"공모전명": "다라 데이터 해커톤 우수상", "주최기관": "다라재단", "수상일": "2022-08"})
+    db.commit()
+
+
+def _scan(page) -> tuple[list[dict], dict]:
+    """모든 프레임에 content.js 를 붙여 읽는다(패널이 하는 것처럼). 칸 → 프레임."""
+    fields, where = [], {}
+    for i, fr in enumerate(page.frames):
+        if not fr.evaluate("() => !!window.__sjh"):
+            fr.add_script_tag(path=str(CONTENT))
+        for f in fr.evaluate("(b) => window.__sjh.scan(b)", f"f{i}"):
+            fields.append(f)
+            where[f["sjh"]] = fr
+    return fields, where
+
+
+def _run(client, page, site: Path) -> list[dict]:
+    page.add_init_script(DLG)
+    page.goto(site.as_uri())
+    seen: dict[tuple, dict] = {}   # 칸마다 앱이 정한 것(이미 적힌 뒤의 「filled」 말고)
+    for turn in range(4):   # 패널처럼: 읽기 → (줄 더하기) → 넣기 → 다시 읽어 새로 켜진 칸 넣기
+        fields, where = _scan(page)
+        j = client.post("/ext/plan", json={"pid": 1, "url": "https://apply.example.test/form", "fields": fields}, headers=H).json()
+        assert j["ok"], j
+        rows = j["rows"]
+        for r in rows:   # 칸 표시(sjh)는 읽을 때마다 새로 붙어서 이름표·묶음·순번으로 센다
+            k = (r["label"], r.get("section"), sum(1 for x in rows[: rows.index(r)] if x["label"] == r["label"]))
+            if r["status"] != "filled" or k not in seen:
+                seen[k] = r
+        if j.get("more") and turn == 0:   # 패널도 처음 읽을 때 한 번만 줄을 더 만든다
+            for m in j["more"]:
+                where[m["sjh"]].evaluate("([s, n, p]) => window.__sjh.addRows(s, n, p)", [m["sjh"], m["add"], m["prefix"]])
+            continue
+        ready = [r for r in rows if r["status"] == "ready"]
+        if not ready:
+            break
+        done = 0
+        for fr in {id(where[r["sjh"]]): where[r["sjh"]] for r in ready}.values():
+            items = [{"sjh": r["sjh"], "value": r["value"], "hint": r.get("hint")} for r in ready if where[r["sjh"]] is fr]
+            res = fr.evaluate("(items) => window.__sjh.fillSteps(items, true, {})", items)
+            done += sum(v == "ok" for v in res.values())
+        if not done:
+            break
+    return list(seen.values())
+
+
+def _expected(page) -> list[tuple[str, str, str]]:
+    """(칸 이름, 기대 값, 지금 값). 체크 칸은 "true"/"false"."""
+    out = []
+    for fr in page.frames:
+        out += fr.evaluate("""() => [...document.querySelectorAll('[data-expect]')].map((e) => [
+            e.id || e.name || e.getAttribute('aria-label') || e.outerHTML.slice(0, 60), e.dataset.expect,
+            e.type === 'checkbox' || e.type === 'radio' ? String(e.checked) : (e.value || '')]).concat(
+            [...document.querySelectorAll('[data-want]')].filter((h) => h.shadowRoot).map((h) => [
+            h.getAttribute('label') || h.tagName, h.dataset.want, (h.shadowRoot.querySelector('input,select,textarea') || {}).value || '']))""")
+    return [(n, want.format(**PERSON), got) for n, want, got in out]
+
+
+@pytest.mark.parametrize("site", SITES, ids=lambda p: p.stem)
+def test_practice_application_forms(client, page, site):
+    seed(client.app.state.db)
+    rows = _run(client, page, site)
+    wrong = [(n, want, got) for n, want, got in _expected(page) if want != got]
+    plan = [(r["label"], r.get("section"), r["status"], r["key"], r["value"]) for r in rows]
+    assert not wrong, f"{site.name}: 틀린 칸 {wrong}\n앱 계획 {plan}"
+    for fr in page.frames:
+        assert not fr.evaluate("() => !!window.__submitted"), "제출·저장·다음 버튼을 눌렀어요"
+        assert fr.evaluate("() => [...document.querySelectorAll('input[type=password]')].every((e) => !e.value)")
+
+
+def test_screen_skeleton_keeps_structure_but_no_values(client, page, tmp_path):
+    """「이 화면 구조 보내기」: 칸·이름표·창 구조는 남기고, 칸 값·숨은 값·주소 물음표·스크립트, 글 속 이메일·긴 숫자,
+    내 이름 같은 내 값은 뺀다. 그림자 안 칸도 템플릿으로 남는다. 파일은 데이터 폴더 outputs/화면구조 에만."""
+    db = client.app.state.db
+    db.execute("INSERT INTO profile_fields(key, value) VALUES ('name', ?)", (FAKE_NAME,))
+    db.commit()
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><script>var token = "abc";</script></head><body>
+    <p>{FAKE_NAME}님 환영합니다 · 문의 help@gana.example · 전화 02-1234-5678</p>
+    <label for="n">성명</label><input id="n" name="nm" value="{FAKE_NAME}">
+    <input type="hidden" name="csrf" value="SECRET123">
+    <textarea name="e1">제 지원 동기는</textarea>
+    <a href="/apply?id=9988776&token=zz">다음</a><x-f></x-f>
+    <script>customElements.define("x-f", class extends HTMLElement {{ connectedCallback() {{
+      this.attachShadow({{mode: "open"}}).innerHTML = '<label>학교명</label><input value="가나대학교">'; }} }});</script>
+    </body></html>"""
+    f = tmp_path / "s.html"
+    f.write_text(html, encoding="utf-8")
+    page.goto(f.as_uri())
+    page.fill("#n", FAKE_NAME)
+    page.add_script_tag(path=str(CONTENT))
+    sk = page.evaluate("() => window.__sjh.skeleton()")
+    out = sk["html"]
+    assert "성명" in out and 'name="nm"' in out and 'shadowrootmode="open"' in out and "학교명" in out
+    for bad in ("SECRET123", "제 지원 동기는", "help@gana.example", "1234-5678", "token", "9988776", "가나대학교"):
+        assert bad not in out, bad
+    j = client.post("/ext/skeleton", json={"frames": [sk | {"url": "https://apply.gana.example/form"}]}, headers=H).json()
+    assert j["ok"] and j["files"][0].startswith("apply.gana.example_")
+    saved = (Path(j["dir"]) / j["files"][0]).read_text(encoding="utf-8")
+    assert FAKE_NAME not in saved and "성명" in saved
+    assert Path(j["dir"]).parts[-2:] == ("outputs", "화면구조")

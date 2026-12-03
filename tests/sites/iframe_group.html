@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><title>그룹 채용 | 틀 안 지원서</title>
+<!-- 그룹사 자체 채용 사이트처럼 지원서가 바깥 화면 안의 틀(iframe)에 들어 있는 꼴. 칸을 떠날 때 사이트가 alert 를 띄우고(앱은 글만
+     남기고 넘어감), 어학 시험은 목록으로 고른다. 회사·사람 이름은 모두 가짜 -->
+</head><body>
+<header><h1>가나그룹 채용</h1><nav><a href="#">채용공고</a> <a href="#">마이페이지</a></nav></header>
+<iframe id="apply" style="width:900px;height:900px" srcdoc='<!doctype html><html><head><meta charset="utf-8"></head><body>
+<form id="f">
+<h3>지원자 정보</h3>
+<p><label for="korName">성명</label> <input id="korName" name="applicant.korName" data-expect="{name}"></p>
+<p><label for="mobile">휴대전화</label> <input id="mobile" name="applicant.mobile" onblur="if (!/^\d{3}-\d{3,4}-\d{4}$/.test(this.value)) alert(&apos;휴대전화 형식을 확인해 주세요&apos;)" data-expect="{phone}"></p>
+<p><label for="mil">병역구분</label> <select id="mil" name="applicant.military"><option value="">선택</option><option>군필</option><option>미필</option><option>면제</option><option>해당없음</option></select></p>
+<h3>어학</h3>
+<p><label for="exam">시험종류</label> <select id="exam" name="lang[0].examType" data-expect="TOEIC"><option value="">선택</option><option>TOEIC</option><option>TOEFL</option><option>OPIc</option></select>
+   <label for="score">점수</label> <input id="score" name="lang[0].score" data-expect="905">
+   <label for="exdt">응시일</label> <input id="exdt" type="date" name="lang[0].examDate" onchange="alert(&apos;응시일 기준 2년 이내 성적만 인정됩니다&apos;)" data-expect="2024-03-01"></p>
+<h3>경력</h3>
+<p><label for="intern">인턴 경험 회사</label> <input id="intern" name="intern[0].company" data-expect="다라증권"></p>
+<p><button type="button" onclick="window.__submitted = true">다음 단계</button></p>
+</form></body></html>'></iframe>
+</body></html>

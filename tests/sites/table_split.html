@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 작성 | 표 모양</title>
+<!-- 표(th 이름표 · td 칸) 모양 지원서: 인크루트·진학어플라이처럼 오래된 채용 사이트에 흔한 꼴. 생년월일은 연·월·일 목록 셋,
+     휴대폰은 앞자리 목록 + 두 칸, 이메일은 아이디 @ 도메인. 이름은 id 뿐(name 없음). 회사·사람 이름은 모두 가짜 -->
+<style>table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px}</style></head><body>
+<h2>인적사항</h2>
+<table>
+  <tr><th>성명(한글) <span class="req">*</span></th><td><input type="text" id="txtName" data-expect="{name}"></td>
+      <th>성명(영문)</th><td><input type="text" id="txtEngName"></td></tr>
+  <tr><th>생년월일 <span class="req">*</span></th><td colspan="3">
+      <select id="selBirthY" data-expect="1999"><option value="">년</option><option>1998</option><option>1999</option><option>2000</option></select> 년
+      <select id="selBirthM" data-expect="01"><option value="">월</option><option value="01">01</option><option value="02">02</option></select> 월
+      <select id="selBirthD" data-expect="05"><option value="">일</option><option value="04">04</option><option value="05">05</option></select> 일</td></tr>
+  <tr><th>휴대폰 <span class="req">*</span></th><td colspan="3">
+      <select id="hp1" data-expect="010"><option value="">선택</option><option>010</option><option>011</option></select> -
+      <input type="text" id="hp2" maxlength="4" size="4" data-expect="1234"> - <input type="text" id="hp3" maxlength="4" size="4" data-expect="5678"></td></tr>
+  <tr><th>이메일 <span class="req">*</span></th><td colspan="3"><input type="text" id="email1" data-expect="{email_id}"> @
+      <input type="text" id="email2" data-expect="{email_domain}"></td></tr>
+  <tr><th>비밀번호</th><td><input type="password" id="pw1" data-expect=""></td><th>비밀번호 확인</th><td><input type="password" id="pw2" data-expect=""></td></tr>
+</table>
+<h2>학력사항</h2>
+<table>
+  <tr><th>구분</th><th>학교명</th><th>전공</th><th>입학년월</th><th>졸업년월</th><th>학점</th></tr>
+  <tr><th>고등학교</th><td><input type="text" id="hsName" data-expect="가나고등학교"></td><td></td>
+      <td><input type="text" id="hsIn" placeholder="YYYY.MM" data-expect="2015.03"></td><td><input type="text" id="hsOut" placeholder="YYYY.MM" data-expect="2018.02"></td><td></td></tr>
+  <tr><th>대학교</th><td><input type="text" id="uName" data-expect="가나대학교"></td><td><input type="text" id="uMajor" data-expect="경영학과"></td>
+      <td><input type="text" id="uIn" placeholder="YYYY.MM" data-expect="2018.03"></td><td><input type="text" id="uOut" placeholder="YYYY.MM" data-expect="2024.02"></td>
+      <td><input type="text" id="uGpa" size="4" data-expect="3.95"> / <select id="uMax" data-expect="4.5"><option value="">만점</option><option>4.0</option><option>4.3</option><option>4.5</option></select></td></tr>
+  <tr><th>대학원</th><td><input type="text" id="gName" data-expect=""></td><td><input type="text" id="gMajor" data-expect=""></td>
+      <td><input type="text" id="gIn" data-expect=""></td><td><input type="text" id="gOut" data-expect=""></td><td></td></tr>
+</table>
+<h2>개인정보 수집 및 이용 동의</h2>
+<p><label><input type="checkbox" id="agree1" data-expect="false"> 위 내용에 동의합니다</label></p>
+<p><button type="button" onclick="window.__submitted = true">임시저장</button> <button type="submit" onclick="window.__submitted = true; return false">제출</button></p>
+</body></html>
