@@ -261,7 +261,8 @@ def ledger_state(request) -> dict:
         from app.services.profile import resume
         conn = request.app.state.db
         w = getattr(request.app.state, "watcher", None)
-        out["busy"] = _busy("resume") or bool(w and w.ledger_status == "running")
+        # /progress 와 같은 기준이어야 app.js 가 「하는 중」 표시가 끝난 걸 알아본다
+        out["busy"] = _busy("resume") or ledger.PROGRESS["running"] or bool(w and w.ledger_status == "running")
         if not conn.execute("SELECT 1 FROM chunks LIMIT 1").fetchone():
             return out
         out["rebuild"] = resume.needs_rebuild(conn)

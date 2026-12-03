@@ -99,3 +99,16 @@ def test_old_ledger_stop_notice_goes_away_when_a_new_run_starts(client, monkeypa
     monkeypatch.setattr(ledger_update, "PROGRESS", {"running": True, "done": 0, "total": 22,
                                                     "started": datetime(2026, 12, 3, 21, 34).timestamp(), "call_started": 0})
     assert w.state()["ledger_error"] is None
+
+
+def test_busy_ledger_mark_lets_the_page_refresh_when_it_ends(client, monkeypatch):
+    """왼쪽 아래 「장부 정리하는 중」은 화면을 그릴 때 한 번 정해져서, 끝나면 app.js 가 /progress 를 보고 새로 고친다."""
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": True, "done": 0, "total": 3, "started": time.time()})
+    html = client.get("/home").text
+    assert 'data-while="ledger resume"' in html
+    assert {j["kind"] for j in client.get("/progress").json()["jobs"]} == {"ledger"}   # 도는 동안엔 표시와 맞는 일이 있다
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": False, "done": 3, "total": 3, "started": time.time()})
+    assert 'data-while=' not in client.get("/home").text
+    assert client.get("/progress").json()["jobs"] == []
+    js = open("app/static/app.js", encoding="utf-8").read()
+    assert "[data-while]" in js and "location.reload()" in js

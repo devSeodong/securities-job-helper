@@ -50,6 +50,12 @@
     try {
       const { jobs, finished = [] } = await (await fetch("/progress", { cache: "no-store" })).json();
       announce(finished);
+      // 화면을 그릴 때 「하는 중」이던 표시(data-while="종류 key …")는 그 일이 목록에서 사라지면 새로 고쳐 끝난 화면으로 바꾼다
+      const live = new Set(jobs.flatMap(j => [j.kind, j.key]).filter(Boolean));
+      if ([...document.querySelectorAll("[data-while]")].some(x => !x.dataset.while.split(" ").some(k => live.has(k)))) {
+        location.reload();
+        return;
+      }
       busy = jobs.length > 0;
       chip.hidden = !busy;
       if (busy) {

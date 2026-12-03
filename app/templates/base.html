@@ -26,7 +26,7 @@
       <p>{{ ai_usage(request) or "AI 연결 전이에요" }}</p>
       {% set side_last = nav_last(request) %}{% if side_last %}<p>마지막 정리 {{ side_last }}</p>{% endif %}
       {% set side_led = ledger_state(request) %}
-      {% if side_led.busy %}<p class="side__led"><span class="spinner spinner--dark"></span>장부 정리하는 중</p>
+      {% if side_led.busy %}<p class="side__led" data-while="ledger resume"><span class="spinner spinner--dark"></span>장부 정리하는 중</p>
       {% else %}{% from "_ledger.html" import ledger_form with context %}{{ ledger_form(side_led, "side__ledbtn" ~ ("" if side_led.stale else " side__ledbtn--idle"), "장부 새로 정리") }}{% endif %}
       <button class="side__themebtn" type="button" data-reload title="새 공고·새 자료를 화면에 다시 불러와요">↻ 화면 새로 고침</button>
       {% set side_dark = ui_theme(request) == "dark" %}
