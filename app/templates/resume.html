@@ -44,6 +44,23 @@
   </nav>
 
   <div class="rmain" id="rmain">
+  {% if twins %}
+  <details class="rgroup rtwins find-off" id="twins">
+    <summary class="rgroup__head"><h2>같은 것일 수 있는 줄 {{ twins|length }}쌍</h2><span class="sub small">합치면 지원서 칸에 두 줄의 값을 모두 모아 넣어요 {{ tip("이름이 같거나, 같은 경험에서 왔거나, 기관·기간이 겹치는 줄이에요. 다른 것이면 「다른 거예요」를 누르면 다시 묻지 않아요.") }}</span></summary>
+    <div class="rtable" style="--cols: 3">
+      <div class="rtable__head"><span></span><span>이 줄</span><span>저 줄</span><span>까닭</span><span></span></div>
+      {% for t in twins %}<div class="rtable__line">
+        <span></span><span><a href="#item-{{ t.a.id }}">{{ t.a.name }}</a> <small class="muted">{{ t.a.sec }}</small></span>
+        <span><a href="#item-{{ t.b.id }}">{{ t.b.name }}</a> <small class="muted">{{ t.b.sec }}</small></span>
+        <span class="muted">{{ t.why }}</span>
+        <span class="rtwins__btns">
+          <form method="post" action="/resume/merge"><input type="hidden" name="keep" value="{{ t.a.id }}"><input type="hidden" name="other" value="{{ t.b.id }}"><button class="btn btn--primary btn--sm" type="submit">합치기</button></form>
+          <form method="post" action="/resume/not-same" data-nobusy><input type="hidden" name="a" value="{{ t.a.id }}"><input type="hidden" name="b" value="{{ t.b.id }}"><button class="btn btn--weak btn--sm" type="submit">다른 거예요</button></form>
+        </span>
+      </div>{% endfor %}
+    </div>
+  </details>
+  {% endif %}
   {% for g in groups %}{% if g.lines %}
   <section class="rgroup" id="g-{{ loop.index }}">
     <header class="rgroup__head">
@@ -58,6 +75,13 @@
       <details class="rtable__row" id="item-{{ r.id }}"{% if r.star %} data-star{% endif %} data-q="{{ '즐겨찾기 ⭐ ' if r.star else '' }}{{ g.title }} {{ s.key }} {% for c in s.cols %}{{ c }} {{ r.cells[loop.index0].value }} {% endfor %}">
         <summary><form method="post" action="/resume/item/{{ r.id }}/star" class="starf" data-nobusy><button class="starb{% if r.star %} is-on{% endif %}" type="submit" title="{{ '즐겨찾기 풀기' if r.star else '즐겨찾기: 지원서 칸이 모자라면 이 줄부터 넣어요' }}" data-off-title="즐겨찾기: 지원서 칸이 모자라면 이 줄부터 넣어요" aria-pressed="{{ 'true' if r.star else 'false' }}">{{ '★' if r.star else '☆' }}</button></form>{% for v in r.shown %}<span class="{{ 'is-blank' if not v }}">{{ v or "—" }}</span>{% endfor %}<span class="rtable__tags">{% if r.exp %}<a class="chip" href="/experiences/{{ r.exp }}" title="{{ r.exp_title }}">경험 보기</a>{% elif r.lonely %}<i class="chip chip--warn" title="이력서에는 있는데 경험 이야기가 없어요. 장부를 새로 정리하면 이야기를 찾아요.">이야기 없음</i>{% endif %}{% if r.source == "user" %}<i class="chip">고침</i>{% endif %}{% if r.empty %}<i class="chip chip--weak" title="{{ r.empty|join(', ') }}">빈 칸 {{ r.empty|length }}</i>{% endif %}</span></summary>
         {{ row_form(s, r) }}
+        {% set peers = s.peers|rejectattr("id", "equalto", r.id)|list %}
+        {% if peers %}<form method="post" action="/resume/merge" class="rmerge">
+          <input type="hidden" name="keep" value="{{ r.id }}">
+          <label><span>다른 줄과 합치기 {{ tip("같은 것을 다른 줄에 나눠 적었으면 이 줄로 모아요. 빈 칸은 채우고 설명은 이어 붙여요. 합쳐진 줄은 숨겨요.") }}</span>
+          <select class="input input--sm" name="other" required><option value="">합칠 줄 고르기</option>{% for p in peers %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}</select></label>
+          <button class="btn btn--weak btn--sm" type="submit">이 줄로 합치기</button>
+        </form>{% endif %}
         <form method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" class="rrow__del">
           <button class="btn btn--weak btn--sm" type="submit">이 줄 지우기</button>
         </form>

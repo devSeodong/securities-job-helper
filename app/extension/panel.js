@@ -118,6 +118,21 @@ chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
 // ---------------------------------------------------------------- 화면에 붙은 스크립트 부르기
 async function inject() {
   await chrome.scripting.executeScript({ target: { tabId: st.tabId, allFrames: true }, files: ["content.js"] });
+  // 사이트의 알림창(alert·confirm)은 페이지를 멈춰 세운다. 앱이 채우는 동안(html 의 data-sjh-run)에만 가로채서
+  // alert 는 글만 남기고 넘어가고, confirm 은 「아니요」로 두고 글을 남겨 앱이 멈추고 동생에게 묻게 한다. 채우지 않을 땐 그대로
+  await chrome.scripting.executeScript({ target: { tabId: st.tabId, allFrames: true }, world: "MAIN", func: () => {
+    if (window.__sjhDlg) return;
+    window.__sjhDlg = true;
+    const on = () => document.documentElement.dataset.sjhRun === "1";
+    const note = (kind, m) => {
+      const h = document.documentElement, old = JSON.parse(h.dataset.sjhDlg || "[]");
+      old.push([kind, String(m == null ? "" : m).slice(0, 200)]);
+      h.dataset.sjhDlg = JSON.stringify(old.slice(-10));
+    };
+    const A = window.alert, C = window.confirm;
+    window.alert = function (m) { if (on()) { note("alert", m); return undefined; } return A.apply(this, arguments); };
+    window.confirm = function (m) { if (on()) { note("confirm", m); return false; } return C.apply(this, arguments); };
+  } }).catch(() => {});
 }
 
 async function call(frameId, name, ...args) {
@@ -235,17 +250,26 @@ function draw() {
     head.className = "step__head";
     const who = document.createElement("span");
     who.className = "who" + (s.who === "app" ? " is-app" : "");
-    who.textContent = s.who === "app" ? "앱" : s.who === "wait" ? "먼저" : "직접";
+    who.textContent = s.who === "app" ? "앱" : s.who === "wait" ? "먼저" : s.who === "hold" ? "멈춤" : "직접";
     const lab = document.createElement("span");
     lab.className = "step__label";
-    lab.textContent = s.who === "app" ? s.rows.map((r) => r.label).join(" · ") : label(s.rows[0]);
+    lab.textContent = s.who === "app" || s.who === "hold" ? s.rows.map((r) => r.label).join(" · ") : label(s.rows[0]);
     head.append(who, lab);
     li.append(head);
     const why = document.createElement("p");
     why.className = "step__why";
     why.textContent = s.who === "app" ? `${s.rows.length}칸을 내 자료로 채워요`
-      : s.who === "wait" ? "앞의 구분 칸(졸업 구분 등)을 고르면 이어서 채워요" : tip(s.rows[0]);
+      : s.who === "wait" ? "앞의 구분 칸(졸업 구분 등)을 고르면 이어서 채워요"
+      : s.who === "hold" ? `남은 ${s.rows.length}칸은 「이어서 채우기」를 누르면 넣어요` : tip(s.rows[0]);
     li.append(why);
+    if (i === st.now && s.who === "hold") {
+      const acts = document.createElement("div");
+      acts.className = "step__acts";
+      const go = document.createElement("button"); go.className = "btn btn--primary btn--sm"; go.textContent = "이어서 채우기";
+      go.onclick = () => resume();
+      acts.append(go);
+      li.append(acts);
+    }
     if (i === st.now && s.who === "me") {
       const acts = document.createElement("div");
       acts.className = "step__acts";
@@ -278,6 +302,18 @@ const PICK = {
   off: (v) => `아직 꺼진 칸이에요. 앞의 구분을 고른 뒤 「${v}」를 찾아 골라 주세요`,
 };
 
+// 사이트별 요령: 그 사이트에서 먹힌 날짜 모양 같은 것. 다음에 같은 사이트를 만나면 그 모양부터 넣는다
+async function tips_get() { const h = host(); const o = await chrome.storage.local.get("tips"); return (o.tips || {})[h] || {}; }
+async function tips_add(t) {
+  const h = host(); if (!h || !t) return;
+  const o = await chrome.storage.local.get("tips"); const all = o.tips || {};
+  all[h] = { ...(all[h] || {}), ...t }; await chrome.storage.local.set({ tips: all });
+}
+const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 「아니요」로 두었어요. 직접 확인한 뒤 「이어서 채우기」를 눌러 주세요.",
+  human: "화면을 직접 만지셔서 멈췄어요. 하던 걸 마치고 「이어서 채우기」를 눌러 주세요.",
+  blocked: "창이 떠 있어서 멈췄어요. 창을 닫거나 다 고른 뒤 「이어서 채우기」를 눌러 주세요.",
+  panel: "멈췄어요. 「이어서 채우기」를 누르면 남은 칸부터 넣어요." };
+
 async function fill_rows(rows, stop) {
   const groups = [];
   for (const r of rows) {
@@ -289,20 +325,51 @@ async function fill_rows(rows, stop) {
   const offs = [];    // 아직 꺼진 칸(앞의 「졸업 구분」 같은 칸을 골라야 켜짐) → 그 칸을 고르면 이어서 채운다
   st.filling = true;   // 앱이 넣으면서 켜진 칸 때문에 다시 읽지 않게
   let halted = false;   // 앞 구분 칸을 기다려야 해서 멈춤: 뒤 칸(다른 프레임 포함)은 그 뒤에
+  const held = [];   // 동생이 손댔거나 창이 떠 있어 멈춤: 남은 칸은 「이어서 채우기」 뒤에
+  let why = "";
+  const tips = await tips_get();
+  st.running = true;
   for (const g of groups) {
-    const res = halted ? Object.fromEntries(g.items.map((it) => [it.sjh, "later"]))
-      : (await call(g.fid, "fillSteps", g.items, !!stop).catch(() => null)) || {};
+    const res = why ? Object.fromEntries(g.items.map((it) => [it.sjh, why]))
+      : halted ? Object.fromEntries(g.items.map((it) => [it.sjh, "later"]))
+      : (await call(g.fid, "fillSteps", g.items, !!stop, tips).catch(() => null)) || {};
+    if (!why && !halted) { const t = await call(g.fid, "tips").catch(() => null); if (t && Object.keys(t).length) { Object.assign(tips, t); await tips_add(t); } }
     for (const it of g.items) {
       if (res[it.sjh] === "ok") { ok++; continue; }
       const r = rows.find((x) => x.sjh === it.sjh);
+      if (r && HELD[res[it.sjh]]) { held.push(r); why ||= res[it.sjh]; continue; }
       if (r && (res[it.sjh] === "off" || res[it.sjh] === "later")) { offs.push(r); if (res[it.sjh] === "later") halted = true; continue; }
       if (r && res[it.sjh] === "dead") { picks.push({ ...r, status: "ask", why: PICK.off(r.value) }); continue; }
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
       miss++;
     }
   }
+  st.running = false;
+  // 채우는 동안 뜬 사이트 알림창 글: 패널에 보여 준다(앱은 「확인」·「아니요」 말고는 아무것도 누르지 않았다)
+  const dl = (await call_all("dialogs").catch(() => [])).flatMap((f) => (f && f.result) || []);
+  st.dialogs = dl;
   setTimeout(() => { st.filling = false; }, 2500);   // 넣은 뒤 1초 모아 오는 알림까지 무시
-  return { ok, miss, picks, offs };
+  return { ok, miss, picks, offs, held, why };
+}
+
+// 멈춘 자리: 남은 칸을 「멈춤」 단계 하나로 두고, 동생이 「이어서 채우기」를 누를 때까지 아무것도 하지 않는다(다시 읽기도 안 함)
+function hold(i, held, why) {
+  st.held = true;
+  st.guiding = false;
+  st.steps.splice(i, 0, { who: "hold", rows: held, why });
+  st.now = i;
+  draw();
+  const c = (st.dialogs || []).filter(([k]) => k === "confirm").pop();
+  say((HELD[why] || HELD.panel) + (c && c[1] ? ` 사이트가 물은 말: 「${c[1]}」` : ""));
+}
+function resume() {
+  const i = st.steps.findIndex((s) => s.who === "hold" && !s.done);
+  if (i < 0) return;
+  const s = st.steps[i];
+  st.held = false;
+  st.steps.splice(i, 1, { who: "app", rows: s.rows });
+  st.guiding = true;
+  run(i);
 }
 
 async function run(i) {
@@ -327,9 +394,10 @@ async function run(i) {
     return run(i);
   }
   if (s.who === "app") {
-    say(`앱이 ${s.rows.length}칸을 채우고 있어요.`);
-    const { miss, picks, offs } = await fill_rows(s.rows, true);
+    say(`앱이 ${s.rows.length}칸을 채우고 있어요. 멈추려면 화면을 아무 데나 누르세요.`);
+    const { miss, picks, offs, held, why } = await fill_rows(s.rows, true);
     s.done = true;
+    if (held.length) { s.rows = s.rows.filter((r) => !held.includes(r)); return hold(i + 1, held, why); }
     const after = [];
     // 꺼진 칸을 만나면 거기서 멈췄다: 켜는 구분 칸부터 짚고(먼저), 고르면 그 칸부터 이어서 채운다.
     // 같은 칸에서 두 번 넘게 막히면 그 칸만 직접 하게 두고 나머지는 계속
@@ -365,7 +433,7 @@ chrome.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "sjh-done" && sender.tab && sender.tab.id === st.tabId) next(m.step, m.value);
   if (m && m.type === "sjh-typed" && sender.tab && sender.tab.id === st.tabId) remember(m.sjh, m.value);
   // 칸이 켜지거나 새로 생김: 한 번 읽은 화면이고 앱이 채우는 중이 아니면 다시 읽는다
-  if (m && m.type === "sjh-dom" && sender.tab && sender.tab.id === st.tabId && st.watch && !st.filling && !st.reading && !st.guiding) {
+  if (m && m.type === "sjh-dom" && sender.tab && sender.tab.id === st.tabId && st.watch && !st.filling && !st.reading && !st.guiding && !st.held && !st.running) {
     say("새 칸이 생겼어요. 다시 읽어 올게요.");
     read();
   }
@@ -374,8 +442,13 @@ chrome.runtime.onMessage.addListener((m, sender) => {
 async function fill_all() {
   const rows = st.steps.filter((s) => s.who === "app").flatMap((s) => s.rows);
   if (!rows.length) return say("앱이 채울 칸이 없어요. 주황색 칸을 직접 해 주세요.");
-  say(`앱이 ${rows.length}칸을 채우고 있어요.`);
-  const { ok, miss: m0, picks, offs } = await fill_rows(rows);
+  say(`앱이 ${rows.length}칸을 채우고 있어요. 멈추려면 화면을 아무 데나 누르세요.`);
+  const { ok, miss: m0, picks, offs, held, why } = await fill_rows(rows);
+  if (held.length) {
+    st.steps = st.steps.filter((s) => s.who !== "app" || s.rows.some((r) => !held.includes(r)));
+    st.steps.forEach((s) => { if (s.who === "app") { s.rows = s.rows.filter((r) => !held.includes(r)); s.done = true; } });
+    return hold(0, held, why);
+  }
   const miss = m0 + picks.length + offs.length;
   st.steps.forEach((s) => { if (s.who === "app") s.done = true; });
   for (const r of picks) st.steps.push({ who: "me", rows: [r] });
@@ -646,8 +719,9 @@ function done(out, j) {
 
 // ---------------------------------------------------------------- 버튼
 $("read").onclick = () => read();
-$("go").onclick = () => { st.round = 0; st.final = false; st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
-$("all").onclick = () => { st.round = 0; st.final = false; fill_all(); };
+const unhold = () => { st.held = false; for (const s of st.steps) if (s.who === "hold") { s.who = "app"; s.done = false; } };
+$("go").onclick = () => { unhold(); st.round = 0; st.final = false; st.guiding = true; st.steps.forEach((s) => (s.done = false)); run(0); };
+$("all").onclick = () => { unhold(); st.round = 0; st.final = false; fill_all(); };
 $("essays").onclick = () => essays();
 $("save").onclick = () => save();
 $("story").onclick = () => story();

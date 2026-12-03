@@ -152,7 +152,7 @@ async def typed(request: Request):
     nth = int(m.group(2)) + 1 if m else body.get("nth") if isinstance(body.get("nth"), int) and body.get("nth") > 0 else 1
     key = resume.r_key(str(body.get("key") or "")) or resume.key_for(
         str(body.get("name") or ""), label, str(body.get("section") or ""), nth)
-    placed = resume.learn(conn, key, value)
+    placed = resume.learn(conn, key, value, web.ASKED.get(body.get("pid"), frozenset()))
     before = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label))
     if not (key and resume.is_piece(key, value)):   # 세 칸으로 나뉜 번호의 한 칸은 이름표로도 남기지 않는다
         web.remember(conn, label, value)
@@ -187,7 +187,11 @@ async def filled(request: Request):
         row = conn.execute("SELECT status FROM postings WHERE id = ?", (pid,)).fetchone()
         if row and row[0] in ("new", "interest"):
             store.set_status(conn, pid, "writing")
-    return {"ok": True}
+    # 지원서를 채운 뒤: 한 줄로 합쳐 넣은 장부 줄들의 빈 칸을 서로 채운다(다음 지원서·이력서 항목에서 더 풍부하게)
+    from app.services.profile import resume
+    n = resume.backfill(conn, web.ASKED.get(pid, frozenset()) if isinstance(pid, int) else frozenset())
+    conn.commit()
+    return {"ok": True, "filled_in": n}
 
 
 @router.post("/essays")

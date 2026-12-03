@@ -299,6 +299,9 @@ def _name_hint(f: WebField) -> str | None:
     return None
 
 
+ASKED: dict[int, frozenset] = {}   # 공고 → 마지막으로 읽은 지원서가 따로 묻는 묶음(지원서에 적은 값을 같은 줄에 넣을 때 씀)
+
+
 def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
     from app.services.profile import resume
     from app.services.postings import rules
@@ -332,6 +335,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     if any(k.startswith("r.") for k in known.values()):
         resume.refresh_auto(conn)
     res_items = resume.items(conn)
+    res_items.asked = ASKED[pid] = resume.asked_of(known.values())   # 이 지원서가 따로 묻는 묶음(인턴 칸이 따로면 경력 칸에 인턴을 또 넣지 않음)
     answers = get_setting(conn, ANSWERS) or {}
     labels = dict(mapping.catalog(conn, pid)) | {"gpa.score": "학점", "gpa.max": "학점 만점"}
     labels |= {k: resume.key_label(k) for k in known.values() if k.startswith("r.")}
@@ -504,6 +508,7 @@ def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
     """장부 줄이 화면 줄보다 많은 반복 묶음(license[0]… 1줄인데 자격증 3개). 확장이 「+」를 그만큼 눌러 줄을 만든다."""
     from app.services.profile import resume
     res_items = resume.items(conn)
+    res_items.asked = resume.asked_of(r.get("key") for r in rows)
     groups: dict[str, dict] = {}
     for r in rows:
         f, key = r["f"], r.get("key") or ""

@@ -182,6 +182,7 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
     from app.services.profile import resume
     resume.refresh_auto(conn)
     res_items = resume.items(conn)
+    res_items.asked = resume.asked_of(m.values())
     from app.services.postings import rules
     marks = rules.marks_of(conn, f["posting_id"])
     rows, cache = [], {}

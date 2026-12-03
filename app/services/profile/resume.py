@@ -35,7 +35,7 @@ def cols(section: str) -> list[str]:
 
 def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     """묶음 → 줄 목록(각 줄: 칸 값 + _id·_source·_exp). 숨긴 줄도 담는다(_source='hidden')."""
-    out: dict[str, list[dict]] = {s: [] for s in SECTIONS}
+    out: Items = Items({s: [] for s in SECTIONS})
     stars = star_keys(conn)
     for r in conn.execute("SELECT id, section, data_json, source, exp_id, star FROM resume_items ORDER BY section, pos, id"):
         if r["section"] not in out:
@@ -189,7 +189,58 @@ def r_key(key: str | None) -> str | None:
     return None
 
 
-def learn(conn: sqlite3.Connection, key: str | None, value: str) -> bool:
+def asked_of(keys) -> frozenset:
+    """지원서가 따로 묻는 묶음들(그 지원서 칸 키에서). 그 묶음 줄은 같은 풀의 다른 칸에 또 넣지 않는다."""
+    out = set()
+    for k in keys:
+        rk = r_key(k) if isinstance(k, str) else None
+        if rk:
+            try:
+                out.add(_split_key(rk.split("~")[0])[0])
+            except (ValueError, KeyError):
+                pass
+    return frozenset(out)
+
+
+def backfill(conn: sqlite3.Connection, asked: frozenset = frozenset()) -> int:
+    """같은 것을 적은 장부 줄들(지원서 칸에서 한 줄로 합쳐 읽은 것)의 빈 칸을 서로의 값으로 채운다.
+    지원서를 채울수록 나뉘어 있던 줄들이 모두 풍부해진다. 숨긴 줄·이미 적힌 칸은 건드리지 않는다. 채운 칸 수. commit 은 부르는 쪽."""
+    all_items = items(conn)
+    all_items.asked = asked
+    n = 0
+    seen: set[int] = set()
+    for sec in SECTIONS:
+        if not (sec in FAMILY or pool_of(sec)) or not all_items.get(sec) and not any(all_items.get(o) for o in pool_of(sec)):
+            continue
+        for row in rows_of(all_items, sec):
+            members = row.get("_members") or []
+            if len(members) < 2 or row.get("_part"):
+                continue
+            for mid, src, ren in members:
+                if mid in seen or mid is None:
+                    continue
+                back = {to: c for c, to in ren.items()} if src != sec else {c: c for c in cols(sec)}
+                r = conn.execute("SELECT data_json, source FROM resume_items WHERE id = ?", (mid,)).fetchone()
+                if not r or r["source"] == "hidden":
+                    continue
+                data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
+                got = 0
+                for c, v in row.items():
+                    if c.startswith("_") or not isinstance(v, str) or not v.strip():
+                        continue
+                    mc = back.get(c)
+                    if mc and mc in cols(src) and not (data.get(mc) or "").strip():
+                        data[mc] = v
+                        got += 1
+                if got:
+                    conn.execute("UPDATE resume_items SET data_json = ?, updated_at = datetime('now') WHERE id = ?",
+                                 (json.dumps(_clean(src, data), ensure_ascii=False), mid))
+                    n += got
+                seen.add(mid)
+    return n
+
+
+def learn(conn: sqlite3.Connection, key: str | None, value: str, asked: frozenset = frozenset()) -> bool:
     """지원서 화면에서 직접 적은 값을 이력서 항목 그 칸에 넣는다(source='user'). 바꿨으면 True. commit 은 부르는 쪽."""
     key, value = r_key(key), (value or "").strip()[:500]
     if not key or not value:
@@ -203,10 +254,11 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str) -> bool:
     # 지원서의 n번째 줄은 지원서가 읽은 줄(rows_of: 가까운 묶음 줄 포함·최근 것부터)과 같은 줄이다.
     # 그 줄이 장부에 있으면 그 줄(가까운 묶음 줄이면 그 묶음의 같은 뜻 칸)을 고친다. 묶음 안 순번으로 고르면 엉뚱한 줄·빈 줄이 생긴다
     all_items = items(conn)
+    all_items.asked = asked
     view = rows_of(all_items, sec)
     if n <= len(view):
         return _learn_into(conn, view[n - 1], sec, col, value)
-    name = _name_col(sec) if sec in FAMILY else None
+    name = _name_col(sec) if (sec in FAMILY or pool_of(sec)) else None
     # 이름 없이 먼저 적힌 줄(수준만 적고 프로그램명은 아직)은 새 줄을 또 만들지 않고 그 줄을 채운다
     loose = next((x for x in all_items[sec] if name and x["_source"] != "hidden" and not x.get(name) and not x.get(col)), None)
     if loose:
@@ -218,9 +270,18 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str) -> bool:
 
 
 def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: str) -> bool:
-    src = row.get("_from") or sec
+    """지원서 n번째 줄에 적은 값을 그 줄을 이룬 장부 줄에 넣는다. 합친 줄이면 그 칸이 있는 줄 모두에(같은 것을 적은 줄이 다 풍부해지게).
+    맨 앞 줄은 값을 바꾸고, 나머지 줄은 비어 있을 때만 채운다."""
+    members = row.get("_members") or [(row.get("_id"), row.get("_from") or sec, None)]
+    done = False
+    for i, (mid, src, ren) in enumerate(members):
+        done |= _learn_one(conn, {"_id": mid, "_part": row.get("_part") if i == 0 else None}, sec, src, ren, col, value, only_empty=i > 0)
+    return done
+
+
+def _learn_one(conn, row: dict, sec: str, src: str, ren: dict | None, col: str, value: str, only_empty: bool) -> bool:
     if src != sec:
-        back = {to: c for c, to in dict(FAMILY.get(sec, [])).get(src, {}).items()}
+        back = {to: c for c, to in (ren or col_map(src, sec)).items()}
         col = back.get(col, col)
         if col not in cols(src):
             return False   # 그 묶음엔 없는 칸(OA 활용능력의 「구분」): 이름에서 다시 알 수 있어 남기지 않는다
@@ -228,6 +289,8 @@ def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: 
     if not r:
         return False
     data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
+    if only_empty and (data.get(col) or "").strip():
+        return False
     if (part := row.get("_part")) and part in (data.get(col) or ""):
         # 한 줄에 여럿 적은 이름(「MariaDB / MySQL」)을 나눠 넣은 칸: 그 조각만 바꾼다
         value = data[col].replace(part, value, 1)
@@ -529,6 +592,43 @@ FAMILY: dict[str, list[tuple[str, dict[str, str]]]] = {
 }
 _NAME_COL = {"컴퓨터활용": "프로그램명", "수상": "상훈명", "교육이수": "과정명"}
 
+# 같은 종류의 것을 담는 묶음끼리(한 풀): 지원서 「자격증」 칸은 국가기술·국가전문·민간 자격 … 줄을, 「경력」 칸은 인턴·아르바이트 …
+# 줄을 모두 모아 읽는다. 장부는 같은 것을 이름이 다른 묶음에 나눠 두기 쉬워서, 묶음 하나만 읽으면 지원서에 빠진다.
+# 대분류 → 같은 종류가 아닌 묶음(정보·증빙·성과처럼 따로 묻는 것). 풀 안 묶음은 서로를 읽는다(칸은 같은 뜻 칸으로 옮김)
+POOLS: dict[str, tuple[str, ...]] = {
+    "자격증·면허·공인시험": ("자격 갱신정보", "기타 공인시험"),
+    "수상경력": ("수상 증빙",),
+    "교육이수·훈련": ("학교교육(NCS)", "교육성과", "세미나", "워크숍", "컨퍼런스 참가"),
+    "경력사항": ("회사정보", "근무정보", "연봉정보", "부서이동", "승진이력", "경력공백", "인사평가"),
+    "프로젝트·수행과제": (),
+    "사회경험·교내외 활동": ("공모전 참가", "해커톤 참가", "경진대회 참가", "기타 경험"),
+}
+
+
+def pool_of(sec: str) -> list[str]:
+    """그 묶음과 같이 읽는 묶음들(자기 자신 빼고). 컴퓨터활용처럼 칸 이름을 정해 둔 묶음(FAMILY)은 그 목록."""
+    if sec in FAMILY:
+        return [o for o, _ in FAMILY[sec]]
+    s = SECTIONS.get(sec)
+    if not s or s.group not in POOLS or sec in POOLS[s.group]:
+        return []
+    return [x.key for x in SECTIONS.values() if x.group == s.group and x.key != sec and x.key not in POOLS[s.group]]
+
+
+def col_map(src: str, dst: str) -> dict[str, str]:
+    """src 묶음 칸 → dst 묶음의 같은 뜻 칸. 정해 둔 이름(FAMILY) → 같은 이름 → 다른 이름(SYNONYMS) 순. 이름 칸끼리는 늘 잇는다."""
+    from app.services.profile.resume_catalog import col_for
+    fixed = dict(FAMILY.get(dst, [])).get(src, {})
+    out: dict[str, str] = {}
+    for c in cols(src):
+        to = fixed.get(c) or (c if c in cols(dst) else None) or col_for(dst, c)
+        if to and to in cols(dst) and to not in out.values():
+            out[c] = to
+    a, b = _name_col(src), _name_col(dst)
+    if a and b and a not in out and b not in out.values():
+        out[a] = b
+    return out
+
 
 # 날짜 칸이 있는 반복 묶음은 지원서에 최근 것부터 넣는다(장부에 쌓인 순서는 읽은 자료 순서라 뒤섞여 보인다)
 SORT_DATE = {"자격증": "취득일", "공인외국어시험": ("응시일", "취득일"), "수상": "수상일", "교육이수": "종료일",
@@ -556,38 +656,58 @@ def _name_col(sec: str) -> str | None:
     return _NAME_COL.get(sec) or next((c for c in cols(sec) if c.endswith("명")), None)
 
 
+class Items(dict):
+    """묶음 → 줄 목록. asked: 지금 채우는 지원서가 따로 묻는 묶음들(그 묶음 줄은 다른 칸에 또 넣지 않는다)."""
+    asked: frozenset = frozenset()
+
+
 def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
-    """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 컴퓨터활용·수상은 가까운 묶음 줄을 뒤에 붙이고(같은 것은 한 번),
+    """지원서 칸이 읽는 그 묶음의 줄(숨긴 줄 빼고). 같은 풀의 묶음(pool_of) 줄도 같은 뜻 칸으로 옮겨 모으고,
+    같은 것(다른 이름으로 쓴 것·같은 경험 카드에서 온 것)은 한 줄로 합쳐 빈 칸을 서로 채운다. 하나만 고르지 않는다.
+    합친 줄은 _members 에 장부의 원래 줄(id·묶음·칸 이름 짝)을 모두 들고 있다(지원서에 적은 값·합친 값을 다 같이 돌려 넣는 데 씀).
     날짜가 있는 묶음은 최근 것부터."""
     out: list[dict] = []
-    def add(row: dict) -> None:
+    def add(row: dict, member: tuple) -> None:
         for r in _split_names(sec, row):
             # 같은 줄(다른 이름으로 쓴 것, 또는 같은 경험 카드에서 온 「공모전 수상」 줄)이면 빈 칸만 채운다
-            twin = next((k for k in out if same_row(sec, k, r) or (r.get("_from") and r.get("_exp") and k.get("_exp") == r.get("_exp"))), None)
+            twin = next((k for k in out if same_row(sec, k, r) or (r.get("_exp") and k.get("_exp") == r.get("_exp")
+                                                                    and (r.get("_from") or k.get("_from")))), None)
             if twin is None:
-                out.append(dict(r))
+                out.append(dict(r) | {"_members": [member]})
                 continue
             for c in cols(sec):
                 if not twin.get(c) and r.get(c):
                     twin[c] = r[c]
             twin["_star"] = twin.get("_star") or r.get("_star")
-    name = _name_col(sec) if sec in FAMILY else None
+            twin["_story"] = twin.get("_story") or r.get("_story")
+            twin["_exp"] = twin.get("_exp") or r.get("_exp")
+            if member not in twin["_members"]:
+                twin["_members"].append(member)
+    pooled = sec in FAMILY or bool(pool_of(sec))
+    name = _name_col(sec) if pooled else None
+    ident = {c: c for c in cols(sec)}
     for x in all_items.get(sec, []):
         # 이름 칸이 빈 줄(지원서에서 수준·사용기간만 적혀 생긴 줄)은 지원서 칸에 넣지 않는다: 어느 것의 수준인지 모른다
         if x.get("_source") != "hidden" and (not name or x.get(name)):
-            add(x)
-    for other, ren in FAMILY.get(sec, []):
+            add(x, (x.get("_id"), sec, ident))
+    asked = getattr(all_items, "asked", frozenset())
+    for other in pool_of(sec):
+        if other in asked:
+            continue   # 이 지원서가 그 묶음을 따로 묻는다(「인턴 경력」 칸이 따로 있음): 거기에만 넣는다
+        ren = col_map(other, sec)
         for x in all_items.get(other, []):
             if x.get("_source") == "hidden":
                 continue
             row = {c: "" for c in cols(sec)}
             for c, v in x.items():
-                to = ren.get(c, c)
+                to = ren.get(c)
                 if to in row and v and not row[to]:
                     row[to] = v
+            if name and not row.get(name):
+                continue
             if any(row.get(c) for c in cols(sec)):
                 add(row | {"_id": x.get("_id"), "_source": x.get("_source"), "_from": other, "_exp": x.get("_exp"),
-                           "_story": x.get("_story"), "_star": x.get("_star")})
+                           "_story": x.get("_story"), "_star": x.get("_star")}, (x.get("_id"), other, ren))
     if sec in SORT_DATE:
         out.sort(key=lambda r: _when(sec, r) or "0", reverse=True)   # 날짜 없는 줄은 맨 뒤(파이썬 정렬은 안정이라 나머지 순서는 그대로)
     out.sort(key=lambda r: not r.get("_star"))   # ⭐ 줄이 먼저: 지원서 칸이 모자라면 ⭐ 부터 들어간다
@@ -621,6 +741,146 @@ def toggle_star(conn: sqlite3.Connection, item_id: int) -> bool:
         set_setting(conn, STARS, sorted(keys))
     conn.commit()
     return on
+
+
+# ---------------------------------------------------------------- 합치기
+# 같은 것을 이름이 다른 줄·다른 묶음에 나눠 적은 것(「SQLD」·「SQL개발자」, 「공모전 수상」·「수상」)을 한 줄로 모은다.
+# 하나를 고르지 않는다: 빈 칸은 채우고, 설명 칸은 다른 내용을 이어 붙이고, 맞는 칸이 없는 값도 설명 칸에 남긴다.
+# 남는 줄은 「고침(user)」, 합쳐진 줄은 숨김이라 다시 정리해도 살아나지 않는다.
+NOT_SAME = "resume.not_same"   # 「다른 거예요」 한 짝(줄 열쇠 둘)
+_KEEP_ONE = re.compile(r"일$|일자$|기간|연도|년도|번호|점수|등급|학점|구분|여부|^수준$|^숙련도$")
+
+
+def _note_col(sec: str) -> str | None:
+    """맞는 칸이 없는 값을 남길 설명 칸."""
+    return next((c for c in cols(sec) if re.search(r"내용$|^설명$|^비고$|^상세|^활동$|^담당업무$", c)), None)
+
+
+def _row(conn: sqlite3.Connection, item_id: int):
+    r = conn.execute("SELECT id, section, data_json, source, exp_id, star FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    if r is None or r["section"] not in SECTIONS:
+        raise KeyError(item_id)
+    return r, {c: "" for c in cols(r["section"])} | json.loads(r["data_json"] or "{}")
+
+
+def mergeable(a: str, b: str) -> bool:
+    """두 묶음의 줄을 합칠 수 있나: 같은 묶음이거나 같은 풀(pool_of)."""
+    return a == b or b in pool_of(a) or a in pool_of(b)
+
+
+def merge_items(conn: sqlite3.Connection, keep_id: int, other_ids: list[int]) -> int:
+    """other 줄들을 keep 줄로 모은다. 합친 줄 수를 돌려준다."""
+    keep, data = _row(conn, keep_id)
+    sec, exp, star, n = keep["section"], keep["exp_id"], bool(keep["star"]), 0
+    note = _note_col(sec)
+    name = _name_col(sec)
+    for oid in other_ids:
+        if oid == keep_id:
+            continue
+        other, od = _row(conn, oid)
+        if not mergeable(sec, other["section"]) or other["source"] == "hidden":
+            continue
+        ren = {c: c for c in cols(sec)} if other["section"] == sec else col_map(other["section"], sec)
+        for c, v in od.items():
+            v = str(v or "").strip()
+            if not v:
+                continue
+            to = ren.get(c)
+            if to and not data.get(to):
+                data[to] = v
+            elif to and norm(v) not in norm(data[to]) and to != name and not _KEEP_ONE.search(to):
+                data[to] = f"{data[to]} / {v}"[:500]   # 설명 칸: 둘 다 남긴다
+            elif not to and note and norm(v) not in norm(data.get(note) or ""):
+                data[note] = (f"{data[note]} / " if data.get(note) else "") + f"{c}: {v}"
+                data[note] = data[note][:500]
+        exp = exp or other["exp_id"]
+        star = star or bool(other["star"])
+        conn.execute("UPDATE resume_items SET source = 'hidden', updated_at = datetime('now') WHERE id = ?", (oid,))
+        n += 1
+    if n:
+        conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', exp_id = ?, star = ?, updated_at = datetime('now') "
+                     "WHERE id = ?", (json.dumps(_clean(sec, data), ensure_ascii=False), exp, int(star), keep_id))
+    conn.commit()
+    return n
+
+
+def _pair_key(conn: sqlite3.Connection, a: dict, b: dict) -> str:
+    ka, kb = f"{a['_sec']}|{_key(a['_sec'], a)}", f"{b['_sec']}|{_key(b['_sec'], b)}"
+    return " ~ ".join(sorted((ka, kb)))
+
+
+def not_same(conn: sqlite3.Connection, a_id: int, b_id: int) -> None:
+    """「다른 거예요」: 이 두 줄은 다시 같은 것일 수 있다고 묻지 않는다(다시 정리해 줄 id 가 바뀌어도 열쇠로 기억)."""
+    (ra, da), (rb, db) = _row(conn, a_id), _row(conn, b_id)
+    keys = set(get_setting(conn, NOT_SAME) or [])
+    keys.add(_pair_key(conn, da | {"_sec": ra["section"]}, db | {"_sec": rb["section"]}))
+    set_setting(conn, NOT_SAME, sorted(keys))
+    conn.commit()
+
+
+def _span(sec: str, row: dict) -> tuple[str, str]:
+    """줄의 기간(YYYY-MM). 시작·끝 칸, 없으면 「기간」 칸, 그것도 없으면 날짜 칸 하나."""
+    s = next((row[c] for c in cols(sec) if c in START_COLS and row.get(c)), "")
+    e = next((row[c] for c in cols(sec) if c in END_COLS and row.get(c)), "")
+    if not s and (p := next((row[c] for c in cols(sec) if "기간" in c and row.get(c)), "")):
+        s, e = _split_period(p)
+    if not s:
+        s = next((row[c] for c in cols(sec) if re.search(r"일$|일자$", c) and row.get(c)), "")
+    s, e = _split_period(s)[0] or s[:7], (_split_period(e)[0] or e[:7]) if e else ""
+    return s, e or s
+
+
+def _overlap(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    return bool(a[0] and b[0]) and a[0] <= b[1] and b[0] <= a[1]
+
+
+_ORG = re.compile(r"기관|회사명|근무처|발주처|주최|주관|학교명|단체명|소속")
+
+
+def _orgs(sec: str, row: dict) -> set[str]:
+    return {norm(row[c]) for c in cols(sec) if _ORG.search(c) and row.get(c) and len(norm(row[c])) >= 2}
+
+
+def candidates(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    """같은 것일 수 있는 두 줄(같은 묶음이나 같은 풀). 근거: 다른 이름이 같음·같은 경험 카드·같은 기관 + 기간 겹침이나
+    이름 낱말 겹침·기간 겹침 + 이름 낱말 둘 이상 겹침. 「다른 거예요」 한 짝은 빼고, AI 를 부르지 않는다."""
+    all_items = items(conn)
+    rows = [x | {"_sec": s} for s, xs in all_items.items() for x in xs if x["_source"] != "hidden"]
+    no = set(get_setting(conn, NOT_SAME) or [])
+    for x in rows:   # 줄마다 한 번만 센다(짝은 줄 수의 제곱이라)
+        sx = x["_sec"]
+        x["_nm"] = str(x.get(_name_col(sx) or "") or _key(sx, x).split(":", 1)[1])
+        x["_al"], x["_wd"] = _aliases(x["_nm"]) | {norm(x["_nm"])}, _words(x["_nm"])
+        x["_sp"], x["_og"] = _span(sx, x), _orgs(sx, x)
+    ok = {}
+    out = []
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            sa, sb = a["_sec"], b["_sec"]
+            if (sa, sb) not in ok:
+                ok[sa, sb] = mergeable(sa, sb)
+            na, nb = a["_nm"], b["_nm"]
+            if not ok[sa, sb] or not (na and nb):
+                continue
+            wa, wb = a["_wd"], b["_wd"]
+            span = _overlap(a["_sp"], b["_sp"])
+            org = bool(a["_og"] & b["_og"])
+            if a["_al"] & b["_al"] - {""}:
+                why = "이름이 같아요"
+            elif a["_exp"] and a["_exp"] == b["_exp"] and sa != sb:
+                why = "같은 경험에서 왔어요"
+            elif org and (span or wa & wb):
+                why = "기관이 같고 " + ("기간이 겹쳐요" if span else "이름이 비슷해요")
+            elif span and len(wa & wb) >= 2:
+                why = "기간이 겹치고 이름이 비슷해요"
+            else:
+                continue
+            if _pair_key(conn, a, b) in no:
+                continue
+            out.append({"a": {"id": a["_id"], "sec": sa, "name": na}, "b": {"id": b["_id"], "sec": sb, "name": nb}, "why": why})
+            if len(out) >= limit:
+                return out
+    return out
 
 
 def value(all_items: dict[str, list[dict]], key: str) -> str | None:
@@ -913,6 +1173,10 @@ def view(conn: sqlite3.Connection) -> list[dict]:
         out.append({"title": g, "how": how, "filled": [s for s in secs if s["rows"]],
                     "empty": [s for s in secs if not s["rows"]],
                     "lines": sum(len(s["rows"]) for s in secs)})
+    by_sec = {s["key"]: s for g in out for s in g["filled"]}
+    for key, s in by_sec.items():   # 「다른 줄과 합치기」에서 고를 수 있는 줄: 같은 묶음·같은 풀
+        s["peers"] = [{"id": x["id"], "label": f"{o} · " + (" / ".join(x["main"]) or "빈 줄")}
+                      for o, t in by_sec.items() if mergeable(key, o) for x in t["rows"]][:200]
     return out
 
 
