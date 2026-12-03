@@ -19,6 +19,7 @@ from app.services.ingest.pipeline import (
     set_send_raw,
     warning_files,
 )
+from app.services.ingest import inbox
 from app.services.ingest.inbox import InboxError, save_image, save_memo
 from app.services.ledger.update import ledger_view
 from app.services.questions.experience import open_count as _open_count, sync as _sync_questions
@@ -268,34 +269,84 @@ def _read_after_add(request: Request, what: str) -> RedirectResponse:
     return RedirectResponse("/materials", status_code=303)
 
 
+def _staging(request: Request) -> Path:
+    return request.app.state.paths.data_dir / "memo_staging"
+
+
+async def _take_files(request: Request, att: str, drop: list[str], files: list[UploadFile]) -> tuple[str, list[str]]:
+    """올린 첨부를 맡기고(화면을 다시 그려도 남게) 동생이 뺀 것은 지운다. (묶음 표, 못 넣은 까닭들)."""
+    got = [(f.filename or "", await f.read()) for f in files or [] if f.filename]
+    token, errors = inbox.stage(_staging(request), att, got)
+    inbox.unstage(_staging(request), token, drop)
+    return token, errors
+
+
+def _memo_keep(request: Request, title: str, body: str, token: str, **more) -> dict:
+    """못 넣었을 때 적은 글과 맡긴 첨부를 칸에 다시 둔다."""
+    return {"title": title, "body": body, "att": token,
+            "files": [p.name for p in inbox.staged(_staging(request), token)], **more}
+
+
 @router.post("/materials/memo")
-def add_memo(request: Request, title: str = Form(""), body: str = Form("")):
+async def add_memo(request: Request, title: str = Form(""), body: str = Form(""), att: str = Form(""),
+                   drop: list[str] = Form([]), files: list[UploadFile] = File([])):
     conn = request.app.state.db
     folder = get_setting(conn, FOLDER_KEY)
-    keep = {"title": title, "body": body}     # 못 넣었을 때 적은 글을 잃지 않게 칸에 다시 둔다
+    token, errors = await _take_files(request, att, drop, files)
+    keep = _memo_keep(request, title, body, token)
+    if errors:
+        return _page(request, error=" ".join(errors), memo=keep)
     if not folder:
         return _page(request, error="먼저 취업 폴더를 골라 주세요. 메모는 그 폴더에 저장돼요.", memo=keep)
     try:
-        path = save_memo(Path(folder), title, body)
+        path = save_memo(Path(folder), title, body, inbox.staged(_staging(request), token))
     except InboxError as e:
         return _page(request, error=str(e), memo=keep)
-    return _read_after_add(request, f"메모를 폴더에 저장하고 읽었어요: {path.parent.name}/{path.name}")
+    n = len(keep["files"])
+    if path.is_dir():
+        what = f"첨부 {n}개를 폴더의 {path.name}/ 에 저장하고 읽었어요."
+    else:
+        what = f"메모를 폴더에 저장하고 읽었어요: {path.parent.name}/{path.name}" + (f" · 첨부 {n}개를 같이 묶었어요" if n else "")
+    # 첨부의 글자 인식은 시간이 걸리므로 화면 서버(이벤트 루프)를 막지 않게 스레드에서 읽는다
+    return await run_in_threadpool(_read_after_add, request, what)
+
+
+def _attachment_texts(conn, paths: list[Path]) -> list[tuple[str, str]]:
+    """맡긴 첨부의 글(초안 정리용, 저장 안 함). 사진·스캔은 이 PC 의 글자 인식으로."""
+    from app.services.ingest import ocr as ocr_mod
+    from app.services.ingest.extract import ExtractError, extract
+    from app.services.ingest.scan import KIND_BY_SUFFIX
+    engine, _why = ocr_mod.get_engine()
+    out = []
+    for p in paths:
+        try:
+            blocks = extract(p, KIND_BY_SUFFIX.get(p.suffix.lower(), "etc"),
+                             ocr=ocr_mod.CachedOcr(engine, conn) if engine else None)
+        except ExtractError:
+            continue
+        out.append((p.name, "\n".join(b.text for b in blocks if b.text.strip())))
+    return out
 
 
 @router.post("/materials/memo/draft")
-def draft_memo(request: Request, title: str = Form(""), body: str = Form("")):
-    """마구 적은 메모를 경험 틀로 다시 써서 메모 칸에 넣기만 한다(저장은 동생이)."""
+async def draft_memo(request: Request, title: str = Form(""), body: str = Form(""), att: str = Form(""),
+                     drop: list[str] = Form([]), files: list[UploadFile] = File([])):
+    """마구 적은 메모(와 첨부 글)를 경험 틀로 다시 써서 메모 칸에 넣기만 한다(저장은 동생이)."""
     from app.services.ingest import memo_draft
     from app.services.llm.client import LLMError
     conn = request.app.state.db
+    token, errors = await _take_files(request, att, drop, files)
+    if errors:
+        return _page(request, error=" ".join(errors), memo=_memo_keep(request, title, body, token))
+    texts = await run_in_threadpool(_attachment_texts, conn, inbox.staged(_staging(request), token))
     try:
-        d = memo_draft.draft(conn, body)
+        d = await run_in_threadpool(memo_draft.draft, conn, body, None, texts)
     except (memo_draft.MemoDraftError, LLMError) as e:
-        return _page(request, error=str(e), memo={"title": title, "body": body})
+        return _page(request, error=str(e), memo=_memo_keep(request, title, body, token))
     return _page(
         request,
         message="메모를 경험 초안으로 정리했어요. 「［모름］」 칸은 아는 만큼 채우고 「메모 저장」을 눌러 주세요. 못 채운 칸은 저장할 때 빠져요.",
-        memo={"title": title or d["title"], "body": d["markdown"], "before": body, "drafted": True},
+        memo=_memo_keep(request, title or d["title"], d["markdown"], token, before=body, drafted=True),
     )
 
 

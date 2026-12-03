@@ -80,10 +80,18 @@ def _pending(conn: sqlite3.Connection, stage: str) -> list[dict]:
         if r["text_hash"] in seen or not r["text_clean"].strip():
             continue
         seen.add(r["text_hash"])
-        file_name, _ = mask_text(Path(r["path"]).name, names)  # 파일 이름에 든 이름도 가린다
+        file_name, _ = mask_text(_file_label(r["path"]), names)  # 파일 이름에 든 이름도 가린다
         out.append({"hash": r["text_hash"], "text": r["text_clean"], "page": r["page"], "stage": stage,
                     "excluded": r["excluded"], "file": file_name, "tokens": r["tokens"]})
     return out
+
+
+def _file_label(path: str) -> str:
+    """문단 옆에 적는 자료 이름. 메모에 단 첨부는 「날짜_제목.md 의 첨부 x.pdf」로 그 메모와 한 묶음임을 알린다."""
+    from app.services.ingest.inbox import attached_to
+    p = Path(path)
+    memo = attached_to(p)
+    return f"{memo} 의 첨부 {p.name}" if memo else p.name
 
 
 def batches(paras: list[dict], limit: int = BATCH_TOKENS) -> list[list[dict]]:
