@@ -232,6 +232,26 @@ def make_backup(request: Request):
     return _flash(request, f"백업했어요. {out.name} (데이터 폴더 backups 안)")
 
 
+@router.post("/settings/reset/{what}")
+def reset_data(request: Request, what: str):
+    """장부만 비우기·앱 전체 초기화. 둘 다 백업부터 하고, 취업 폴더 원본은 건드리지 않는다."""
+    from app.services import reset
+    paths = request.app.state.paths
+    fn = {"ledger": reset.ledger, "all": reset.everything}.get(what)
+    if fn is None:
+        raise HTTPException(404)
+    try:
+        out = fn(request.app.state.db, paths.data_dir, paths.backups_dir)
+    except reset.ResetError as e:
+        return _flash(request, str(e))
+    w = getattr(request.app.state, "watcher", None)
+    if w is not None:
+        w.ledger_error, w.ledger_no_ai = None, False
+    if what == "ledger":
+        return _flash(request, f"장부를 비웠어요. 왼쪽 아래 「장부 새로 정리」를 누르면 자료를 처음부터 다시 읽어요. 지우기 전 백업: {out.name}")
+    return _flash(request, f"앱을 처음 상태로 되돌렸어요. 내 자료에서 취업 폴더부터 다시 골라 주세요. 지우기 전 백업: {out.name}")
+
+
 @router.post("/settings/open/{which}")
 def open_folder(request: Request, which: str):
     from pathlib import Path
