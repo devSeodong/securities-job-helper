@@ -54,3 +54,13 @@ def test_settings_has_light_toggle(client):
     client.post("/settings/toggle", data={"key": "llm.light", "on": ""})
     from app.services.llm.client import light_on
     assert light_on(client.app.state.db) is False
+
+
+def test_tests_never_reach_a_real_cli():
+    """이름을 가져간 모듈(`from client import pick_provider`)까지 테스트에선 진짜 CLI 를 고르지 못한다."""
+    import sys
+    from app.services.forms import mapping  # noqa: F401  이름을 가져가는 모듈
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("app."):
+            assert getattr(mod, "pick_provider", None) is not client.real_pick_provider, name
+            assert getattr(mod, "web_provider", None) is not client.real_web_provider, name
