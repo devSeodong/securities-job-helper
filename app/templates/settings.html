@@ -173,7 +173,7 @@
   </form>
   {% else %}
   <p class="muted">경험 장부를 내 노션 페이지에 올려요. 연락처 같은 프로필 정보는 올리지 않아요.</p>
-  <p class="muted">버튼을 누르면 노션 화면이 열려요. 로그인하고 장부를 올릴 페이지 하나를 골라 「허용」을 눌러 주세요.</p>
+  <p class="muted">버튼을 누르면 노션 화면이 열려요. 로그인하고 장부를 올릴 페이지(와 앱이 읽어 올 취업 준비 페이지)를 골라 「허용」을 눌러 주세요.</p>
   <div><a class="btn btn--primary" href="/settings/notion/login">노션으로 로그인</a></div>
   <details class="muted">
     <summary>직접 넣기 (버튼 로그인이 안 될 때)</summary>
@@ -190,5 +190,35 @@
   </details>
   {% endif %}
 </section>
+{% if notion.logged_in %}
+<section class="card" id="notion-read">
+  <div class="card__head"><h2 class="card__title">노션에서 읽어 오기 {{ tip("고른 페이지와 그 하위 페이지·표의 줄을 취업 폴더 노션/ 에 .md 로 옮겨요. 노션에 올린 사진·PDF 도 받아서 그 페이지 옆에 둬요. 그다음은 다른 자료처럼 장부 정리가 읽어요. 앱이 볼 수 있는 건 노션 로그인 때 허용했거나 페이지 「…」 › 「연결」에 앱을 더한 페이지뿐이에요. 경험 장부를 올리는 페이지는 읽지 않아요.") }}</h2></div>
+  {% if notion.read.pages %}
+  <ul class="attach__list">
+    {% for p in notion.read.pages %}<li class="attach__item"><span class="attach__name">{{ p.title or p.id }}</span>
+      <form method="post" action="/settings/notion/read/remove"><input type="hidden" name="page_id" value="{{ p.id }}"><button class="attach__x" type="submit">빼기</button></form></li>{% endfor %}
+  </ul>
+  <div class="actions">
+    <form method="post" action="/settings/notion/read/run"><button class="btn btn--primary" type="submit">지금 가져오기</button></form>
+    {% if notion.read.last %}<span class="muted">마지막으로 가져옴 {{ notion.read.last|when }}</span>{% endif %}
+  </div>
+  {% else %}
+  <p class="muted">아직 고른 페이지가 없어요. 취업 준비 자료가 있는 노션 페이지를 골라 주세요.</p>
+  {% endif %}
+  <form method="post" action="/settings/notion/read/add" class="linkin">
+    {% if notion.read.choices %}
+    <select class="input select" name="page" onchange="this.form.title.value = this.options[this.selectedIndex].text">
+      <option value="">앱이 볼 수 있는 페이지에서 고르기</option>
+      {% for pg in notion.read.choices %}<option value="{{ pg.id }}">{{ pg.title }}</option>{% endfor %}
+    </select>
+    {% else %}
+    <input class="input" type="url" name="page" placeholder="노션 페이지 주소 붙여 넣기">
+    {% endif %}
+    <input type="hidden" name="title" value="">
+    <button class="btn btn--weak" type="submit">더하기</button>
+  </form>
+  {% if notion.oauth_ready %}<p class="muted">목록에 없는 페이지는 노션에서 그 페이지 「…」 › 「연결」에 앱을 더하거나 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용해 주세요.</p>{% endif %}
+</section>
+{% endif %}
 </div>
 {% endblock %}

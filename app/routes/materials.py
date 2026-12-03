@@ -58,6 +58,11 @@ def _decorate_files(files: list[dict], folder: str | None) -> list[dict]:
     return files
 
 
+def _saved_links(conn) -> list[dict]:
+    from app.services.ingest import links
+    return links.saved_links(conn)
+
+
 def _page(request: Request, message: str | None = None, error: str | None = None, memo: dict | None = None) -> HTMLResponse:
     conn = request.app.state.db
     overview = materials_overview(conn)
@@ -95,7 +100,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
         {
             "nav": NAV, "page": page, "folder": folder, "o": overview, "message": message, "error": error,
             "profile": profile, "checks": checks, "watch": watch, "ledger": ledger,
-            "open_questions": eq_open(conn), "memo": memo or {},
+            "open_questions": eq_open(conn), "memo": memo or {}, "links": _saved_links(conn),
             "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},
         },
     )
@@ -381,3 +386,82 @@ async def add_photos(request: Request, files: list[UploadFile] = File(...)):
 def eq_open(conn) -> int:
     _sync_questions(conn)
     return _open_count(conn)
+
+
+# ---------------------------------------------------------------- F-31 주소로 넣기
+
+def _ocr(conn):
+    from app.services.ingest import ocr as ocr_mod
+    engine, _why = ocr_mod.get_engine()
+    return ocr_mod.CachedOcr(engine, conn) if engine else None
+
+
+@router.post("/materials/link")
+def add_link(request: Request, url: str = Form("")):
+    """주소 하나. 글이면 바로 저장하고 읽고, 목록 주소(블로그 첫 화면·GitHub 사용자)면 고를 목록을 보여 준다."""
+    from app.services.ingest import links
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return _page(request, error="먼저 취업 폴더를 골라 주세요. 가져온 글은 그 폴더에 저장돼요.")
+    try:
+        got = links.add(conn, Path(folder), url, ocr=_ocr(conn))
+    except links.LinkError as e:
+        return _page(request, error=str(e), memo={"link": url})
+    if "pick" in got:
+        return _page(request, message=f"{got['from']} {len(got['pick'])}개를 찾았어요. 넣을 것을 골라 주세요.",
+                     memo={"link": url, "pick": got["pick"], "pick_from": got["from"]})
+    path, state = got["saved"][0]
+    what = {"new": "주소의 글을 폴더에 저장하고 읽었어요", "updated": "바뀐 글로 고쳐 저장했어요",
+            "same": "전에 넣은 글과 같아서 그대로 뒀어요"}[state]
+    return _read_after_add(request, f"{what}: {path.parent.name}/{path.name}")
+
+
+def _links_job(request: Request, label: str, work) -> RedirectResponse:
+    """여러 글을 읽는 일은 뒤에서(화면을 떠나도 계속). 끝나면 폴더를 다시 읽는다."""
+    from app.services import jobs
+    folder = Path(get_setting(request.app.state.db, FOLDER_KEY))
+    watcher = request.app.state.watcher
+
+    def run(conn) -> str:
+        msg = work(conn, folder)
+        if has_changes(read_folder(conn, folder)):
+            watcher.mark_changed()
+        return msg
+    jobs.start_for(request, "links", label, run, hint="글 하나에 몇 초씩 걸려요", short="주소 글 가져오기")
+    return RedirectResponse("/materials", status_code=303)
+
+
+@router.post("/materials/link/pick")
+def pick_links(request: Request, urls: list[str] = Form([])):
+    from app.services.ingest import links
+    if not get_setting(request.app.state.db, FOLDER_KEY):
+        return _page(request, error="먼저 취업 폴더를 골라 주세요.")
+    urls = [u for u in urls if u.startswith("http")][: links.MAX_PICK]
+    if not urls:
+        return _page(request, error="넣을 글을 하나 이상 골라 주세요.")
+
+    def work(conn, folder) -> str:
+        done, errors = 0, []
+        for u in urls:
+            try:
+                got = links.add(conn, folder, u, ocr=_ocr(conn))
+            except links.LinkError as e:
+                errors.append(str(e))
+                continue
+            done += len(got.get("saved", []))
+        return f"고른 글 {done}개를 폴더의 링크/ 에 저장하고 읽었어요." + (f" 못 읽은 글 {len(errors)}개: {errors[0]}" if errors else "")
+    return _links_job(request, f"고른 글 {len(urls)}개 가져오기", work)
+
+
+@router.post("/materials/link/refresh")
+def refresh_links(request: Request):
+    from app.services.ingest import links
+    if not get_setting(request.app.state.db, FOLDER_KEY):
+        return _page(request, error="먼저 취업 폴더를 골라 주세요.")
+
+    def work(conn, folder) -> str:
+        changed, same, errors = links.refresh(conn, folder, ocr=_ocr(conn))
+        msg = f"넣은 주소를 다시 읽었어요. 바뀐 글 {changed}개, 그대로 {same}개."
+        return msg + (f" 못 읽은 것: {errors[0]}" if errors else "")
+    return _links_job(request, "넣은 주소 다시 가져오기", work)

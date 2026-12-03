@@ -291,6 +291,31 @@
           {{ tip("메모는 취업 폴더의 메모/ 에 .md 파일로 저장되고, 장부 정리가 다른 자료처럼 읽어요. 「경험 초안으로 정리」는 저장하지 않고 이 칸만 바꿔요. 메모에 없는 사실은 지어내지 않고 「［모름］」으로 비워 둬요.") }}
         </div>
       </form>
+
+      <h3 class="sub" id="link">주소로 넣기 {{ tip("블로그 글(티스토리·벨로그·네이버), GitHub 저장소, 공개 웹 페이지 주소를 넣으면 글을 읽어 취업 폴더의 링크/ 에 .md 로 저장해요. 블로그 첫 화면이나 GitHub 사용자 주소를 넣으면 글·저장소 목록에서 골라 넣어요. 노션은 설정 › 노션 「읽어 올 페이지」로 가져와요. 로그인해야 보이는 글은 크롬에서 열고 확장 패널로 저장해요.") }}</h3>
+      <form method="post" action="/materials/link" class="linkin">
+        <input class="input" type="url" name="url" required placeholder="https://… 블로그 글, GitHub 저장소, 웹 페이지 주소" value="{{ memo.link or '' }}">
+        <button class="btn btn--weak" type="submit">가져오기</button>
+      </form>
+      {% if memo.pick %}
+      <form method="post" action="/materials/link/pick" class="linkpick">
+        <p class="linkpick__head"><strong>{{ memo.pick_from }} {{ memo.pick|length }}개</strong> · 넣을 것을 골라 주세요
+          <label class="linkpick__all"><input type="checkbox" data-pick-all> 모두</label></p>
+        <ul class="linkpick__list">
+          {% for it in memo.pick %}<li><label><input type="checkbox" name="urls" value="{{ it.url }}"> <span class="linkpick__t">{{ it.title }}</span>{% if it.note %} <span class="muted">{{ it.note }}</span>{% endif %}</label></li>{% endfor %}
+        </ul>
+        <button class="btn btn--primary" type="submit">고른 것 가져오기</button>
+      </form>
+      {% endif %}
+      {% if links %}
+      <details class="linksaved">
+        <summary>넣은 주소 {{ links|length }}개</summary>
+        <ul class="attach__list">
+          {% for l in links[:50] %}<li class="attach__item"><a class="attach__name" href="{{ l.url }}" target="_blank" rel="noopener">{{ l.title or l.url }}</a><span class="muted">{{ (l.at or '')[:10] }}</span></li>{% endfor %}
+        </ul>
+        <form method="post" action="/materials/link/refresh"><button class="btn btn--ghost" type="submit">모두 다시 가져오기 · 바뀐 글만 고쳐요</button></form>
+      </details>
+      {% endif %}
     </section>
   </div>
 </div>
@@ -342,6 +367,11 @@
       if (files.length) { e.preventDefault(); add(files); }
     });
   }
+
+  // 주소로 넣기: 목록 모두 고르기
+  const all = document.querySelector("[data-pick-all]");
+  if (all) all.addEventListener("change", () => document.querySelectorAll(".linkpick input[name=urls]").forEach(c => { c.checked = all.checked; }));
+  {% if memo.pick or memo.link %}document.getElementById("link").scrollIntoView({block: "start"});{% endif %}
 
   // 메모: 정리 전으로 되돌리기(에디터 동작은 app.js)
   const mform = document.getElementById("memo-form");

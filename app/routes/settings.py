@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
@@ -66,11 +68,17 @@ def notion_state(conn, data_dir=None) -> dict:
         "last_export": get_setting(conn, "notion.last_export"),
         "pages": [],
     }
-    if creds and not parent:  # 로그인은 했는데 올릴 페이지를 아직 안 고름
+    from app.services.notion import read as nread
+    st["read"] = {"pages": get_setting(conn, nread.READ_PAGES) or [], "last": get_setting(conn, nread.LAST_READ), "choices": []}
+    if creds:   # 앱이 볼 수 있는 페이지: 올릴 곳 고르기·읽어 올 곳 고르기에 같이 쓴다
         try:
-            st["pages"] = notion.shared_pages(creds["access_token"])
+            shared = notion.shared_pages(creds["access_token"])
         except notion.NotionError:
-            pass
+            shared = []
+        if not parent:  # 로그인은 했는데 올릴 페이지를 아직 안 고름
+            st["pages"] = shared
+        chosen = {p["id"].replace("-", "") for p in st["read"]["pages"]} | nread.excluded_ids(conn)
+        st["read"]["choices"] = [p for p in shared if p["id"].replace("-", "") not in chosen]
     return st
 
 
@@ -346,3 +354,58 @@ def notion_parent(request: Request, page_id: str = Form(...)):
         return _flash(request, "그 페이지를 찾지 못했어요. 다시 골라 주세요.")
     _set_parent(request.app.state.db, page)
     return _flash(request, f"「{page['title']}」 페이지 아래에 경험 장부를 올릴게요.")
+
+
+# ---------------------------------------------------------------- F-31 노션에서 읽어 오기
+
+def _notion_token(request: Request) -> str | None:
+    creds = notion.load_credentials()
+    return (creds or {}).get("access_token") or notion.load_token()
+
+
+@router.post("/settings/notion/read/add")
+def notion_read_add(request: Request, page: str = Form(""), title: str = Form("")):
+    from app.services.notion import read as nread
+    if not _notion_token(request):
+        return _flash(request, "노션에 먼저 로그인해 주세요.")
+    try:
+        p = nread.add_page(request.app.state.db, page, title)
+    except notion.NotionError as e:
+        return _flash(request, str(e))
+    return _flash(request, f"「{p['title'] or '고른 페이지'}」를 읽어 올 페이지에 넣었어요. 「지금 가져오기」를 누르면 하위 페이지까지 가져와요.")
+
+
+@router.post("/settings/notion/read/remove")
+def notion_read_remove(request: Request, page_id: str = Form(...)):
+    from app.services.notion import read as nread
+    nread.remove_page(request.app.state.db, page_id)
+    return _flash(request, "읽어 올 페이지에서 뺐어요. 이미 가져온 파일은 취업 폴더 노션/ 에 그대로 있어요.")
+
+
+@router.post("/settings/notion/read/run")
+def notion_read_run(request: Request):
+    from app.services import jobs
+    from app.services.ingest.pipeline import has_changes, read_folder
+    from app.services.notion import read as nread
+    conn = request.app.state.db
+    folder = get_setting(conn, "materials.folder")
+    token = _notion_token(request)
+    if not folder:
+        return _flash(request, "먼저 「내 자료」에서 취업 폴더를 골라 주세요. 노션 글은 그 폴더의 노션/ 에 저장돼요.")
+    if not token:
+        return _flash(request, "노션에 먼저 로그인해 주세요.")
+    watcher, refresh = request.app.state.watcher, refresher(request.app.state.paths.data_dir)
+
+    def run(c) -> str:
+        try:
+            msg = nread.read_all(c, Path(folder), token)
+        except notion.Unauthorized:
+            new = refresh()
+            if not new:
+                raise
+            msg = nread.read_all(c, Path(folder), new)
+        if has_changes(read_folder(c, Path(folder))):
+            watcher.mark_changed()
+        return msg
+    jobs.start_for(request, "notion-read", "노션 페이지 가져오기", run, hint="하위 페이지가 많으면 몇 분 걸려요", short="노션 가져오기")
+    return RedirectResponse("/settings#notion-read", status_code=303)

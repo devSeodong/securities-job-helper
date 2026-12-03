@@ -206,6 +206,16 @@ details.ask > summary { cursor: pointer; }
 .attach__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach__x { font-size: 12px; color: var(--t-gray500); background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .attach__item:has(input[name=drop]:checked) .attach__name { text-decoration: line-through; color: var(--t-gray400); }
+#link { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--t-gray200); }
+.linkin { display: flex; gap: 8px; margin: 6px 0 10px; }
+.linkin .input { flex: 1; min-width: 0; }
+.linkpick { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; border-top: 2px solid var(--t-ink, #191f28); padding-top: 8px; }
+.linkpick__head { margin: 0; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.linkpick__all { margin-left: auto; font-size: 12px; }
+.linkpick__list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+.linkpick__list li { padding: 6px 2px; border-bottom: 1px solid var(--t-gray100); font-size: 13px; }
+.linkpick__t { font-weight: 600; }
+.linksaved summary { cursor: pointer; font-size: 13px; color: var(--t-gray600, #6b7684); }
 
 /* 태그 */
 .tag { font-size: 13px; font-weight: 600; padding: 3px 8px; border-radius: 8px; white-space: nowrap; }

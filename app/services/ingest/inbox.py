@@ -77,11 +77,12 @@ def _drop_blanks(body: str) -> str:
 
 
 def attached_to(path: Path) -> str | None:
-    """「메모/날짜_제목_첨부/파일」이면 그 메모 파일 이름(「날짜_제목.md」). 아니면 None."""
+    """「…/이름_첨부/파일」이고 옆에 「이름.md」가 있으면(메모·노션 페이지) 그 md 파일 이름. 아니면 None."""
     parent = Path(path).parent
-    if parent.name.endswith(ATTACH_SUFFIX) and parent.parent.name == MEMO_DIR:
-        return parent.name[: -len(ATTACH_SUFFIX)] + ".md"
-    return None
+    if not parent.name.endswith(ATTACH_SUFFIX):
+        return None
+    md = parent.name[: -len(ATTACH_SUFFIX)] + ".md"
+    return md if parent.parent.name == MEMO_DIR or (parent.parent / md).is_file() else None
 
 
 def check_attachment(filename: str, data: bytes) -> str:
