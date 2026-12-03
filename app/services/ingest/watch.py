@@ -63,6 +63,7 @@ class FolderWatcher:
         self.ledger_provider = ledger_provider  # 테스트용. None 이면 설정대로 고른다
         self.ledger_status = "idle"  # idle · waiting · running
         self.ledger_error: str | None = None
+        self.ledger_no_ai = False          # 장부가 멈춘 까닭이 AI 연결 없음인지
         self.ledger_last: str | None = None
         self._ledger_due: float | None = None
         self._stop = threading.Event()
@@ -104,7 +105,8 @@ class FolderWatcher:
     def state(self) -> dict:
         return {"status": self.status, "version": self.version,
                 "last_checked": self.last_checked, "error": self.last_error,
-                "ledger": self.ledger_status, "ledger_error": self.ledger_error, "ledger_last": self.ledger_last,
+                "ledger": self.ledger_status, "ledger_error": self.ledger_error,
+                "ledger_no_ai": self.ledger_no_ai, "ledger_last": self.ledger_last,
                 "progress": dict(PROGRESS) if self.status == "reading" else None}
 
     # 안쪽 ---------------------------------------------------------------
@@ -187,8 +189,10 @@ class FolderWatcher:
         except Exception as e:  # 장부 실패도 감시를 멈추지 않는다
             log.exception("장부 정리 실패")
             self.ledger_error = str(e)
+            self.ledger_no_ai = False
         else:
             self.ledger_error = s.error
+            self.ledger_no_ai = bool(s.error and getattr(s, "no_ai", False))
             if not s.error:
                 self._after_ledger(conn)
             if s.classified or s.new_experiences or s.conflicts:

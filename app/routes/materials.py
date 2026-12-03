@@ -87,6 +87,7 @@ def _page(request: Request, message: str | None = None, error: str | None = None
     checks["exp_conflicts"] = ledger["conflicts"]
     checks["unclassified"] = ledger["unclassified"]
     checks["ledger_error"] = watch.get("ledger_error")
+    checks["ledger_needs_ai"] = watch.get("ledger_no_ai")
     grouped = ("unsupported", "low_conf", "warnings", "exp_conflicts")    # 파일이 많아도 한 줄로 묶어 보여 주는 것
     checks["count"] = (sum(len(v) for k, v in checks.items() if isinstance(v, list) and k not in grouped)
                        + sum(1 for k in grouped if checks[k])

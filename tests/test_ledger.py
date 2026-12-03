@@ -500,3 +500,45 @@ def test_rows_sharing_source_paragraphs_get_linked_and_one_sided_counts(db):
     assert db.execute("SELECT exp_id, main FROM resume_items WHERE id = ?", (award,)).fetchone()[:] == (e1, 0)
     sided = li.one_sided(db)
     assert sided["count"] == 1 and [r["id"] for r in sided["rows"]] == [lonely]
+
+
+def test_slow_answer_shrinks_batch_and_keeps_going(db, tmp_path, monkeypatch):
+    """답이 기다리는 시간 안에 안 오면(한 번에 너무 많이 보냄) 양을 줄여 남은 문단부터 다시 보낸다. 장부 AI 는 오래 기다린다."""
+    from app.services.ledger import update
+    from app.services.llm.providers import LLMTimeout
+
+    class Slow(FakeLLM):
+        timeout = None
+        waits: list = []
+
+        def run(self, prompt):
+            self.waits.append(self.timeout)
+            if "# 문단 (1개)" not in prompt:             # 문단 둘 이상이면 늦는다
+                self.prompts.append(prompt)
+                raise LLMTimeout("AI 답이 12분 넘게 오지 않았어요.")
+            return super().run(prompt)
+
+    monkeypatch.setattr(update, "MIN_BATCH", 1)
+    read_folder(db, setup_folder(tmp_path))
+    llm = Slow()
+    s = update_ledger(db, llm)
+    assert s.error is None and s.new_experiences == 2 and s.shrunk
+    assert set(llm.waits) == {update.CALL_TIMEOUT}
+    assert ledger_view(db)["pending"] == 0
+
+
+def test_slow_answer_at_smallest_batch_stops_without_blaming_connection(client, tmp_path, monkeypatch):
+    from app.services.ledger import update
+    from app.services.llm.providers import LLMTimeout
+
+    class Stuck(FakeLLM):
+        def run(self, prompt):
+            raise LLMTimeout("AI 답이 12분 넘게 오지 않았어요.")
+
+    client.post("/materials/folder", data={"folder": str(setup_folder(tmp_path))})
+    s = update_ledger(client.app.state.db, Stuck())
+    assert "12분" in s.error and not s.no_ai
+    w = client.app.state.watcher
+    w.ledger_error, w.ledger_no_ai = s.error, s.no_ai
+    page = client.get("/materials").text
+    assert "중간에 멈췄어요" in page and "AI 연결이 필요해요" not in page
