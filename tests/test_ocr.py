@@ -194,7 +194,10 @@ def test_windows_ocr_reads_english_text():
     buf = io.BytesIO()
     img.save(buf, "PNG")
     engine = ocr.WindowsOcr("en-US")
-    lines = engine.recognize(buf.getvalue())
+    try:
+        lines = engine.recognize(buf.getvalue())
+    except ocr.OcrUnavailable as e:   # 영어 글자 인식 언어 팩이 없는 PC(회사 PC 등)
+        pytest.skip(str(e))
     text = " ".join(ln.text for ln in lines)
     assert "HELLO" in text and "2026" in text
     assert lines[0].h > 0

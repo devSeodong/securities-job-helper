@@ -363,7 +363,7 @@ def test_panel_follows_app_theme(client):
     assert 'data-theme="dark"' in client.get("/settings").text
     client.post("/settings/theme", data={"theme": "system"})           # 없는 값은 밝게
     assert client.get("/ext/hello", headers=H).json()["theme"] == "light"
-    assert "prefers-color-scheme" not in (Path(ext.__file__).parents[1] / "static" / "app.css").read_text()
+    assert "prefers-color-scheme" not in (Path(ext.__file__).parents[1] / "static" / "app.css").read_text(encoding="utf-8")
 
 
 def test_print_page_is_always_light(client):
@@ -371,11 +371,11 @@ def test_print_page_is_always_light(client):
     client.post("/settings/theme", data={"theme": "dark"})
     assert 'data-theme="dark"' in client.get("/settings").text
     assert 'data-theme="light"' in client.get("/settings?print=1").text
-    js = (Path(ext.__file__).parents[1] / "static" / "app.js").read_text()
+    js = (Path(ext.__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
     assert "beforeprint" in js and "afterprint" in js
     # 「PDF로 저장」은 보던 화면을 밝게 바꾸지 않게 보이지 않는 창(iframe)에 인쇄 화면을 열어 찍는다
     assert "data-printframe" in js
-    tpl = (Path(ext.__file__).parents[1] / "templates" / "_company_report.html").read_text()
+    tpl = (Path(ext.__file__).parents[1] / "templates" / "_company_report.html").read_text(encoding="utf-8")
     assert "print=1" in tpl and "data-printframe" in tpl
 
 
