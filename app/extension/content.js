@@ -82,7 +82,8 @@ S.scan = (base) => {
     // 목록 칸의 첫 보기가 안내(「장애정도」「계급을 선택하세요.」)면 그게 이름
     if (el.tagName === "SELECT" && el.options.length && !el.options[0].value && lab(el.options[0].text)) {
       const o = lab(txt(el.options[0].text).replace(/\s*[을를]?\s*(선택|입력)\s*(하세요|해\s*주세요|하십시오)?[.\s]*$/, ""));
-      if (o) return o;
+      // 「년」「월」「일」 같은 날짜 조각 안내는 칸 이름이 아니다(이름은 앞 칸의 「생년월일」)
+      if (o && !/^(년|연|월|일|연도|년도|yyyy|mm|dd)$/i.test(o)) return o;
     }
     const cell = el.closest("td,th");
     const g = grid(el);

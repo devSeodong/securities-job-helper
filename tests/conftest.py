@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -45,7 +47,13 @@ def _no_real_ai(monkeypatch):
 
     def none(conn, purpose):
         raise LLMError("테스트에선 진짜 AI 를 부르지 않아요")
-    monkeypatch.setattr(client, "real_pick_provider", client.pick_provider, raising=False)   # 고르는 규칙만 시험할 때
-    monkeypatch.setattr(client, "pick_provider", none)
-    monkeypatch.setattr(client, "real_web_provider", client.web_provider, raising=False)
-    monkeypatch.setattr(client, "web_provider", lambda conn: none(conn, "web"))
+    real = {"pick_provider": client.pick_provider, "web_provider": client.web_provider}
+    fake = {"pick_provider": none, "web_provider": lambda conn: none(conn, "web")}
+    monkeypatch.setattr(client, "real_pick_provider", real["pick_provider"], raising=False)   # 고르는 규칙만 시험할 때
+    monkeypatch.setattr(client, "real_web_provider", real["web_provider"], raising=False)
+    # `from ...client import pick_provider` 로 이름을 가져간 모듈(양식 짝 맞추기·초안 …)은 client 만 바꿔선 막히지 않아서,
+    # 진짜 CLI 가 깔린 PC(윈도우 개발 PC)에서 테스트가 진짜 AI 를 불렀다. 진짜 함수를 쥔 앱 모듈을 모두 바꾼다
+    for mod in [m for name, m in list(sys.modules.items()) if name == "app" or name.startswith("app.")]:
+        for attr, fn in real.items():
+            if getattr(mod, attr, None) is fn:
+                monkeypatch.setattr(mod, attr, fake[attr])
