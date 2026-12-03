@@ -33,9 +33,6 @@ button { font: inherit; letter-spacing: inherit; cursor: pointer; }
 
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--g600); }
 select { padding: 9px 10px; border: 1px solid var(--line2); border-radius: 6px; font: inherit; background: var(--paper); color: var(--ink); }
-/* 「어디에 넣을까요?」 공고 찾기: 밑줄 하나짜리 찾기 칸(앱 목록 찾기와 같은 모양) */
-.field input[type=search] { padding: 6px 2px; border: 0; border-bottom: 1px solid var(--line2); border-radius: 0; font: inherit; background: transparent; color: var(--ink); }
-.field input[type=search]:focus { outline: none; border-bottom-color: var(--blue); }
 select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 
 .btn { width: 100%; border: 1px solid transparent; padding: 10px 12px; border-radius: 6px; font-weight: 700; }
@@ -78,3 +75,37 @@ select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 .step.is-done { opacity: .5; }
 .step.is-done .step__label::before { content: "✓ "; color: var(--blue); }
 .end { padding: 12px 0; border-top: 1px solid var(--ink); font-weight: 700; }
+
+/* 도는 동안: 버튼 안 작은 고리 + 「…하는 중 · N초」 */
+.btn.is-busy { display: flex; align-items: center; justify-content: center; gap: 8px; cursor: progress; }
+.btn.is-busy:disabled { opacity: .8; }
+.spin { flex: none; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sjh-spin .7s linear infinite; }
+@keyframes sjh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } }
+
+/* 공고 저장: 무엇을 할지 두 갈래 고르기(표 줄처럼, 고른 줄은 왼쪽 잉크 선) */
+.modes { display: flex; flex-direction: column; margin: 0 0 14px; border-top: 1px solid var(--ink); }
+.mode { display: grid; grid-template-columns: 18px 1fr; column-gap: 8px; padding: 10px 8px 11px 10px; border-bottom: 1px solid var(--line); border-left: 2px solid transparent; cursor: pointer; }
+.mode input { grid-row: span 2; margin: 3px 0 0; accent-color: var(--ink); }
+.mode b { font-size: 14px; }
+.mode small { color: var(--g600); font-size: 12px; }
+.mode:hover { background: var(--soft); }
+.mode.is-on { border-left-color: var(--ink); background: var(--soft); }
+
+/* 문항을 붙일 공고: 찾기 칸과 목록이 한 상자 */
+.picker { margin: 0 0 12px; border: 1px solid var(--line2); border-radius: 6px; background: var(--paper); overflow: hidden; }
+.picker__head { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--g600); }
+.picker__head b { color: var(--blue); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker__head b.is-none { color: var(--orange-ink); font-weight: 400; }
+.picker input[type=search] { width: 100%; padding: 9px 10px 9px 30px; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 13px; color: var(--ink); background: var(--paper) no-repeat 10px 50% / 13px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238a8d93' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 4 4'/%3E%3C/svg%3E"); }
+.picker input[type=search]:focus { outline: none; background-color: var(--soft); }
+.picker__list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
+.pick { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px 8px 30px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; position: relative; }
+.pick:last-child { border-bottom: 0; }
+.pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick small { flex: none; color: var(--g500); font-size: 11px; }
+.pick:hover, .pick:focus { background: var(--soft); outline: none; }
+.pick.is-on { background: var(--blue-weak); color: var(--blue); font-weight: 700; }
+.pick.is-on::before { content: "✓"; position: absolute; left: 11px; }
+.pick.is-empty { color: var(--g500); cursor: default; padding-left: 10px; }
+.pick.is-empty:hover { background: none; }
