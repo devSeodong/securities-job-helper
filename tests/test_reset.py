@@ -72,3 +72,10 @@ def test_reset_waits_while_ledger_runs(client, tmp_path):
     assert "도는 중이라" in r.text
     assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] > 0
     assert client.post("/settings/reset/what").status_code == 404
+
+
+def test_settings_shows_backup_folder(client, paths):
+    html = client.get("/settings").text
+    assert str(paths.backups_dir) in html
+    assert 'action="/settings/open/backups"' in html
+    # 노션 카드는 노션에 로그인했을 때만 보여서 여기선 안 봄

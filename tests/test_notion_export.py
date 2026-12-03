@@ -438,3 +438,11 @@ def test_shared_pages_reads_every_page_not_just_first_50():
     pages = notion.shared_pages("t", transport=httpx.MockTransport(handler))
     assert len(pages) == 230 and len(calls) == 3 and calls[0]["page_size"] == 100
     assert pages[0]["title"] == "페이지 000"
+
+
+def test_under_finds_every_descendant_of_chosen_pages():
+    from app.services.notion.export import under
+    pages = [{"id": "a-1", "parent": None}, {"id": "b-2", "parent": "a-1"}, {"id": "c-3", "parent": "b2"},
+             {"id": "d-4", "parent": None}, {"id": "e-5", "parent": "d4"}]
+    assert under(pages, {"a1"}) == {"b2", "c3"}
+    assert under(pages, set()) == set()

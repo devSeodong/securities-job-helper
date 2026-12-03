@@ -43,6 +43,9 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+MIGRATION_KEEP = 3
+
+
 def migrate(conn: sqlite3.Connection, paths: Paths | None = None) -> int:
     """대기 중인 마이그레이션을 적용하고 현재 스키마 버전을 돌려준다."""
     current = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -52,9 +55,15 @@ def migrate(conn: sqlite3.Connection, paths: Paths | None = None) -> int:
 
     if current > 0 and paths is not None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = paths.backups_dir / f"app-v{current}-{stamp}.db"
+        auto = paths.backups_dir / "자동"   # 직접 만든 백업(백업_*.zip)과 섞이지 않게
+        auto.mkdir(parents=True, exist_ok=True)
+        backup = auto / f"app-v{current}-{stamp}.db"
         conn.execute("PRAGMA wal_checkpoint(FULL)")
         shutil.copy2(paths.db_path, backup)
+        # 앱을 새 버전으로 켤 때마다 DB 사본이 하나씩 쌓여서(30MB 안팎) 최근 MIGRATION_KEEP 개만 남긴다
+        olds = sorted(auto.glob("app-v*.db"), key=lambda f: f.stem.split("-", 2)[-1])   # 이름 끝 날짜·시각 순
+        for f in olds[:-MIGRATION_KEEP]:
+            f.unlink(missing_ok=True)
 
     for number, path in pending:
         sql = path.read_text(encoding="utf-8")

@@ -104,8 +104,8 @@
     <a class="btn btn--weak" href="/materials#folder">바꾸기</a>
   </div>
   <div class="setrow">
-    <span class="setrow__text"><strong>백업</strong><span class="muted small">{% if last_backup %}마지막 백업 {{ last_backup.month }}월 {{ last_backup.day }}일 {{ "오전" if last_backup.hour < 12 else "오후" }} {{ (last_backup.hour - 1) % 12 + 1 }}:{{ "%02d"|format(last_backup.minute) }}{% else %}아직 백업한 적 없어요{% endif %} · 최근 10개만 남겨요</span></span>
-    <form method="post" action="/settings/backup"><button class="btn btn--weak">지금 백업</button></form>
+    <span class="setrow__text"><strong>백업 {{ tip("「지금 백업」과 「다시 시작하기」 전에 만드는 백업_날짜.zip 이 이 폴더에 쌓여요. 최근 10개만 남겨요. 안의 「자동」 폴더는 앱을 새 버전으로 켤 때 만드는 안전용 사본이고 최근 3개만 남겨요.") }}</strong><span class="muted small wrap">{{ paths.backups }}</span><span class="muted small">{% if last_backup %}마지막 백업 {{ last_backup.month }}월 {{ last_backup.day }}일 {{ "오전" if last_backup.hour < 12 else "오후" }} {{ (last_backup.hour - 1) % 12 + 1 }}:{{ "%02d"|format(last_backup.minute) }}{% else %}아직 백업한 적 없어요{% endif %} · 최근 10개만 남겨요</span></span>
+    <span class="setrow__btns"><form method="post" action="/settings/open/backups"><button class="btn btn--weak">열기</button></form><form method="post" action="/settings/backup"><button class="btn btn--weak">지금 백업</button></form></span>
   </div>
 </section>
 
@@ -192,33 +192,33 @@
 </section>
 {% if notion.logged_in %}
 <section class="card" id="notion-read">
-  <div class="card__head"><h2 class="card__title">노션에서 읽어 오기 {{ tip("고른 페이지와 그 하위 페이지·표의 줄을 취업 폴더 노션/ 에 .md 로 옮겨요. 노션에 올린 사진·PDF 도 받아서 그 페이지 옆에 둬요. 그다음은 다른 자료처럼 장부 정리가 읽어요. 앱이 볼 수 있는 건 노션 로그인 때 허용했거나 페이지 「…」 › 「연결」에 앱을 더한 페이지뿐이에요. 경험 장부를 올리는 페이지는 읽지 않아요.") }}</h2></div>
-  {% if notion.read.pages %}
-  <ul class="attach__list">
-    {% for p in notion.read.pages %}<li class="attach__item"><span class="attach__name">{{ p.title or p.id }}</span>
-      <form method="post" action="/settings/notion/read/remove"><input type="hidden" name="page_id" value="{{ p.id }}"><button class="attach__x" type="submit">빼기</button></form></li>{% endfor %}
-  </ul>
-  <div class="actions">
-    <form method="post" action="/settings/notion/read/run"><button class="btn btn--primary" type="submit">지금 가져오기</button></form>
-    {% if notion.read.last %}<span class="muted">마지막으로 가져옴 {{ notion.read.last|when }}</span>{% endif %}
-  </div>
-  {% else %}
-  <p class="muted">아직 고른 페이지가 없어요. 취업 준비 자료가 있는 노션 페이지를 골라 주세요.</p>
-  {% endif %}
-  <form method="post" action="/settings/notion/read/add" class="linkin">
+  <div class="card__head"><h2 class="card__title">노션에서 읽어 오기 {{ tip("고른 페이지와 그 하위 페이지·표의 줄을 취업 폴더 노션/ 에 .md 로 옮겨요. 노션에 올린 사진·PDF 도 받아서 그 페이지 옆에 둬요. 그다음은 다른 자료처럼 장부 정리가 읽어요. 경험 장부를 올리는 페이지는 읽지 않아요.") }}</h2></div>
+  <h3 class="subhead nread__step">1. 읽을 페이지 고르기</h3>
+  <form method="post" action="/settings/notion/read/add" class="nread__add">
     {% if notion.read.choices %}
     <select class="input select" name="page" onchange="this.form.title.value = this.options[this.selectedIndex].text">
-      <option value="">앱이 볼 수 있는 페이지에서 고르기</option>
+      <option value="" selected>앱이 볼 수 있는 페이지에서 고르기</option>
       {% for pg in notion.read.choices %}<option value="{{ pg.id }}">{{ pg.title }}</option>{% endfor %}
     </select>
-    <input class="input" type="url" name="url" placeholder="또는 노션 페이지 주소 붙여 넣기">
-    {% else %}
-    <input class="input" type="url" name="page" placeholder="노션 페이지 주소 붙여 넣기">
     {% endif %}
+    <input class="input" type="url" name="url" placeholder="{{ '또는 ' if notion.read.choices }}노션 페이지 주소 붙여 넣기">
     <input type="hidden" name="title" value="">
     <button class="btn btn--weak" type="submit">더하기</button>
   </form>
-  {% if notion.oauth_ready %}<p class="muted">노션은 로그인할 때 허용한 페이지(와 그 하위 페이지)만 앱에 보여 줘요. 목록에 없는 페이지는 노션에서 그 페이지 「…」 › 「연결」에 앱을 더하거나 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용해 주세요.</p>{% endif %}
+  <p class="muted small">노션은 로그인할 때 허용한 페이지와 그 하위만 앱에 보여 줘요. 목록에 없으면 노션에서 그 페이지 오른쪽 위 ••• → 연결 → 이 앱 추가{% if notion.oauth_ready %}, 또는 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용{% endif %}해 주세요. 이미 고른 페이지의 하위 페이지는 목록에서 빼요.</p>
+  <h3 class="subhead nread__step">2. 고른 페이지{% if notion.read.pages %} {{ notion.read.pages|length }}개{% endif %}</h3>
+  {% if notion.read.pages %}
+  <table class="ltable nread__list"><tbody>
+    {% for p in notion.read.pages %}<tr><td>{{ p.title or p.id }} <span class="muted small">· 하위 페이지까지</span></td>
+      <td class="nread__x"><form method="post" action="/settings/notion/read/remove"><input type="hidden" name="page_id" value="{{ p.id }}"><button class="btn btn--ghost btn--sm" type="submit">빼기</button></form></td></tr>{% endfor %}
+  </tbody></table>
+  <div class="actions nread__run">
+    <form method="post" action="/settings/notion/read/run"><button class="btn btn--primary" type="submit">지금 가져오기</button></form>
+    <span class="muted small">{% if notion.read.last %}마지막으로 가져옴 {{ notion.read.last|when }} · {% endif %}취업 폴더 노션/ 에 넣어요</span>
+  </div>
+  {% else %}
+  <p class="muted small">아직 고른 페이지가 없어요. 위에서 취업 준비 자료가 있는 노션 페이지를 골라 주세요.</p>
+  {% endif %}
 </section>
 {% endif %}
 <section class="card" id="reset">

@@ -412,8 +412,24 @@ def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> li
             continue  # 우리가 만든 「경험 장부」 페이지는 부모 후보에서 뺀다
         if r.get("parent", {}).get("type") == "database_id":
             continue  # 표의 한 줄(경험 카드 페이지)도 뺀다
-        pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url")})
+        pages.append({"id": r["id"], "title": title or "제목 없음", "url": r.get("url"),
+                      "parent": (r.get("parent") or {}).get("page_id")})
     return sorted(pages, key=lambda p: p["title"])
+
+
+def under(pages: list[dict], roots: set[str]) -> set[str]:
+    """roots(하이픈 뺀 id) 아래에 있는 페이지 id 들. 고른 페이지의 하위는 그 페이지를 읽을 때 같이 읽혀서 목록에서 뺀다."""
+    parent = {p["id"].replace("-", ""): (p.get("parent") or "").replace("-", "") for p in pages}
+    out = set()
+    for pid in parent:
+        seen, cur = set(), parent[pid]
+        while cur and cur not in seen:
+            if cur in roots:
+                out.add(pid)
+                break
+            seen.add(cur)
+            cur = parent.get(cur, "")
+    return out
 
 
 @dataclass
