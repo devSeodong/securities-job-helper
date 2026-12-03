@@ -743,6 +743,146 @@ def toggle_star(conn: sqlite3.Connection, item_id: int) -> bool:
     return on
 
 
+# ---------------------------------------------------------------- 합치기
+# 같은 것을 이름이 다른 줄·다른 묶음에 나눠 적은 것(「SQLD」·「SQL개발자」, 「공모전 수상」·「수상」)을 한 줄로 모은다.
+# 하나를 고르지 않는다: 빈 칸은 채우고, 설명 칸은 다른 내용을 이어 붙이고, 맞는 칸이 없는 값도 설명 칸에 남긴다.
+# 남는 줄은 「고침(user)」, 합쳐진 줄은 숨김이라 다시 정리해도 살아나지 않는다.
+NOT_SAME = "resume.not_same"   # 「다른 거예요」 한 짝(줄 열쇠 둘)
+_KEEP_ONE = re.compile(r"일$|일자$|기간|연도|년도|번호|점수|등급|학점|구분|여부|^수준$|^숙련도$")
+
+
+def _note_col(sec: str) -> str | None:
+    """맞는 칸이 없는 값을 남길 설명 칸."""
+    return next((c for c in cols(sec) if re.search(r"내용$|^설명$|^비고$|^상세|^활동$|^담당업무$", c)), None)
+
+
+def _row(conn: sqlite3.Connection, item_id: int):
+    r = conn.execute("SELECT id, section, data_json, source, exp_id, star FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    if r is None or r["section"] not in SECTIONS:
+        raise KeyError(item_id)
+    return r, {c: "" for c in cols(r["section"])} | json.loads(r["data_json"] or "{}")
+
+
+def mergeable(a: str, b: str) -> bool:
+    """두 묶음의 줄을 합칠 수 있나: 같은 묶음이거나 같은 풀(pool_of)."""
+    return a == b or b in pool_of(a) or a in pool_of(b)
+
+
+def merge_items(conn: sqlite3.Connection, keep_id: int, other_ids: list[int]) -> int:
+    """other 줄들을 keep 줄로 모은다. 합친 줄 수를 돌려준다."""
+    keep, data = _row(conn, keep_id)
+    sec, exp, star, n = keep["section"], keep["exp_id"], bool(keep["star"]), 0
+    note = _note_col(sec)
+    name = _name_col(sec)
+    for oid in other_ids:
+        if oid == keep_id:
+            continue
+        other, od = _row(conn, oid)
+        if not mergeable(sec, other["section"]) or other["source"] == "hidden":
+            continue
+        ren = {c: c for c in cols(sec)} if other["section"] == sec else col_map(other["section"], sec)
+        for c, v in od.items():
+            v = str(v or "").strip()
+            if not v:
+                continue
+            to = ren.get(c)
+            if to and not data.get(to):
+                data[to] = v
+            elif to and norm(v) not in norm(data[to]) and to != name and not _KEEP_ONE.search(to):
+                data[to] = f"{data[to]} / {v}"[:500]   # 설명 칸: 둘 다 남긴다
+            elif not to and note and norm(v) not in norm(data.get(note) or ""):
+                data[note] = (f"{data[note]} / " if data.get(note) else "") + f"{c}: {v}"
+                data[note] = data[note][:500]
+        exp = exp or other["exp_id"]
+        star = star or bool(other["star"])
+        conn.execute("UPDATE resume_items SET source = 'hidden', updated_at = datetime('now') WHERE id = ?", (oid,))
+        n += 1
+    if n:
+        conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', exp_id = ?, star = ?, updated_at = datetime('now') "
+                     "WHERE id = ?", (json.dumps(_clean(sec, data), ensure_ascii=False), exp, int(star), keep_id))
+    conn.commit()
+    return n
+
+
+def _pair_key(conn: sqlite3.Connection, a: dict, b: dict) -> str:
+    ka, kb = f"{a['_sec']}|{_key(a['_sec'], a)}", f"{b['_sec']}|{_key(b['_sec'], b)}"
+    return " ~ ".join(sorted((ka, kb)))
+
+
+def not_same(conn: sqlite3.Connection, a_id: int, b_id: int) -> None:
+    """「다른 거예요」: 이 두 줄은 다시 같은 것일 수 있다고 묻지 않는다(다시 정리해 줄 id 가 바뀌어도 열쇠로 기억)."""
+    (ra, da), (rb, db) = _row(conn, a_id), _row(conn, b_id)
+    keys = set(get_setting(conn, NOT_SAME) or [])
+    keys.add(_pair_key(conn, da | {"_sec": ra["section"]}, db | {"_sec": rb["section"]}))
+    set_setting(conn, NOT_SAME, sorted(keys))
+    conn.commit()
+
+
+def _span(sec: str, row: dict) -> tuple[str, str]:
+    """줄의 기간(YYYY-MM). 시작·끝 칸, 없으면 「기간」 칸, 그것도 없으면 날짜 칸 하나."""
+    s = next((row[c] for c in cols(sec) if c in START_COLS and row.get(c)), "")
+    e = next((row[c] for c in cols(sec) if c in END_COLS and row.get(c)), "")
+    if not s and (p := next((row[c] for c in cols(sec) if "기간" in c and row.get(c)), "")):
+        s, e = _split_period(p)
+    if not s:
+        s = next((row[c] for c in cols(sec) if re.search(r"일$|일자$", c) and row.get(c)), "")
+    s, e = _split_period(s)[0] or s[:7], (_split_period(e)[0] or e[:7]) if e else ""
+    return s, e or s
+
+
+def _overlap(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    return bool(a[0] and b[0]) and a[0] <= b[1] and b[0] <= a[1]
+
+
+_ORG = re.compile(r"기관|회사명|근무처|발주처|주최|주관|학교명|단체명|소속")
+
+
+def _orgs(sec: str, row: dict) -> set[str]:
+    return {norm(row[c]) for c in cols(sec) if _ORG.search(c) and row.get(c) and len(norm(row[c])) >= 2}
+
+
+def candidates(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    """같은 것일 수 있는 두 줄(같은 묶음이나 같은 풀). 근거: 다른 이름이 같음·같은 경험 카드·같은 기관 + 기간 겹침이나
+    이름 낱말 겹침·기간 겹침 + 이름 낱말 둘 이상 겹침. 「다른 거예요」 한 짝은 빼고, AI 를 부르지 않는다."""
+    all_items = items(conn)
+    rows = [x | {"_sec": s} for s, xs in all_items.items() for x in xs if x["_source"] != "hidden"]
+    no = set(get_setting(conn, NOT_SAME) or [])
+    for x in rows:   # 줄마다 한 번만 센다(짝은 줄 수의 제곱이라)
+        sx = x["_sec"]
+        x["_nm"] = str(x.get(_name_col(sx) or "") or _key(sx, x).split(":", 1)[1])
+        x["_al"], x["_wd"] = _aliases(x["_nm"]) | {norm(x["_nm"])}, _words(x["_nm"])
+        x["_sp"], x["_og"] = _span(sx, x), _orgs(sx, x)
+    ok = {}
+    out = []
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            sa, sb = a["_sec"], b["_sec"]
+            if (sa, sb) not in ok:
+                ok[sa, sb] = mergeable(sa, sb)
+            na, nb = a["_nm"], b["_nm"]
+            if not ok[sa, sb] or not (na and nb):
+                continue
+            wa, wb = a["_wd"], b["_wd"]
+            span = _overlap(a["_sp"], b["_sp"])
+            org = bool(a["_og"] & b["_og"])
+            if a["_al"] & b["_al"] - {""}:
+                why = "이름이 같아요"
+            elif a["_exp"] and a["_exp"] == b["_exp"] and sa != sb:
+                why = "같은 경험에서 왔어요"
+            elif org and (span or wa & wb):
+                why = "기관이 같고 " + ("기간이 겹쳐요" if span else "이름이 비슷해요")
+            elif span and len(wa & wb) >= 2:
+                why = "기간이 겹치고 이름이 비슷해요"
+            else:
+                continue
+            if _pair_key(conn, a, b) in no:
+                continue
+            out.append({"a": {"id": a["_id"], "sec": sa, "name": na}, "b": {"id": b["_id"], "sec": sb, "name": nb}, "why": why})
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def value(all_items: dict[str, list[dict]], key: str) -> str | None:
     sec, n, col = _split_key(key)
     rows = rows_of(all_items, sec)
@@ -1033,6 +1173,10 @@ def view(conn: sqlite3.Connection) -> list[dict]:
         out.append({"title": g, "how": how, "filled": [s for s in secs if s["rows"]],
                     "empty": [s for s in secs if not s["rows"]],
                     "lines": sum(len(s["rows"]) for s in secs)})
+    by_sec = {s["key"]: s for g in out for s in g["filled"]}
+    for key, s in by_sec.items():   # 「다른 줄과 합치기」에서 고를 수 있는 줄: 같은 묶음·같은 풀
+        s["peers"] = [{"id": x["id"], "label": f"{o} · " + (" / ".join(x["main"]) or "빈 줄")}
+                      for o, t in by_sec.items() if mergeable(key, o) for x in t["rows"]][:200]
     return out
 
 

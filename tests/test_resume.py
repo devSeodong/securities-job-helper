@@ -549,3 +549,58 @@ def test_value_typed_on_a_merged_row_goes_into_every_member(db):
     assert db.execute("SELECT COUNT(*) FROM resume_items").fetchone()[0] == before
     get = lambda i: json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (i,)).fetchone()[0])
     assert get(a)["수상등급"] == "대상" and get(b)["등급"] == "대상"
+
+
+def test_merge_gathers_everything_and_keeps_the_merged_row_hidden(db):
+    """줄 합치기: 하나를 고르지 않는다. 빈 칸은 채우고 설명은 이어 붙이고, 맞는 칸 없는 값은 설명 칸에 남긴다.
+    합쳐진 줄은 숨겨서 다시 정리해도 살아나지 않고, 경험·⭐ 은 남는 줄이 이어받는다."""
+    exp = db.execute("INSERT INTO experiences(title) VALUES ('가나 해커톤')").lastrowid
+    a = _put(db, "수상", {"상훈명": "가나 해커톤 대상", "수상일": "2024-05", "내용": "데이터 분석 맡음"})
+    b = _put(db, "해커톤 수상", {"대회명": "가나 해커톤 대상", "주최기관": "가나재단", "기여내용": "모델 설계"}, exp=exp)
+    db.execute("UPDATE resume_items SET star = 1 WHERE id = ?", (b,))
+    db.commit()
+    assert resume.merge_items(db, a, [b]) == 1
+    r = db.execute("SELECT data_json, source, exp_id, star FROM resume_items WHERE id = ?", (a,)).fetchone()
+    d = json.loads(r["data_json"])
+    assert d["수여기관"] == "가나재단" and d["수상일"] == "2024-05"
+    assert "데이터 분석 맡음" in d["내용"] and "모델 설계" in d["내용"]
+    assert r["source"] == "user" and r["exp_id"] == exp and r["star"] == 1
+    assert db.execute("SELECT source FROM resume_items WHERE id = ?", (b,)).fetchone()[0] == "hidden"
+    assert [x["상훈명"] for x in resume.rows_of(resume.items(db), "수상")] == ["가나 해커톤 대상"]
+
+
+def test_merge_refuses_rows_of_different_kinds(db):
+    a = _put(db, "수상", {"상훈명": "가나 대상"})
+    b = _put(db, "인턴경력", {"회사명": "가나증권"})
+    db.commit()
+    assert resume.merge_items(db, a, [b]) == 0
+    assert db.execute("SELECT source FROM resume_items WHERE id = ?", (b,)).fetchone()[0] == "ai"
+
+
+def test_same_thing_candidates_and_not_same_is_remembered(db):
+    """같은 것일 수 있는 줄: 다른 이름이 같음, 같은 기관 + 기간 겹침. 「다른 거예요」 한 짝은 다시 안 묻는다. 다른 종류끼리는 묻지 않는다."""
+    _put(db, "자격증", {"자격증명": "SQLD", "취득일": "2023-06"})
+    _put(db, "국가공인민간자격", {"자격명": "데이터 개발자 (SQLD)", "발급기관": "한국데이터산업진흥원"})
+    c = _put(db, "인턴경력", {"회사명": "가나증권", "시작일": "2024-01", "종료일": "2024-02", "담당업무": "리서치"})
+    d = _put(db, "아르바이트", {"근무처": "가나증권", "시작일": "2024-02", "종료일": "2024-03"})
+    _put(db, "봉사활동", {"활동명": "가나증권 봉사", "기관명": "가나증권", "시작일": "2024-01", "종료일": "2024-02"})
+    db.commit()
+    got = resume.candidates(db)
+    pairs = [{x["a"]["sec"], x["b"]["sec"]} for x in got]
+    assert {"자격증", "국가공인민간자격"} in pairs
+    assert {"인턴경력", "아르바이트"} in pairs
+    assert not any("봉사활동" in p and "인턴경력" in p for p in pairs)
+    resume.not_same(db, c, d)
+    assert {"인턴경력", "아르바이트"} not in [{x["a"]["sec"], x["b"]["sec"]} for x in resume.candidates(db)]
+
+
+def test_resume_page_offers_merge(client):
+    db = client.app.state.db
+    a = _put(db, "자격증", {"자격증명": "SQLD"})
+    b = _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원"})
+    db.commit()
+    html = client.get("/resume").text
+    assert "같은 것일 수 있는 줄" in html and "이 줄로 합치기" in html
+    r = client.post("/resume/merge", data={"keep": a, "other": b}, follow_redirects=False)
+    assert r.status_code == 303
+    assert json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (a,)).fetchone()[0])["발급기관"] == "한국데이터산업진흥원"

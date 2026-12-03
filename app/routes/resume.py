@@ -34,7 +34,7 @@ def resume_page(request: Request):
         "total": sum(len(g["filled"]) + len(g["empty"]) for g in groups),
         "cov": resume.coverage(conn), "stale": resume.stale(conn), "sided": ledger_items.one_sided(conn),
         "answers": left, "paras": resume.paragraphs(conn),
-        "built": resume.built(conn),
+        "built": resume.built(conn), "twins": resume.candidates(conn),
     })
 
 
@@ -96,3 +96,29 @@ def star(request: Request, item_id: int):
     if request.headers.get("X-SJH-Fetch"):   # 화면이 그 자리에서 바꾼다(다시 읽지 않음)
         return JSONResponse({"star": on})
     return RedirectResponse(f"/resume#item-{item_id}", status_code=303)
+
+
+@router.post("/resume/merge")
+async def merge(request: Request):
+    """줄 합치기: 고른 줄들을 남길 줄 하나로 모은다(빈 칸 채우고 설명은 이어 붙임, 합쳐진 줄은 숨김)."""
+    form = await request.form()
+    try:
+        keep = int(form.get("keep") or 0)
+        others = [int(x) for x in form.getlist("other") if str(x).isdigit()]
+        n = resume.merge_items(request.app.state.db, keep, others)
+    except (KeyError, ValueError):
+        n = 0
+    request.app.state.flash = (f"{n + 1}줄을 한 줄로 합쳤어요. 지원서 채울 때 모은 값을 같이 써요." if n
+                               else "합칠 줄이 없어요. 같은 종류의 줄끼리만 합칠 수 있어요.")
+    return RedirectResponse(f"/resume#item-{keep}" if n else "/resume", status_code=303)
+
+
+@router.post("/resume/not-same")
+async def not_same(request: Request):
+    """「다른 거예요」: 이 두 줄은 다시 묻지 않는다."""
+    form = await request.form()
+    try:
+        resume.not_same(request.app.state.db, int(form.get("a") or 0), int(form.get("b") or 0))
+    except (KeyError, ValueError):
+        pass
+    return RedirectResponse("/resume#twins", status_code=303)
