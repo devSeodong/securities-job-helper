@@ -211,13 +211,14 @@
       <option value="">앱이 볼 수 있는 페이지에서 고르기</option>
       {% for pg in notion.read.choices %}<option value="{{ pg.id }}">{{ pg.title }}</option>{% endfor %}
     </select>
+    <input class="input" type="url" name="url" placeholder="또는 노션 페이지 주소 붙여 넣기">
     {% else %}
     <input class="input" type="url" name="page" placeholder="노션 페이지 주소 붙여 넣기">
     {% endif %}
     <input type="hidden" name="title" value="">
     <button class="btn btn--weak" type="submit">더하기</button>
   </form>
-  {% if notion.oauth_ready %}<p class="muted">목록에 없는 페이지는 노션에서 그 페이지 「…」 › 「연결」에 앱을 더하거나 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용해 주세요.</p>{% endif %}
+  {% if notion.oauth_ready %}<p class="muted">노션은 로그인할 때 허용한 페이지(와 그 하위 페이지)만 앱에 보여 줘요. 목록에 없는 페이지는 노션에서 그 페이지 「…」 › 「연결」에 앱을 더하거나 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용해 주세요.</p>{% endif %}
 </section>
 {% endif %}
 <section class="card" id="reset">

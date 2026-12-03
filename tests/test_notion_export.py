@@ -419,3 +419,22 @@ def test_login_blocked_when_preferred_port_busy(paths, monkeypatch):
     with TestClient(create_app(paths, watch=False), base_url="http://127.0.0.1:47615") as c:
         r = c.get("/settings/notion/login", follow_redirects=False)
         assert r.status_code == 303 and "redirect_uri=http%3A%2F%2Flocalhost%3A47615" in r.headers["location"]
+
+
+def test_shared_pages_reads_every_page_not_just_first_50():
+    """허용한 페이지가 많으면 검색 결과가 여러 쪽으로 온다. 끝까지 읽고 이름 순으로 준다."""
+    calls = []
+
+    def handler(req):
+        import json as _j
+        body = _j.loads(req.content)
+        calls.append(body)
+        start = int(body.get("start_cursor") or 0)
+        res = [{"id": f"p{i}", "url": "u", "parent": {"type": "workspace"},
+                "properties": {"title": {"type": "title", "title": [{"plain_text": f"페이지 {i:03d}"}]}}}
+               for i in range(start, min(start + 100, 230))]
+        more = start + 100 < 230
+        return httpx.Response(200, json={"results": res, "has_more": more, "next_cursor": str(start + 100) if more else None})
+    pages = notion.shared_pages("t", transport=httpx.MockTransport(handler))
+    assert len(pages) == 230 and len(calls) == 3 and calls[0]["page_size"] == 100
+    assert pages[0]["title"] == "페이지 000"

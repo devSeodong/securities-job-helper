@@ -384,10 +384,15 @@ def _notion_token(request: Request) -> str | None:
 
 
 @router.post("/settings/notion/read/add")
-def notion_read_add(request: Request, page: str = Form(""), title: str = Form("")):
+def notion_read_add(request: Request, page: str = Form(""), title: str = Form(""), url: str = Form("")):
+    """목록에서 고르거나 주소를 붙여 넣는다(둘 다 있으면 주소가 먼저)."""
     from app.services.notion import read as nread
     if not _notion_token(request):
         return _flash(request, "노션에 먼저 로그인해 주세요.")
+    if url.strip():
+        page, title = url.strip(), ""
+    if not page.strip():
+        return _flash(request, "목록에서 페이지를 고르거나 노션 페이지 주소를 붙여 넣어 주세요.")
     try:
         p = nread.add_page(request.app.state.db, page, title)
     except notion.NotionError as e:

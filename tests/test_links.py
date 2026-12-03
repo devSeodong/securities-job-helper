@@ -242,6 +242,9 @@ def test_notion_read_settings_flow(client, tmp_path, monkeypatch):
         {"id": _id(ROOT), "title": "취뽀 본부", "url": ""}, {"id": _id(LEDGER), "title": "경험 장부", "url": ""}])
     r = client.get("/settings")
     assert "노션에서 읽어 오기" in r.text and f'value="{_id(ROOT)}"' in r.text and f'value="{_id(LEDGER)}"' not in r.text
+    assert 'name="url"' in r.text                          # 목록이 있어도 주소 붙여 넣기 칸이 같이 있다
+    r = client.post("/settings/notion/read/add", data={"page": "", "url": ""}, follow_redirects=True)
+    assert "주소를 붙여 넣어 주세요" in r.text
     r = client.post("/settings/notion/read/add", data={"page": _id(ROOT), "title": "취뽀 본부"}, follow_redirects=True)
     assert "읽어 올 페이지에 넣었어요" in r.text and "지금 가져오기" in r.text
     folder = tmp_path / "취업"
