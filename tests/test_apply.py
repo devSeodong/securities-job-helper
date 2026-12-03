@@ -1086,3 +1086,92 @@ def test_hidden_copy_textarea_is_not_an_essay(tmp_path, page):
     fields = _open(page, tmp_path, html)
     got = [f.label for f in web.fields_from(fields) if f.kind == "essay"]
     assert got == ["지원 동기를 적어 주세요 (700자)"]
+
+
+ROWS5 = """<!doctype html><html><head><meta charset="utf-8"></head><body style="height:2000px">
+<table>
+ <tr><th>성명</th><td><input name="a1"></td></tr>
+ <tr><th>영문 성명</th><td><input name="a2"></td></tr>
+ <tr><th>학교명</th><td><input name="a3"></td></tr>
+ <tr><th>전공</th><td><input name="a4"></td></tr>
+ <tr><th>취득일</th><td><input name="a5"></td></tr>
+</table>%s</body></html>"""
+
+
+def _items(fields, vals):
+    by = {f["name"]: f for f in fields}
+    return [{"sjh": by[k]["sjh"], "value": v} for k, v in vals.items()]
+
+
+def test_fill_stops_the_moment_a_person_touches_the_page(page, tmp_path):
+    """앱이 채우는 동안 동생이 화면을 누르면(진짜 누름) 그 칸부터 멈추고 남은 칸은 「human」으로 돌려준다. 앱이 누르는 건 안 멈춤."""
+    fields = _open(page, tmp_path, ROWS5 % "")
+    items = _items(fields, {"a1": "가나다", "a2": "GANADA", "a3": "가나대학교", "a4": "경영학", "a5": "2020.02"})
+    page.evaluate("(items) => { window.__p = window.__sjh.fillSteps(items, true); }", items)
+    page.wait_for_timeout(500)
+    page.mouse.click(5, 1500)          # 사람 누름
+    res = page.evaluate("() => window.__p")
+    vals = list(res.values())
+    assert vals[0] == "ok" and "human" in vals, res
+    assert vals[-1] == "human"
+    assert page.eval_on_selector("[name=a5]", "e => e.value") == ""      # 멈춘 뒤 칸은 안 건드림
+    # 다시 부르면(「이어서 채우기」) 남은 칸부터 들어간다
+    rest = [it for it in items if res[it["sjh"]] == "human"]
+    res2 = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", rest)
+    assert set(res2.values()) == {"ok"}, res2
+
+
+def test_fill_does_not_type_under_an_open_modal(page, tmp_path):
+    """사이트가 띄운 창(모달)이 있으면 칸을 넣지 않고 「blocked」로 멈춘다. 창을 닫으면 이어서 넣는다."""
+    modal = """<div id="m" role="dialog" aria-modal="true" style="position:fixed;inset:20% 20%;background:#fff;border:1px solid #000;z-index:10">
+    <p>지원 전 꼭 읽어 주세요</p><button onclick="document.getElementById('m').remove()">닫기</button></div>"""
+    fields = _open(page, tmp_path, ROWS5 % modal)
+    items = _items(fields, {"a1": "가나다", "a2": "GANADA"})
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
+    assert set(res.values()) == {"blocked"}, res
+    assert page.eval_on_selector("[name=a1]", "e => e.value") == ""
+    page.click("text=닫기")
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
+    assert set(res.values()) == {"ok"}, res
+
+
+def test_field_covered_by_a_dim_layer_is_blocked(page, tmp_path):
+    """role 없는 덮개(화면 전체 반투명 층)가 칸을 가리면 그 칸 앞에서 멈춘다."""
+    dim = """<div class="dim" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50"></div>"""
+    fields = _open(page, tmp_path, ROWS5 % dim)
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _items(fields, {"a1": "가나다"}))
+    assert set(res.values()) == {"blocked"}, res
+
+
+def test_search_popup_opens_once_and_closes_when_nothing_matches(page, tmp_path):
+    """검색 창은 칸 하나에 한 번만 연다. 못 고르면 앱이 연 창을 닫아 다음 칸이 막히지 않고, 같은 칸을 또 열지 않는다."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<table><tr><th>학교명</th><td><input name="sch" readonly><button type="button" onclick="openPop()">학교검색</button></td></tr>
+<tr><th>전공</th><td><input name="maj"></td></tr></table>
+<div id="pop" class="popup" style="display:none;position:fixed;inset:10%;background:#fff;z-index:9">
+ <input id="q" type="text"><button type="button" onclick="find()">검색</button><ul id="res"></ul>
+ <button type="button" onclick="document.getElementById('pop').style.display='none'">닫기</button></div>
+<script>window.opened = 0;
+function openPop(){ window.opened++; document.getElementById('pop').style.display='block'; }
+function find(){ document.getElementById('res').innerHTML = '<li><a href="#">가나대학교 (서울)</a></li><li><a href="#">가나대학교 (부산)</a></li>'; }
+</script></body></html>"""
+    fields = _open(page, tmp_path, html)
+    items = _items(fields, {"sch": "가나대학교", "maj": "경영학"})
+    page.evaluate("() => { const b = document.querySelector('[name=sch]'); b.setAttribute('data-sjh-search', '1'); }")
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
+    by = {f["name"]: f["sjh"] for f in fields}
+    assert res[by["sch"]] == "many" and res[by["maj"]] == "ok", res
+    assert page.evaluate("() => document.getElementById('pop').style.display") == "none"   # 앱이 연 창은 닫음
+    page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items[:1])
+    assert page.evaluate("() => window.opened") == 1                                         # 같은 칸은 다시 안 염
+
+
+def test_date_is_retyped_in_the_shape_the_site_keeps(page, tmp_path):
+    """글자 틀이 「2020.02」를 지우는 화면이면 다른 모양(2020-02 …)으로 다시 넣고, 먹힌 모양을 요령으로 돌려준다."""
+    html = ROWS5 % """<script>document.querySelector('[name=a5]').addEventListener('change', e => {
+      if (!/^\\d{4}-\\d{2}$/.test(e.target.value)) setTimeout(() => { e.target.value = ''; }, 50); });</script>"""
+    fields = _open(page, tmp_path, html)
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _items(fields, {"a5": "2020.02"}))
+    assert set(res.values()) == {"ok"}, res
+    assert page.eval_on_selector("[name=a5]", "e => e.value") == "2020-02"
+    assert page.evaluate("() => window.__sjh.tips()") == {"date": "dash"}
