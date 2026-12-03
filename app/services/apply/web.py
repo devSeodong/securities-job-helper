@@ -664,27 +664,52 @@ def entry_steps(rows: list[dict]) -> dict | None:
     }
 
 
+LIMIT_RE = re.compile(r"\s*[(\[]?\s*(?:최대\s*)?(?:공백\s*포함\s*)?(\d[\d,]*)\s*자\s*(?:이내|이하|내외|까지)?[^)\]]*[)\]]?\s*$")
+
+
+def _question(label: str) -> tuple[str, int | None]:
+    """이름표 → (문항 글, 이름표에 적힌 글자 수). 끝의 필수 표시(*·★)와 「(최대 800자)」는 뗀다."""
+    text = re.sub(r"[\s*★]+$", "", label).strip()
+    limit = None
+    m = LIMIT_RE.search(text)
+    if m:
+        limit = int(m.group(1).replace(",", ""))
+        text = re.sub(r"[\s*★]+$", "", text[: m.start()]).strip()
+    return text, limit
+
+
+def _same_q(a: str) -> str:
+    return re.sub(r"[\s*★]+", "", a)
+
+
 def essays_from(fields: list[WebField]) -> list[dict]:
-    """「이 화면의 자소서 문항 가져오기」: 긴 글 칸의 이름표를 문항으로."""
+    """「이 화면의 자소서 문항 가져오기」: 긴 글 칸의 이름표를 문항으로. 글자 수는 칸 maxlength·옆 글자 수 표시 → 이름표 순."""
     out = []
     for f in fields:
         if f.kind == "essay" and len(f.label) >= 5:
-            text = re.sub(r"\s*[(\[]?\s*(?:최대\s*)?\d[\d,]*\s*자[^)\]]*[)\]]?\s*$", "", f.label).strip()
-            out.append({"text": text, "char_limit": f.maxlength})
+            text, limit = _question(f.label)
+            out.append({"text": text, "char_limit": f.maxlength or limit})
     return out
 
 
 def import_essays(conn, pid: int, fields: list[WebField]) -> int:
-    have = {r[0] for r in conn.execute("SELECT text FROM essay_questions WHERE posting_id = ?", (pid,))}
+    """새 문항은 더하고, 이미 있는 문항(필수 표시만 다른 것 포함)은 글자 수가 비어 있으면 채우고 끝의 필수 표시를 뗀다."""
+    rows = {_same_q(r[1]): (r[0], r[1], r[2]) for r in conn.execute(
+        "SELECT id, text, char_limit FROM essay_questions WHERE posting_id = ?", (pid,))}
     n = conn.execute("SELECT COALESCE(MAX(no), 0) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0]
     added = 0
     for q in essays_from(fields):
-        if q["text"] in have:
+        old = rows.get(_same_q(q["text"]))
+        if old:
+            qid, text, limit = old
+            if (not limit and q["char_limit"]) or text != q["text"]:
+                conn.execute("UPDATE essay_questions SET char_limit = COALESCE(char_limit, ?), text = ? WHERE id = ?",
+                             (q["char_limit"], q["text"], qid))
             continue
         n += 1
         conn.execute("INSERT INTO essay_questions(posting_id, no, text, char_limit, source) VALUES (?, ?, ?, ?, 'paste')",
                      (pid, n, q["text"], q["char_limit"]))
-        have.add(q["text"])
+        rows[_same_q(q["text"])] = (None, q["text"], q["char_limit"])
         added += 1
     conn.commit()
     return added

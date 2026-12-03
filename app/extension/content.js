@@ -69,6 +69,24 @@ S.scan = (base) => {
     if (m) return txt(m[1] + (h === "start" ? m[2] : m[3]) + m[4]);
     return /(시작|종료|끝)$/.test(label) ? label : `${label} ${h === "start" ? "시작" : "종료"}`;
   };
+  // 긴 글 칸 옆 글자 수 표시(「0/800」「0 / 1,000자」「(0자/800자)」). maxlength 없이 스크립트로만 세는 지원서가 많다.
+  // 칸 바로 위 덩어리 셋까지에서, 다른 칸이 없는 덩어리 안의 짧은 글만 본다. 바이트로 세는 표시는 글자 수가 아니라서 버린다
+  const CNT = /^\(?\s*[\d,]+\s*(?:자|글자)?\s*\/\s*(?:최대\s*)?([\d,]+)\s*(자|글자|byte|bytes|바이트)?\s*\)?$/i;
+  const counter = (el) => {
+    let box = el.parentElement;
+    for (let up = 0; box && up < 3; up++, box = box.parentElement) {
+      if (box.querySelectorAll("textarea, input:not([type=hidden])").length > 1) break;
+      for (const t of box.querySelectorAll("span, em, p, div, small, strong, b, i, label")) {
+        if (t.children.length > 2) continue;
+        const m = CNT.exec(txt(t.textContent));
+        if (m && !/byte|바이트/i.test(m[2] || "")) {
+          const n = parseInt(m[1].replace(/,/g, ""), 10);
+          if (n >= 50 && n <= 20000) return n;
+        }
+      }
+    }
+    return null;
+  };
   const shown = (el) => {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     if (!((r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none")) return false;
@@ -232,7 +250,7 @@ S.scan = (base) => {
       sjh, tag: el.tagName.toLowerCase(), type, name: el.name || el.id || "",
       label: (type === "radio" || many ? around(el) : (own(el) || around(el))).slice(0, 300),
       ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
-      section: [section(el), (grid(el) || {}).row].filter(Boolean).join(" > ").slice(0, 100), maxlength: el.maxLength > 0 ? el.maxLength : null,
+      section: [section(el), (grid(el) || {}).row].filter(Boolean).join(" > ").slice(0, 100), maxlength: el.maxLength > 0 ? el.maxLength : (el.tagName === "TEXTAREA" ? counter(el) : null),
       required: !!el.required || el.getAttribute("aria-required") === "true" || starred(el),
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
       options: [], off: !!el.disabled,
