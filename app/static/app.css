@@ -1671,3 +1671,13 @@ tr[data-href] { cursor: pointer; }
 .rtwins > summary::-webkit-details-marker { display: none; }
 .rtwins__btns { display: flex; gap: 6px; justify-content: flex-end; }
 .rtwins__btns form { margin: 0; }
+
+/* F-32 폴더 정리하기 */
+.tidy__group + .tidy__group { margin-top: 24px; }
+.tidy__group h3.sub { margin: 8px 0 0; }
+.tidy__table td:first-child { width: 42%; }
+.tidy__table td:first-child strong { display: block; word-break: break-all; }
+.tidy__table td:nth-child(2) { width: 32%; }
+.tidy__table td:nth-child(2) .input { width: 100%; }
+.tidy__table tbody tr { cursor: default; }
+.tidy__foot { position: sticky; bottom: 0; background: var(--t-white); padding: 16px 0 4px; display: flex; justify-content: flex-end; border-top: 1px solid var(--t-line); margin-top: 16px; }

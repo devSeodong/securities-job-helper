@@ -138,8 +138,10 @@ def set_folder(request: Request, folder: str = Form(...)):
 @router.post("/materials/pick")
 def pick(request: Request):
     """「폴더 고르기」: 이 PC 의 폴더 선택 창을 띄운다."""
-    from app.services.pick import pick_folder
+    from app.services.pick import BUSY, pick_folder
     chosen = pick_folder()
+    if chosen == BUSY:
+        return _page(request, error="폴더 고르는 창이 이미 열려 있어요. 작업 표시줄에서 「폴더를 골라 주세요」를 눌러 주세요. 경로를 직접 넣어도 돼요.")
     if chosen is None:
         return _page(request, error="폴더 고르기 창을 열지 못했어요. 폴더 경로를 직접 넣어 주세요.")
     if not chosen:
@@ -465,3 +467,88 @@ def refresh_links(request: Request):
         msg = f"넣은 주소를 다시 읽었어요. 바뀐 글 {changed}개, 그대로 {same}개."
         return msg + (f" 못 읽은 것: {errors[0]}" if errors else "")
     return _links_job(request, "넣은 주소 다시 가져오기", work)
+
+
+# F-32 폴더 정리하기 ---------------------------------------------------------
+
+TIDY_GROUPS = [("경험", "경험"), ("이력과 서류", "이력과 서류"), ("자소서", "자소서"), ("보관함", "보관함"),
+               ("미분류", "미분류"), ("", "그대로 두는 파일")]
+
+
+def _tidy_page(request: Request, message: str | None = None, error: str | None = None) -> HTMLResponse:
+    from app.services.ingest import tidy
+    from app.services.ledger.update import pending_paragraphs
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return RedirectResponse("/materials", status_code=303)
+    data_dir = request.app.state.paths.data_dir
+    try:
+        units = tidy.plan(conn, Path(folder))
+    except tidy.TidyError as e:
+        return _page(request, error=str(e))
+    known = [k for k, _ in TIDY_GROUPS if k]
+    groups = [{"key": k, "label": label, "rows": [u for u in units if u.moves and u.dest.split("/")[0] == k]}
+              for k, label in TIDY_GROUPS if k]
+    groups.append({"key": "other", "label": "그 밖의 폴더",
+                   "rows": [u for u in units if u.moves and u.dest.split("/")[0] not in known]})
+    groups.append({"key": "stay", "label": "그대로 두는 파일", "rows": [u for u in units if not u.moves]})
+    for g in groups:
+        g["n"] = sum(len(u.files) for u in g["rows"])
+    page = dict(nav_page("/materials"))
+    return templates.TemplateResponse(request, "tidy.html", {
+        "nav": NAV, "page": page, "folder": folder, "groups": [g for g in groups if g["rows"]],
+        "units": units, "choices": tidy.choices(conn, units),
+        "n_files": sum(len(u.files) for u in units), "n_move": sum(len(u.files) for u in units if u.moves),
+        "n_stay": sum(len(u.files) for u in units if not u.moves),
+        "pending": len(pending_paragraphs(conn)), "last": tidy.last(conn, data_dir),
+        "message": message, "error": error,
+    })
+
+
+@router.get("/materials/tidy", response_class=HTMLResponse)
+def tidy_page(request: Request):
+    message = getattr(request.app.state, "flash", None)
+    request.app.state.flash = None
+    return _tidy_page(request, message=message)
+
+
+@router.post("/materials/tidy/run")
+async def tidy_run(request: Request):
+    from app.services.ingest import tidy
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return RedirectResponse("/materials", status_code=303)
+    form = await request.form()
+    dests = dict(zip(form.getlist("unit"), form.getlist("dest")))
+    try:
+        r = await run_in_threadpool(tidy.run, conn, Path(folder), request.app.state.paths.data_dir, dests)
+    except (tidy.TidyError, OSError) as e:
+        return _tidy_page(request, error=f"정리하지 못했어요. {e}" if isinstance(e, OSError) else str(e))
+    request.app.state.watcher.mark_changed()
+    msg = (f"파일 {r['files']}개를 옮겼어요. 정리 전과 뒤 모두 {r['total']}개로 빠진 파일이 없어요."
+           if r["files"] else "옮길 파일이 없었어요.")
+    if r["shortcuts"]:
+        msg += f" 다른 경험 폴더에 바로 가기 {r['shortcuts']}개를 두었어요."
+    request.app.state.flash = msg
+    return RedirectResponse("/materials/tidy", status_code=303)
+
+
+@router.post("/materials/tidy/undo")
+def tidy_undo(request: Request):
+    from app.services.ingest import tidy
+    conn = request.app.state.db
+    folder = get_setting(conn, FOLDER_KEY)
+    if not folder:
+        return RedirectResponse("/materials", status_code=303)
+    try:
+        r = tidy.undo(conn, Path(folder), request.app.state.paths.data_dir)
+    except (tidy.TidyError, OSError) as e:
+        return _tidy_page(request, error=str(e))
+    request.app.state.watcher.mark_changed()
+    msg = f"파일 {r['back']}개를 원래 자리로 돌려놨어요."
+    if r["missed"]:
+        msg += f" {r['missed']}개는 그 사이 옮겨졌거나 같은 이름이 있어 그대로 뒀어요."
+    request.app.state.flash = msg
+    return RedirectResponse("/materials/tidy", status_code=303)

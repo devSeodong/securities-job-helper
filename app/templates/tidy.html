@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}폴더 정리하기 · 커리어원장{% endblock %}
+{% block content %}
+<a class="back" href="/materials">‹ 내 자료</a>
+<div class="pagehead">
+  <div class="pagehead__text">
+    {% if n_move %}
+    <h1 class="headline">파일 {{ n_files }}개 중 <em>{{ n_move }}개</em>를 옮길 곳을 정했어요</h1>
+    {% else %}
+    <h1 class="headline">폴더가 이미 정리돼 있어요</h1>
+    {% endif %}
+    <p class="sub">장부가 문단을 나눈 대로 갈 곳을 정해요. 옮기기만 하고 지우는 파일은 없어요.</p>
+  </div>
+  {% if last %}
+  <div class="pagehead__actions">
+    <form method="post" action="/materials/tidy/undo" data-confirm="{{ last.at|replace('T', ' ')|truncate(16, True, '') }}에 옮긴 파일 {{ last.moves|length }}묶음을 원래 자리로 돌려놔요. 만든 바로 가기는 지워요." data-confirm-ok="되돌리기">
+      <button class="btn btn--white" type="submit">지난 정리 되돌리기</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
+{% if error %}<p class="toast toast--error">{{ error }}</p>{% endif %}
+
+<section class="xsum">
+  <div class="xsum__stats">
+    <div class="xstat"><span>폴더의 파일</span><b>{{ n_files }}<small>개</small></b><em class="xstat__note">정리 뒤에도 {{ n_files }}개</em></div>
+    <div class="xstat"><span>옮길 파일</span><b>{{ n_move }}<small>개</small></b><em class="xstat__note">첨부는 그 문서와 같이</em></div>
+    <div class="xstat{% if pending %} is-warn{% endif %}"><span>그대로 두는 파일</span><b>{{ n_stay }}<small>개</small></b>
+      <em class="xstat__note">{% if pending %}장부가 안 읽은 문단 {{ pending }}개{% else %}제자리·노션 폴더{% endif %}</em></div>
+  </div>
+  {% if pending %}<p class="muted small">장부가 아직 안 읽은 파일은 그대로 둬요. 왼쪽 아래 「장부 정리」를 누른 뒤 다시 열면 그 파일도 갈 곳이 생겨요.</p>{% endif %}
+</section>
+
+{% if units %}
+<form method="post" action="/materials/tidy/run" class="tidy"
+      data-confirm="파일 {{ n_move }}개를 고른 폴더로 옮겨요. 지우는 파일은 없고, 옮긴 뒤 파일 수나 크기가 하나라도 다르면 모두 되돌려요. 「지난 정리 되돌리기」로 언제든 원래 자리로 돌릴 수 있어요." data-confirm-ok="정리하기">
+  <datalist id="tidy-dirs">{% for d in choices %}<option value="{{ d }}">{% endfor %}</datalist>
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">갈 곳 {{ tip("갈 곳 칸을 눌러 다른 폴더를 고르거나 새 폴더 이름을 적을 수 있어요. 칸을 비우면 그대로 둬요. 한 파일에 여러 경험이 나오면 문단이 가장 많은 경험 폴더에 두고, 다른 경험 폴더에는 바로 가기를 둬요.") }}</h2>
+      {% if units|length > 1 %}{{ finder("#tidy-list", ".tidy__row", "파일·폴더 찾기", ".tidy__group") }}{% endif %}
+    </div>
+    <div id="tidy-list">
+      {% for g in groups if g.rows %}
+      <div class="tidy__group">
+        <h3 class="sub">{{ g.label }} <span class="muted small">{{ g.n }}개</span></h3>
+        <table class="ltable tidy__table">
+          <thead><tr><th>파일</th><th>갈 곳</th><th>까닭</th></tr></thead>
+          <tbody>
+          {% for u in g.rows %}
+          <tr class="tidy__row" data-q="{{ u.rel }} {{ u.dest }} {{ u.why }}">
+            <td><strong>{{ u.name }}</strong>
+              <small class="muted">{{ u.folder or "맨 위" }}{% if u.attach %} · 첨부 {{ u.files|length - 1 }}개 같이{% endif %}</small></td>
+            <td><input type="hidden" name="unit" value="{{ u.rel }}">
+              <input class="input input--sm" name="dest" value="{{ u.dest if u.moves else '' }}" list="tidy-dirs" placeholder="그대로" aria-label="{{ u.name }} 갈 곳"></td>
+            <td class="muted small">{{ u.why }}{% if u.links %} · 바로 가기 {{ u.links|length }}개{% endif %}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="tidy__foot">
+      <button class="btn btn--primary" type="submit">이대로 정리하기</button>
+    </div>
+  </section>
+</form>
+{% endif %}
+{% endblock %}

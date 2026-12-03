@@ -100,12 +100,22 @@ def test_pick_folder(monkeypatch, client, tmp_path):
     monkeypatch.setattr(pick, "_command", lambda: ["x"])
     assert pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=0, stdout="/a/b/\n")) == "/a/b"
     assert pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=1, stdout="")) == ""
+    # 창이 떠 있는 동안 또 누르면 하나 더 열지 않는다
+    seen = []
+
+    def again(*a, **k):
+        seen.append(pick.pick_folder(lambda *a, **k: SimpleNamespace(returncode=0, stdout="/x")))
+        return SimpleNamespace(returncode=0, stdout="/a")
+    assert pick.pick_folder(again) == "/a" and seen == [pick.BUSY]
+    assert "SetForegroundWindow" in pick._WIN and "ShowInTaskbar=$true" in pick._WIN
     monkeypatch.setattr(pick, "pick_folder", lambda: str(tmp_path))
     client.post("/materials/pick")
     from app.db.settings import get_setting
     assert get_setting(client.app.state.db, "materials.folder") == str(tmp_path.resolve())
     monkeypatch.setattr(pick, "pick_folder", lambda: None)
     assert "직접 넣어 주세요" in client.post("/materials/pick").text
+    monkeypatch.setattr(pick, "pick_folder", lambda: pick.BUSY)
+    assert "이미 열려 있어요" in client.post("/materials/pick").text
     assert "폴더 고르기" in client.get("/materials").text
 
 
