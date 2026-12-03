@@ -1175,3 +1175,45 @@ def test_date_is_retyped_in_the_shape_the_site_keeps(page, tmp_path):
     assert set(res.values()) == {"ok"}, res
     assert page.eval_on_selector("[name=a5]", "e => e.value") == "2020-02"
     assert page.evaluate("() => window.__sjh.tips()") == {"date": "dash"}
+
+
+DLG = """(() => {   // panel.js inject() 의 MAIN 세계 알림창 가로채기와 같은 코드
+    const on = () => document.documentElement.dataset.sjhRun === "1";
+    const note = (kind, m) => { const h = document.documentElement, old = JSON.parse(h.dataset.sjhDlg || "[]");
+      old.push([kind, String(m)]); h.dataset.sjhDlg = JSON.stringify(old.slice(-10)); };
+    const A = window.alert, C = window.confirm;
+    window.alert = function (m) { if (on()) { note("alert", m); return undefined; } return A.apply(this, arguments); };
+    window.confirm = function (m) { if (on()) { note("confirm", m); return false; } return C.apply(this, arguments); };
+})()"""
+
+
+def test_site_confirm_stops_the_fill_and_alert_does_not(page, tmp_path):
+    """채우는 동안 사이트 alert 는 글만 남기고 넘어가고, confirm 은 「아니요」로 두고 그 칸 뒤에서 멈춘다."""
+    script = """<script>
+document.querySelector('[name=a1]').addEventListener('change', () => alert('저장되었습니다'));
+document.querySelector('[name=a2]').addEventListener('change', e => { if (!confirm('학력 정보를 지울까요?')) e.target.dataset.kept = '1'; });
+</script>"""
+    fields = _open(page, tmp_path, ROWS5 % script)
+    assert 'world: "MAIN"' in (Path(__file__).resolve().parent.parent / "app/extension/panel.js").read_text(encoding="utf-8")
+    page.evaluate(DLG)
+    items = _items(fields, {"a1": "가나다", "a2": "GANADA", "a3": "가나대학교"})
+    res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", items)
+    vals = list(res.values())
+    assert vals[:2] == ["ok", "ok"] and vals[2] == "confirm", res
+    assert page.eval_on_selector("[name=a2]", "e => e.dataset.kept") == "1"          # confirm 은 「아니요」
+    assert page.evaluate("() => window.__sjh.dialogs()") == [["alert", "저장되었습니다"], ["confirm", "학력 정보를 지울까요?"]]
+    # 채우지 않을 땐 원래 알림창 그대로(가로채지 않음)
+    assert page.evaluate("() => document.documentElement.dataset.sjhRun") is None
+
+
+def test_fields_inside_open_shadow_dom_are_read_and_filled(page, tmp_path):
+    """웹 컴포넌트(열린 shadow DOM) 안쪽 칸도 읽고 채운다."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body><h3>인적사항</h3><x-form></x-form>
+<script>customElements.define('x-form', class extends HTMLElement { constructor() { super();
+  this.attachShadow({mode: 'open'}).innerHTML = '<label for="n">성명</label><input id="n" name="nm">'; } });</script></body></html>"""
+    fields = _open(page, tmp_path, html)
+    nm = next(f for f in fields if f["name"] == "nm")
+    assert nm["label"] == "성명"
+    res = page.evaluate("(s) => window.__sjh.fillSteps([{sjh: s, value: '가나다'}], true)", nm["sjh"])
+    assert res == {nm["sjh"]: "ok"}
+    assert page.evaluate("() => document.querySelector('x-form').shadowRoot.querySelector('input').value") == "가나다"

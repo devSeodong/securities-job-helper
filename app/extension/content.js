@@ -22,6 +22,13 @@ const inlineSearch = (el) => el.tagName === "INPUT" && !el.readOnly
   && ((el.type || "").toLowerCase() === "search" || /검색|search/i.test(el.getAttribute("placeholder") || ""));
 const dist = (a, b) => { const r = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return Math.abs(r.top - q.top) * 3 + Math.abs(r.right - q.left); };
 
+// 열린 shadow DOM 안쪽 칸까지(웹 컴포넌트로 만든 지원서). 닫힌 shadow 는 볼 수 없다
+const deep = (sel, root = document) => {
+  const out = [...root.querySelectorAll(sel)];
+  const walk = (r) => { for (const e of r.querySelectorAll("*")) if (e.shadowRoot) { out.push(...e.shadowRoot.querySelectorAll(sel)); walk(e.shadowRoot); } };
+  walk(root);
+  return out;
+};
 S.scan = (base) => {
   const prefix = base + Math.random().toString(36).slice(2, 6) + "_";
 
@@ -126,7 +133,7 @@ S.scan = (base) => {
     // 칸에 단 설명(title="상세 주소")은 둘레의 큰 이름표(「현주소」)보다 그 칸을 정확히 말한다
     if (el.tagName !== "SELECT" && lab(el.getAttribute("title"))) return lab(el.getAttribute("title"));
     const by = el.getAttribute("aria-labelledby");
-    if (by) { const t = txt(by.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || "").join(" ")); if (t) return t; }
+    if (by) { const t = txt(by.split(/\s+/).map((i) => ((el.getRootNode().getElementById ? el.getRootNode() : document).getElementById(i) || {}).innerText || "").join(" ")); if (t) return t; }
     return "";
   };
   // 칸이 속한 묶음 이름. 「고등학교 > 재학기간」처럼 큰 제목까지 이어 붙인다(고등학교·대학교 칸을 가르려고)
@@ -180,9 +187,9 @@ S.scan = (base) => {
   const closed = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).display === "none") return true; return false; };
   // 같은 name 체크 칸이 3개 넘게 모이면(설문형 「두 가지 고르기」) 한 칸으로 묶는다. 동의 체크는 대개 하나씩이라 그대로
   const boxes = {};
-  for (const c of document.querySelectorAll("input[type=checkbox]")) if (c.name) boxes[c.name] = (boxes[c.name] || 0) + 1;
+  for (const c of deep("input[type=checkbox]")) if (c.name) boxes[c.name] = (boxes[c.name] || 0) + 1;
   let n = 0;
-  for (const el of document.querySelectorAll("input, textarea, select")) {
+  for (const el of deep("input, textarea, select")) {
     const type = (el.tagName === "INPUT" ? (el.type || "text") : el.tagName).toLowerCase();
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
     // 비밀번호 칸은 「직접 입력」으로 보여 주려고 자리만 센다. 값은 읽지 않는다.
@@ -241,7 +248,7 @@ S.fill = (items) => {
   const norm = (s) => (s || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
   const res = {};
   for (const it of items) {
-    const els = document.querySelectorAll(`[data-sjh="${it.sjh}"]`);
+    const els = deep(`[data-sjh="${it.sjh}"]`);
     if (!els.length) continue;
     const el = els[0], type = (el.type || "").toLowerCase(), v = norm(it.value);
     if (type === "password" || type === "checkbox" || type === "file") continue;   // 앱은 절대 넣지 않는다
@@ -281,7 +288,7 @@ S.fill = (items) => {
 };
 
 // ---------------------------------------------------------------- 길잡이: 커서·강조·말풍선
-const els = (sjh) => [...document.querySelectorAll(`[data-sjh="${sjh}"]`)];
+const els = (sjh) => deep(`[data-sjh="${sjh}"]`);
 const marked = new Map();      // el → 원래 outline
 let layer = null, cursor = null, ring = null, bubble = null, target = null, raf = 0, stopWait = null;
 
@@ -422,7 +429,7 @@ const optText = (r) => ((r.labels && r.labels[0] && r.labels[0].innerText)
   || (r.nextElementSibling && !r.nextElementSibling.matches("input,select,textarea") && r.nextElementSibling.innerText) || r.value || "").trim();
 const answered = (c) => {
   if ((c.type || "").toLowerCase() === "radio") {
-    const g = c.name ? [...document.querySelectorAll(`input[type=radio][name="${CSS.escape(c.name)}"]`)] : [c];
+    const g = c.name ? [...c.getRootNode().querySelectorAll(`input[type=radio][name="${CSS.escape(c.name)}"]`)] : [c];
     const on = g.find((r) => r.checked);
     return !!on && !!(on.value || "").trim() && !NONE_RE.test(optText(on));   // 「작성안함」이 골라져 있으면 안 고른 것
   }
@@ -437,7 +444,7 @@ const sameBlock = (a, b) => {
   return !!p && p.querySelectorAll(HEADS).length <= 1;
 };
 const controller = (el) => {
-  const all = [...document.querySelectorAll("input[type=radio], select, input, textarea")];
+  const all = deep("input[type=radio], select, input, textarea");
   const at = all.indexOf(el);
   const back = [];
   for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) if (!all[i].disabled && visible(all[i]) && sameBlock(all[i], el)) back.push(all[i]);
@@ -533,6 +540,7 @@ const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 6
 // 이번에 먹힌 요령(날짜 모양 …): 패널이 fillSteps 뒤에 받아 사이트별로 기억한다
 const learned = {};
 S.tips = () => ({ ...learned });
+S.dialogs = () => { try { return JSON.parse(document.documentElement.dataset.sjhDlg || "[]"); } catch (e) { return []; } };
 S.fillSteps = async (items, stop, tips) => {
   ensure();
   ring.style.display = "none";
@@ -540,6 +548,9 @@ S.fillSteps = async (items, stop, tips) => {
   target = null;
   const res = {};
   running = true; halt = "";
+  const H = document.documentElement;
+  H.dataset.sjhRun = "1"; H.dataset.sjhDlg = "[]";
+  const asked = () => JSON.parse(H.dataset.sjhDlg || "[]").some(([k]) => k === "confirm");
   for (const k of Object.keys(learned)) delete learned[k];
   try {
   let changed = true;   // 바로 앞에서 라디오·목록을 골랐음(그게 뒤 칸을 켤 수 있다). 처음 칸은 동생이 막 고른 뒤일 수 있다
@@ -547,6 +558,7 @@ S.fillSteps = async (items, stop, tips) => {
     const it = items[i], el = els(it.sjh)[0];
     if (!el) continue;
     // 동생이 손을 댔거나 창이 떠 있으면 이 칸부터 멈춘다(뒤 칸은 그대로 남김). 창 위에서 계속 누르지 않는다
+    if (asked()) halt = "confirm";   // 사이트가 confirm 으로 물었다: 앱이 정하지 않고 멈춘다
     const held = halt || (openPop(el) ? "blocked" : "");
     if (held) { for (const rest of items.slice(i)) res[rest.sjh] = held; break; }
     const search = el.getAttribute("data-sjh-search");
@@ -588,7 +600,7 @@ S.fillSteps = async (items, stop, tips) => {
     else if (res[it.sjh] === "ok" && search) changed = true;   // 학교를 고르면 소재지 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
   }
-  } finally { running = false; }
+  } finally { running = false; delete H.dataset.sjhRun; }
   if (!halt) settle();   // 다 넣고 멈추기 전에 빈 바탕을 한 번 누른 것처럼(동생이 손댄 때는 건드리지 않음)
   return res;
 };

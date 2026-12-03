@@ -104,6 +104,21 @@ chrome.tabs.onUpdated.addListener(async (id, info, tab) => {
 // ---------------------------------------------------------------- 화면에 붙은 스크립트 부르기
 async function inject() {
   await chrome.scripting.executeScript({ target: { tabId: st.tabId, allFrames: true }, files: ["content.js"] });
+  // 사이트의 알림창(alert·confirm)은 페이지를 멈춰 세운다. 앱이 채우는 동안(html 의 data-sjh-run)에만 가로채서
+  // alert 는 글만 남기고 넘어가고, confirm 은 「아니요」로 두고 글을 남겨 앱이 멈추고 동생에게 묻게 한다. 채우지 않을 땐 그대로
+  await chrome.scripting.executeScript({ target: { tabId: st.tabId, allFrames: true }, world: "MAIN", func: () => {
+    if (window.__sjhDlg) return;
+    window.__sjhDlg = true;
+    const on = () => document.documentElement.dataset.sjhRun === "1";
+    const note = (kind, m) => {
+      const h = document.documentElement, old = JSON.parse(h.dataset.sjhDlg || "[]");
+      old.push([kind, String(m == null ? "" : m).slice(0, 200)]);
+      h.dataset.sjhDlg = JSON.stringify(old.slice(-10));
+    };
+    const A = window.alert, C = window.confirm;
+    window.alert = function (m) { if (on()) { note("alert", m); return undefined; } return A.apply(this, arguments); };
+    window.confirm = function (m) { if (on()) { note("confirm", m); return false; } return C.apply(this, arguments); };
+  } }).catch(() => {});
 }
 
 async function call(frameId, name, ...args) {
@@ -280,7 +295,8 @@ async function tips_add(t) {
   const o = await chrome.storage.local.get("tips"); const all = o.tips || {};
   all[h] = { ...(all[h] || {}), ...t }; await chrome.storage.local.set({ tips: all });
 }
-const HELD = { human: "화면을 직접 만지셔서 멈췄어요. 하던 걸 마치고 「이어서 채우기」를 눌러 주세요.",
+const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 「아니요」로 두었어요. 직접 확인한 뒤 「이어서 채우기」를 눌러 주세요.",
+  human: "화면을 직접 만지셔서 멈췄어요. 하던 걸 마치고 「이어서 채우기」를 눌러 주세요.",
   blocked: "창이 떠 있어서 멈췄어요. 창을 닫거나 다 고른 뒤 「이어서 채우기」를 눌러 주세요.",
   panel: "멈췄어요. 「이어서 채우기」를 누르면 남은 칸부터 넣어요." };
 
@@ -315,6 +331,9 @@ async function fill_rows(rows, stop) {
     }
   }
   st.running = false;
+  // 채우는 동안 뜬 사이트 알림창 글: 패널에 보여 준다(앱은 「확인」·「아니요」 말고는 아무것도 누르지 않았다)
+  const dl = (await call_all("dialogs").catch(() => [])).flatMap((f) => (f && f.result) || []);
+  st.dialogs = dl;
   setTimeout(() => { st.filling = false; }, 2500);   // 넣은 뒤 1초 모아 오는 알림까지 무시
   return { ok, miss, picks, offs, held, why };
 }
@@ -326,7 +345,8 @@ function hold(i, held, why) {
   st.steps.splice(i, 0, { who: "hold", rows: held, why });
   st.now = i;
   draw();
-  say(HELD[why] || HELD.panel);
+  const c = (st.dialogs || []).filter(([k]) => k === "confirm").pop();
+  say((HELD[why] || HELD.panel) + (c && c[1] ? ` 사이트가 물은 말: 「${c[1]}」` : ""));
 }
 function resume() {
   const i = st.steps.findIndex((s) => s.who === "hold" && !s.done);
