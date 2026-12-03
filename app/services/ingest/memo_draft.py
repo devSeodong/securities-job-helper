@@ -14,7 +14,7 @@ from app.services.llm import client
 from app.services.profile.store import known_names
 from app.services.refine.mask import mask_text
 
-VERSION = "memo-draft-1"
+VERSION = "memo-draft-2"
 MAX_CHARS = 8000
 UNKNOWN = "［모름］"
 
@@ -27,6 +27,7 @@ PROMPT = """아래는 취업 준비생이 떠오르는 대로 적은 메모예�
 - 경험이 여럿이면 경험마다 「## 」 묶음을 따로 만들어요. 경험이 아닌 내용(할 일, 느낀 점만 있는 글)도 「### 그 밖」에 남겨요.
 - 문장은 짧은 해요체나 명사형으로. 꾸밈말 없이.
 - [가림] 같은 가린 표시는 그대로 둬요.
+- 「첨부」는 메모에 단 파일(사진·증명서·결과물)에서 읽은 글이에요. 거기 있는 사실도 메모 사실처럼 쓰고, 어느 첨부인지는 적지 않아도 돼요.
 
 틀(경험마다)
 ## 경험 이름
@@ -47,23 +48,34 @@ JSON 하나로만 답해 주세요: {{"title": "메모 전체 제목 30자 안",
 \"\"\"
 {memo}
 \"\"\"
-"""
+{attached}"""
 
 
 class MemoDraftError(ValueError):
     pass
 
 
-def draft(conn: sqlite3.Connection, memo: str, provider=None) -> dict:
-    """{"title", "markdown"}. AI 호출 1번(같은 메모면 캐시)."""
+def draft(conn: sqlite3.Connection, memo: str, provider=None, attachments: list[tuple[str, str]] | None = None) -> dict:
+    """{"title", "markdown"}. AI 호출 1번(같은 메모면 캐시). attachments: (파일 이름, 읽은 글) — 메모에 단 첨부."""
     memo = (memo or "").strip()
-    if not memo:
-        raise MemoDraftError("정리할 메모를 먼저 적어 주세요.")
+    files = [(n, (t or "").strip()) for n, t in attachments or [] if (t or "").strip()]
+    if not memo and not files:
+        raise MemoDraftError("정리할 메모를 적거나 글이 있는 첨부를 넣어 주세요.")
     if len(memo) > MAX_CHARS:
         raise MemoDraftError(f"메모가 너무 길어요. {MAX_CHARS:,}자 안으로 나눠서 정리해 주세요.")
-    clean, _ = mask_text(memo, known_names(conn))
+    names = known_names(conn)
+    clean, _ = mask_text(memo, names)
+    room, parts = MAX_CHARS - len(memo), []
+    for n, t in files:   # 첨부 글은 남은 자리만큼(메모가 먼저)
+        if room <= 200:
+            break
+        t, _ = mask_text(t[:room], names)
+        parts.append(f"첨부 「{mask_text(n, names)[0]}」\n\"\"\"\n{t}\n\"\"\"")
+        room -= len(t)
+    attached = ("\n" + "\n".join(parts) + "\n") if parts else ""
     provider = provider or client.pick_provider(conn, "memo")
-    data = client.complete_json(conn, provider, "memo", VERSION, PROMPT.format(memo=clean, unknown=UNKNOWN))
+    data = client.complete_json(conn, provider, "memo", VERSION,
+                                PROMPT.format(memo=clean or "(메모 글 없음, 첨부만)", unknown=UNKNOWN, attached=attached))
     md = str((data or {}).get("markdown") or "").strip() if isinstance(data, dict) else ""
     if not md:
         raise client.LLMError("AI 답에 정리한 글이 없어요. 잠시 뒤 다시 시도해 주세요.")

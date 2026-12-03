@@ -266,12 +266,23 @@
 
     {# 5. 바로 넣기: 메모·사진을 폴더에 파일로 저장하고 바로 읽는다 #}
     <section class="card">
-      <div class="card__head"><h2 class="card__title">바로 넣기 {{ tip("메모와 사진은 취업 폴더의 메모/ · 사진/ 에 파일로 저장되고 바로 읽혀요.") }}</h2></div>
-      <form method="post" action="/materials/memo" class="memo mdedit" id="memo-form">
+      <div class="card__head"><h2 class="card__title">바로 넣기 {{ tip("메모는 취업 폴더의 메모/ 에 .md 로, 메모에 단 첨부는 그 메모 옆 「…_첨부」 폴더에 저장되고 바로 읽혀요. 장부도 첨부를 그 메모와 한 묶음으로 읽어요. 메모 없이 첨부만 넣으면 첨부/ 에 저장돼요.") }}</h2></div>
+      <form method="post" action="/materials/memo" class="memo mdedit" id="memo-form" enctype="multipart/form-data">
         <input class="input" name="title" value="{{ memo.title or '' }}" placeholder="제목 (비우면 첫 줄이나 「# 제목」을 써요)">
         {% from "_mdedit.html" import mdedit %}
         {{ mdedit("body", memo.body, 14 if memo.body else 6, "생각나는 대로 마구 적어도 돼요. 날짜, 숫자, 내가 한 일이 있으면 더 좋아요.\n다 적고 「경험 초안으로 정리」를 누르면 AI가 상황·한 일·결과 틀로 다시 써 줘요.",
-                  "## 경험 이름\n- 기간: \n- 소속(회사·학교·기관): \n- 내 역할: \n### 상황\n\n### 한 일\n- \n### 결과\n\n### 숫자\n- \n", "경험 틀", required=True) }}
+                  "## 경험 이름\n- 기간: \n- 소속(회사·학교·기관): \n- 내 역할: \n### 상황\n\n### 한 일\n- \n### 결과\n\n### 숫자\n- \n", "경험 틀") }}
+        <div class="attach" id="attach">
+          <input type="hidden" name="att" value="{{ memo.att or '' }}">
+          <label class="dropzone dropzone--slim" id="dropzone">
+            <input id="attach-input" type="file" name="files" multiple hidden accept="image/*,.heic,.pdf,.hwp,.hwpx,.docx,.xlsx,.pptx,.txt,.md">
+            <strong>첨부 · 끌어다 놓거나 Ctrl+V로 붙여넣기</strong>
+            <span class="muted">사진, PDF, 한글, 워드, 엑셀, 파워포인트 · 메모 없이 첨부만 넣어도 돼요</span>
+          </label>
+          <ul class="attach__list" id="attach-list">
+            {% for n in memo.files or [] %}<li class="attach__item"><span class="attach__name">{{ n }}</span><label class="attach__x"><input type="checkbox" name="drop" value="{{ n }}"> 빼기</label></li>{% endfor %}
+          </ul>
+        </div>
         <div class="mdedit__foot">
           <button class="btn btn--primary" type="submit">메모 저장</button>
           <button class="btn btn--weak" type="submit" formaction="/materials/memo/draft" formnovalidate>경험 초안으로 정리 · AI 1번</button>
@@ -279,13 +290,6 @@
           <textarea hidden data-md-before>{{ memo.before or '' }}</textarea>{% endif %}
           {{ tip("메모는 취업 폴더의 메모/ 에 .md 파일로 저장되고, 장부 정리가 다른 자료처럼 읽어요. 「경험 초안으로 정리」는 저장하지 않고 이 칸만 바꿔요. 메모에 없는 사실은 지어내지 않고 「［모름］」으로 비워 둬요.") }}
         </div>
-      </form>
-      <form id="photo-form" method="post" action="/materials/photos" enctype="multipart/form-data">
-        <label id="dropzone" class="dropzone">
-          <input id="photo-input" type="file" name="files" accept="image/*" multiple hidden>
-          <strong>사진을 끌어다 놓거나 Ctrl+V로 붙여넣기</strong>
-          <span class="muted">눌러서 고를 수도 있어요 · PNG, JPG, HEIC</span>
-        </label>
       </form>
     </section>
   </div>
@@ -307,28 +311,37 @@
     b.textContent = b.textContent === b.dataset.value ? "{{ PRIVATE_NOTE }}" : b.dataset.value;
   }));
 
-  // 사진 넣기: 끌어다 놓기 · 붙여넣기 · 고르기
-  const form = document.getElementById("photo-form");
-  const input = document.getElementById("photo-input");
+  // 첨부: 끌어다 놓기 · 붙여넣기 · 고르기. 고른 파일은 메모와 같이 보낸다(저장·초안 정리)
+  const input = document.getElementById("attach-input");
   const zone = document.getElementById("dropzone");
-  function send(files) {
-    const images = [...files].filter(f => f.type.startsWith("image/"));
-    if (!images.length) return;
-    const dt = new DataTransfer();
-    images.forEach(f => dt.items.add(f));
-    input.files = dt.files;
-    zone.classList.add("is-busy");
-    form.submit();
+  const list = document.getElementById("attach-list");
+  const picked = new DataTransfer();
+  function draw() {
+    list.querySelectorAll("[data-new]").forEach(li => li.remove());
+    [...picked.files].forEach((f, i) => {
+      const li = document.createElement("li");
+      li.className = "attach__item"; li.dataset.new = "1";
+      const name = document.createElement("span"); name.className = "attach__name"; name.textContent = f.name;
+      const x = document.createElement("button"); x.type = "button"; x.className = "attach__x"; x.textContent = "빼기";
+      x.addEventListener("click", () => { picked.items.remove(i); input.files = picked.files; draw(); });
+      li.append(name, x); list.append(li);
+    });
+    input.files = picked.files;
   }
-  input.addEventListener("change", () => send(input.files));
-  zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("is-over"); });
-  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
-  zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("is-over"); send(e.dataTransfer.files); });
-  document.addEventListener("paste", e => {
-    if (e.target.closest("textarea, input")) return;
-    const files = [...e.clipboardData.items].filter(i => i.kind === "file").map(i => i.getAsFile());
-    if (files.length) { e.preventDefault(); send(files); }
-  });
+  function add(files) {
+    [...files].forEach(f => picked.items.add(f));
+    draw();
+  }
+  if (input) {
+    input.addEventListener("change", () => { const fs = [...input.files]; input.files = picked.files; add(fs); });
+    zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("is-over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+    zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("is-over"); add(e.dataTransfer.files); });
+    document.addEventListener("paste", e => {
+      const files = [...e.clipboardData.items].filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
+      if (files.length) { e.preventDefault(); add(files); }
+    });
+  }
 
   // 메모: 정리 전으로 되돌리기(에디터 동작은 app.js)
   const mform = document.getElementById("memo-form");
@@ -343,7 +356,8 @@
   const LABEL = {{ WATCH|tojson }};
   const version = {{ watch.version }};
   const badge = document.getElementById("watch");
-  const typing = () => [...document.querySelectorAll("textarea, input[name=title], input[type=search]")].some(el => el.value.trim());
+  const typing = () => [...document.querySelectorAll("textarea, input[name=title], input[type=search]")].some(el => el.value.trim())
+    || (input && input.files.length) || document.querySelector("#attach-list li");
   setInterval(async () => {
     try {
       const s = await (await fetch("/materials/status")).json();

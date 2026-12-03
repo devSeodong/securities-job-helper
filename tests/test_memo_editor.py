@@ -62,3 +62,21 @@ def test_preview_renders_headings(client):
     r = client.post("/md/preview", data={"body": "## 한 일\n- **화면**\n---\n<script>x</script>"})
     assert 'md-h2' in r.text and "<strong>화면</strong>" in r.text and "<hr>" in r.text
     assert "<script>" not in r.text
+
+
+def test_draft_reads_attachments_and_keeps_them(client, tmp_path, monkeypatch):
+    """첨부 글도 같이 정리하고, 화면이 다시 그려져도 고른 첨부는 남아 저장 때 같이 들어간다."""
+    fake = FakeMemoLLM()
+    monkeypatch.setattr(llm_client, "pick_provider", lambda conn, purpose: fake)
+    folder = tmp_path / "취업"
+    folder.mkdir()
+    client.post("/materials/folder", data={"folder": str(folder)})
+    r = client.post("/materials/memo/draft", data={"title": "", "body": ""},
+                    files=[("files", ("결과.txt", "해커톤 3등 상장 · 연락 010-9876-5432".encode(), "text/plain"))])
+    assert "경험 초안으로 정리했어요" in r.text and "결과.txt" in r.text
+    assert "해커톤 3등 상장" in fake.prompts[0] and "010-9876-5432" not in fake.prompts[0]
+    import re
+    token = re.search(r'name="att" value="([0-9a-f]{32})"', r.text).group(1)
+    r = client.post("/materials/memo", data={"title": "교내 해커톤", "body": "## 교내 해커톤", "att": token})
+    assert "첨부 1개를 같이 묶었어요" in r.text
+    assert len(list((folder / "메모").glob("*_첨부/결과.txt"))) == 1

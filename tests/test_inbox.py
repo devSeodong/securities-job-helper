@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from app.services.ingest.inbox import InboxError, save_image, save_memo, unique_path
@@ -97,3 +99,71 @@ def test_memo_drops_unfilled_frame_lines(tmp_path):
     text = p.read_text(encoding="utf-8-sig")
     assert "기간: 2024-05" in text and "- 화면" in text
     assert "모름" not in text and "내 역할" not in text
+
+
+# 메모 첨부 ----------------------------------------------------------------
+
+from app.services.ingest import inbox  # noqa: E402
+
+
+def _staged(tmp_path, files):
+    st = tmp_path / "staging"
+    token, errors = inbox.stage(st, None, files)
+    assert not errors
+    return inbox.staged(st, token)
+
+
+def test_memo_with_attachments_is_one_bundle(tmp_path):
+    files = _staged(tmp_path, [("수료증.pdf", b"%PDF-1.4 x"), ("image.png", PNG)])
+    p = save_memo(tmp_path / "취업", "교내 해커톤", "화면을 맡았다", files)
+    adir = p.parent / (p.stem + "_첨부")
+    assert sorted(x.suffix for x in adir.iterdir()) == [".pdf", ".png"]
+    text = p.read_text(encoding="utf-8-sig")
+    assert "## 첨부" in text and f"(<{adir.name}/수료증.pdf>)" in text
+    assert inbox.attached_to(adir / "수료증.pdf") == p.name   # 장부가 그 메모의 첨부로 읽는다
+    assert inbox.attached_to(p) is None
+    assert not files[0].exists()                              # 맡긴 파일은 옮겨졌다
+
+
+def test_attachments_only_or_title_only(tmp_path):
+    d = save_memo(tmp_path / "취업", "", "", _staged(tmp_path, [("성적표.pdf", b"%PDF-1.7")]))
+    assert d.is_dir() and d.name == "첨부" and len(list(d.iterdir())) == 1
+    p = save_memo(tmp_path / "취업", "토익 성적", "", _staged(tmp_path, [("toeic.png", PNG)]))
+    assert p.suffix == ".md" and p.read_text(encoding="utf-8-sig").startswith("# 토익 성적")
+    with pytest.raises(InboxError):
+        save_memo(tmp_path / "취업", "제목만", "", [])
+
+
+@pytest.mark.parametrize("name,data", [("가짜.pdf", b"MZ..."), ("run.exe", b"MZ"), ("글.txt", b"\x00\x01bin"), ("빈.pdf", b"")])
+def test_attachment_checks(tmp_path, name, data):
+    _token, errors = inbox.stage(tmp_path / "s", None, [(name, data)])
+    assert errors
+
+
+def test_memo_attachment_flow_and_ledger_label(client, tmp_path):
+    from app.services.ledger.update import _pending
+    folder = _connect(client, tmp_path)
+    r = client.post("/materials/memo", data={"title": "편의점 알바", "body": "재고 표를 만들었어요."},
+                    files=[("files", ("근무확인.txt", "근무 기간 2023-01 ~ 2023-06".encode(), "text/plain"))])
+    assert "첨부 1개를 같이 묶었어요" in r.text
+    db = client.app.state.db
+    labels = {p["file"] for p in _pending(db, "rows")}
+    assert any("편의점 알바.md 의 첨부 근무확인.txt" in x for x in labels), labels
+
+
+def test_attachments_only_flow(client, tmp_path):
+    folder = _connect(client, tmp_path)
+    r = client.post("/materials/memo", data={"title": "", "body": ""}, files=[("files", ("cert.png", PNG, "image/png"))])
+    assert "첨부 1개를 폴더의 첨부/" in r.text
+    assert len(list((folder / "첨부").iterdir())) == 1
+
+
+def test_bad_attachment_keeps_memo_and_good_files(client, tmp_path):
+    folder = _connect(client, tmp_path)
+    r = client.post("/materials/memo", data={"title": "", "body": "적은 글"},
+                    files=[("files", ("ok.png", PNG, "image/png")), ("files", ("x.exe", b"MZ", "application/octet-stream"))])
+    assert "이 형식은 넣을 수 없어요" in r.text and "적은 글" in r.text and "ok.png" in r.text
+    assert not (folder / "메모").exists()
+    token = re.search(r'name="att" value="([0-9a-f]{32})"', r.text).group(1)
+    r = client.post("/materials/memo", data={"title": "", "body": "적은 글", "att": token, "drop": "ok.png"})   # 뺀 첨부는 안 들어간다
+    assert "메모를 폴더에 저장하고 읽었어요" in r.text and not list((folder / "메모").glob("*_첨부"))
