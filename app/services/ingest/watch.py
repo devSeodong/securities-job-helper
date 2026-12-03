@@ -144,6 +144,11 @@ class FolderWatcher:
             conn.close()
 
     def _read(self, conn, root: Path) -> bool:
+        from app.services.ingest import tidy
+        with tidy.LOCK:   # 폴더 정리하기가 옮기는 동안엔 끝날 때까지 기다렸다 읽는다
+            return self._read_now(conn, root)
+
+    def _read_now(self, conn, root: Path) -> bool:
         self.status = "reading"
         try:
             summary = read_folder(conn, root)

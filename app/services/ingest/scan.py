@@ -34,6 +34,7 @@ KIND_BY_SUFFIX = {
     ".heic": "image",
 }
 IGNORED_PREFIXES = ("~$", ".~", ".")  # 워드 임시 파일, 숨김 파일
+IGNORED_SUFFIXES = (".url", ".lnk")    # 바로 가기(폴더 정리하기가 만든 것 포함): 자료가 아니다
 
 
 @dataclass
@@ -60,7 +61,7 @@ def file_sha256(path: Path) -> str:
 
 def iter_candidate_files(root: Path, unsupported: list[str] | None = None):
     for p in sorted(root.rglob("*")):
-        if not p.is_file() or p.name.startswith(IGNORED_PREFIXES):
+        if not p.is_file() or p.name.startswith(IGNORED_PREFIXES) or p.suffix.lower() in IGNORED_SUFFIXES:
             continue
         if any(part.startswith(".") for part in p.relative_to(root).parts[:-1]):
             continue

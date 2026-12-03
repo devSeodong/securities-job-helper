@@ -38,6 +38,7 @@
       </div>
     </details>
     <form method="post" action="/materials/rescan"><button class="btn btn--white" type="submit">폴더 다시 읽기</button></form>
+    <a class="btn btn--white" href="/materials/tidy">폴더 정리하기</a>
   </div>
   {% endif %}
 </div>
@@ -49,7 +50,7 @@
 <section class="card stack">
   <h2 class="card__title">취업 준비 자료가 있는 폴더를 알려 주세요 {{ tip("이력서, 자소서, 성적표, 메모, 사진까지 폴더째 읽어요. 하위 폴더도 다 봐요.") }}</h2>
   <form method="post" action="/materials/pick" id="folder"><button class="btn btn--primary" type="submit">폴더 고르기</button></form>
-  <details class="muted">
+  <details class="muted"{% if error %} open{% endif %}>
     <summary>경로를 직접 넣을게요</summary>
     <form method="post" action="/materials/folder" class="row">
       <input class="input" name="folder" placeholder="예: D:\취업준비" required>
