@@ -1086,3 +1086,23 @@ def test_hidden_copy_textarea_is_not_an_essay(tmp_path, page):
     fields = _open(page, tmp_path, html)
     got = [f.label for f in web.fields_from(fields) if f.kind == "essay"]
     assert got == ["지원 동기를 적어 주세요 (700자)"]
+
+
+def test_banned_marks_in_essay_rules_are_left_out_of_resume_values(client):
+    """자소서 규칙 「가운뎃점 쓰지 않기」는 지원서 이력서 값에도: 가운뎃점은 쉼표로. 보기 칸·자소서 문항은 그대로."""
+    from app.db.settings import set_setting
+    from app.services.postings import rules
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (7, '파하증권', '영업')")
+    db.commit()
+    set_setting(db, rules.GLOBAL_KEY, "가운뎃점 쓰지 않기")
+    web.remember(db, "교육 내용", "Python·SQL ・ 엑셀 실습")
+    web.remember(db, "활용 분야", "OA·사무")
+    raw = [{"sjh": "t1", "label": "교육 내용", "type": "text", "tag": "input", "name": "x1"},
+           {"sjh": "t2", "label": "활용 분야", "type": "select-one", "tag": "select", "name": "x2", "options": ["선택", "OA·사무", "개발"]}]
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 7, web.fields_from(raw), use_ai=False)}
+    assert rows["t1"]["value"] == "Python, SQL, 엑셀 실습", rows
+    assert rows["t2"]["value"] == "OA·사무"
+    set_setting(db, rules.GLOBAL_KEY, "")
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 7, web.fields_from(raw), use_ai=False)}
+    assert rows["t1"]["value"] == "Python·SQL ・ 엑셀 실습"   # 규칙이 없으면 그대로

@@ -182,6 +182,8 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
     from app.services.profile import resume
     resume.refresh_auto(conn)
     res_items = resume.items(conn)
+    from app.services.postings import rules
+    marks = rules.marks_of(conn, f["posting_id"])
     rows, cache = [], {}
     img_ok = doc.images_supported(f["format"])
     for fd in fields:
@@ -202,6 +204,8 @@ def view(conn: sqlite3.Connection, fid: int) -> dict:
         source = "manual" if val else None
         if not val and key:
             val = web.key_value(conn, key, res_items, prof)
+            if val and fd.kind != "essay":
+                val = rules.scrub(val, marks)   # 자소서 규칙의 「가운뎃점(·) 쓰지 않기」 같은 기호는 이력서 값에서도 뺀다
             source = "data" if val else None
         gone = "" if val else web._not_in_history(res_items, key)
         n = len(val) if val else 0
