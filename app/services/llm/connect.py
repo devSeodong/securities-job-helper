@@ -101,10 +101,26 @@ def _codex_status(exe: str, label: str) -> AiStatus:
 
 def forget() -> None:
     _CODEX.clear()
+    _STATUS.clear()
+
+
+_STATUS: dict[str, tuple[float, AiStatus]] = {}
+STATUS_TTL = 60
 
 
 def all_status() -> list[AiStatus]:
-    return [status(n) for n in ("claude", "gemini", "gpt")]
+    """세 CLI 의 로그인 상태. CLI 하나 묻는 데 1~3초씩 걸려서(설정 화면이 늦게 뜨던 것) 한꺼번에 묻고 1분 기억한다.
+    로그인·설치 버튼을 누르면 `forget()` 으로 지워 바로 다시 묻는다."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    names = ("claude", "gemini", "gpt")
+    now = time.monotonic()
+    todo = [n for n in names if not (n in _STATUS and now - _STATUS[n][0] < STATUS_TTL)]
+    if todo:
+        with ThreadPoolExecutor(len(todo)) as ex:
+            for n, st in zip(todo, ex.map(status, todo)):
+                _STATUS[n] = (time.monotonic(), st)
+    return [_STATUS[n][1] for n in names]
 
 
 def open_terminal(command: str, title: str) -> None:

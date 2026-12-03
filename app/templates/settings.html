@@ -205,7 +205,7 @@
     <input type="hidden" name="title" value="">
     <button class="btn btn--weak" type="submit">더하기</button>
   </form>
-  <p class="muted small">노션은 로그인할 때 허용한 페이지와 그 하위만 앱에 보여 줘요. 목록에 없으면 노션에서 그 페이지 오른쪽 위 ••• → 연결 → 이 앱 추가{% if notion.oauth_ready %}, 또는 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용{% endif %}해 주세요. 이미 고른 페이지의 하위 페이지는 목록에서 빼요.</p>
+  <p class="muted small">목록은 5분마다 새로 읽어요. 노션에서 연결을 더했다면 <a href="/settings?fresh=1#notion-read">목록 새로 고침</a>. 노션은 로그인할 때 허용한 페이지와 그 하위만 앱에 보여 줘요. 목록에 없으면 노션에서 그 페이지 오른쪽 위 ••• → 연결 → 이 앱 추가{% if notion.oauth_ready %}, 또는 <a href="/settings/notion/login">노션으로 다시 로그인</a>해서 허용{% endif %}해 주세요. 이미 고른 페이지의 하위 페이지는 목록에서 빼요.</p>
   <h3 class="subhead nread__step">2. 고른 페이지{% if notion.read.pages %} {{ notion.read.pages|length }}개{% endif %}</h3>
   {% if notion.read.pages %}
   <table class="ltable nread__list"><tbody>

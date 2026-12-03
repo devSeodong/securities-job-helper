@@ -79,3 +79,23 @@ def test_resume_build_job_is_not_shown_twice_with_ledger(client, monkeypatch):
 def test_elapsed_reads_as_minutes():
     from app.routes.pages import _took
     assert (_took(42), _took(565), _took(600), _took(3720)) == ("42초", "9분 25초", "10분", "1시간 2분")
+
+
+def test_progress_says_it_is_waiting_for_the_first_answer(client, monkeypatch):
+    """숫자는 AI 답이 끝나야 올라가서 0/22 에 오래 머문다. 그동안 기다린 시간을 보여 줘서 멈춘 것처럼 안 보이게."""
+    now = time.time()
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": True, "done": 0, "total": 22, "started": now - 200,
+                                                    "call_started": now - 200})
+    j = client.get("/progress").json()["jobs"][0]
+    assert "AI 답 기다리는 중" in j["detail"] and "3분" in j["detail"]
+
+
+def test_old_ledger_stop_notice_goes_away_when_a_new_run_starts(client, monkeypatch):
+    """감시가 남긴 「멈췄어요」(예: 이번 달 한도)는 버튼으로 다시 시작하면 지난 일이라 안 보인다."""
+    w = client.app.state.watcher
+    w.ledger_error, w.ledger_no_ai, w.ledger_last = "이번 달 AI 한도를 다 썼어요", False, "2026-12-03T21:33:00"
+    assert w.state()["ledger_error"]
+    from datetime import datetime
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": True, "done": 0, "total": 22,
+                                                    "started": datetime(2026, 12, 3, 21, 34).timestamp(), "call_started": 0})
+    assert w.state()["ledger_error"] is None

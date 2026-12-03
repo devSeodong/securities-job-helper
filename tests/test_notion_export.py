@@ -446,3 +446,27 @@ def test_under_finds_every_descendant_of_chosen_pages():
              {"id": "d-4", "parent": None}, {"id": "e-5", "parent": "d4"}]
     assert under(pages, {"a1"}) == {"b2", "c3"}
     assert under(pages, set()) == set()
+
+
+def test_settings_page_reuses_the_notion_page_list(monkeypatch):
+    """설정 화면을 열 때마다 노션에 허용한 페이지를 끝까지 다시 묻지 않는다(늦게 뜨던 것). fresh 면 다시 묻는다."""
+    from app.services.notion import export
+    calls = []
+    monkeypatch.setattr(export, "shared_pages", lambda t: calls.append(t) or [{"id": "a", "title": "A"}])
+    assert export.shared_pages_cached("tok") == [{"id": "a", "title": "A"}]
+    export.shared_pages_cached("tok")
+    assert len(calls) == 1
+    export.shared_pages_cached("tok", fresh=True)
+    assert len(calls) == 2
+
+
+def test_ai_status_is_asked_together_and_remembered(monkeypatch):
+    from app.services.llm import connect
+    calls = []
+    monkeypatch.setattr(connect, "status", lambda n: calls.append(n) or connect.AiStatus(n, n, True, True))
+    assert [a.name for a in connect.all_status()] == ["claude", "gemini", "gpt"]
+    connect.all_status()
+    assert sorted(calls) == ["claude", "gemini", "gpt"]
+    connect.forget()
+    connect.all_status()
+    assert len(calls) == 6

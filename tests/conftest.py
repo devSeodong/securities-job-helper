@@ -40,6 +40,18 @@ def _no_render(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_status_caches():
+    """설정 화면이 기억해 두는 AI 로그인 상태·노션 페이지 목록이 테스트끼리 섞이지 않게."""
+    from app.services.llm import connect
+    from app.services.notion import export
+    connect.forget()
+    export._SHARED.clear()
+    yield
+    connect.forget()
+    export._SHARED.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_ai(monkeypatch):
     """테스트 PC 에 깔린 진짜 CLI(claude 등)를 부르지 않는다. AI 가 필요한 테스트는 가짜 공급자를 직접 넘기거나 모듈의 pick_provider 를 바꾼다."""
     from app.services.llm import client

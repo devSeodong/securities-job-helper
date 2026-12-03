@@ -26,7 +26,12 @@ def settings_page(request: Request):
     conn = request.app.state.db
     message = getattr(request.app.state, "flash", None)
     request.app.state.flash = None
-    ais = connect.all_status()
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as ex:   # AI 로그인 확인과 노션 페이지 목록을 같이 묻는다(따로 하면 둘을 더한 만큼 기다림)
+        ai_job = ex.submit(connect.all_status)
+        notion_job = ex.submit(notion_state, conn, request.app.state.paths.data_dir,
+                               request.query_params.get("fresh") == "1")
+        ais, nstate = ai_job.result(), notion_job.result()
     ready = [a for a in ais if a.logged_in]
     page = dict(nav_page("/settings"))
     page["headline"] = (f"AI {len(ready)}개가 연결돼 있어요" if ready else "AI를 연결해 주세요")
@@ -35,7 +40,7 @@ def settings_page(request: Request):
         "ledger_auto": get_setting(conn, "ledger.auto", True),
         "rebuild_calls": __import__("app.services.profile.resume", fromlist=["rebuild_calls"]).rebuild_calls(conn),
         "ledger_provider": get_setting(conn, "llm.ledger") or "",
-        "notion": notion_state(conn, request.app.state.paths.data_dir),
+        "notion": nstate,
         "essay_rules": get_setting(conn, "essay.rules", "") or "",
         "images": {k: bool(forms_store.image_path(conn, k)) for k in forms_store.IMAGE_KEYS},
         "usage": usage.month(conn), "budget": {k: usage.setting(conn, k) for k in usage.DEFAULTS},
@@ -54,7 +59,7 @@ COLLECT_JOBS = ["리서치", "IB", "리스크", "WM", "S&T", "디지털", "IT", 
 TOGGLES = {"budget.quick_only_80", "budget.preview", "llm.reuse", "llm.light"}
 
 
-def notion_state(conn, data_dir=None) -> dict:
+def notion_state(conn, data_dir=None, fresh: bool = False) -> dict:
     creds = notion.load_credentials()
     parent = get_setting(conn, "notion.parent_id")
     st = {
@@ -72,7 +77,7 @@ def notion_state(conn, data_dir=None) -> dict:
     st["read"] = {"pages": get_setting(conn, nread.READ_PAGES) or [], "last": get_setting(conn, nread.LAST_READ), "choices": []}
     if creds:   # 앱이 볼 수 있는 페이지: 올릴 곳 고르기·읽어 올 곳 고르기에 같이 쓴다
         try:
-            shared = notion.shared_pages(creds["access_token"])
+            shared = notion.shared_pages_cached(creds["access_token"], fresh)
         except notion.NotionError:
             shared = []
         if not parent:  # 로그인은 했는데 올릴 페이지를 아직 안 고름
@@ -345,7 +350,7 @@ def notion_callback(request: Request, code: str = "", state: str = "", error: st
         notion.save_credentials({"kind": "oauth", "access_token": data["access_token"],
                                  "refresh_token": data.get("refresh_token"),
                                  "workspace_name": data.get("workspace_name")})
-        pages = notion.shared_pages(data["access_token"])
+        pages = notion.shared_pages_cached(data["access_token"], fresh=True)
     except notion.NotionError as e:
         return _flash(request, str(e))
     if len(pages) == 1:
