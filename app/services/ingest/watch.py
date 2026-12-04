@@ -103,11 +103,25 @@ class FolderWatcher:
         return bool(self._thread and self._thread.is_alive())
 
     def state(self) -> dict:
+        error, no_ai = self.ledger_error, self.ledger_no_ai
+        if error and self._ledger_rerun_since():   # 버튼으로 다시 시작했으면 예전에 멈춘 까닭은 지난 일
+            error, no_ai = None, False
         return {"status": self.status, "version": self.version,
                 "last_checked": self.last_checked, "error": self.last_error,
-                "ledger": self.ledger_status, "ledger_error": self.ledger_error,
-                "ledger_no_ai": self.ledger_no_ai, "ledger_last": self.ledger_last,
+                "ledger": self.ledger_status, "ledger_error": error,
+                "ledger_no_ai": no_ai, "ledger_last": self.ledger_last,
                 "progress": dict(PROGRESS) if self.status == "reading" else None}
+
+    def _ledger_rerun_since(self) -> bool:
+        """감시가 장부 정리를 끝낸 뒤 「장부 새로 정리」 버튼 같은 다른 곳에서 정리를 다시 시작했는지."""
+        from app.services.ledger.update import PROGRESS as LEDGER
+        if not self.ledger_last:
+            return False
+        try:
+            ended = datetime.fromisoformat(self.ledger_last).timestamp()
+        except ValueError:
+            return False
+        return LEDGER.get("started", 0) > ended
 
     # 안쪽 ---------------------------------------------------------------
     def _run(self) -> None:

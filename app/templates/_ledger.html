@@ -7,7 +7,7 @@
 {% endmacro %}
 {% macro ledger_note(st) %}
 {% if st.busy %}
-<div class="catnote"><p>장부를 정리하고 있어요. 다른 화면으로 가도 계속되고, 끝나면 이 화면이 바뀌어요.</p></div>
+<div class="catnote" data-while="ledger resume"><p>장부를 정리하고 있어요. 다른 화면으로 가도 계속되고, 끝나면 이 화면이 바뀌어요.</p></div>
 {% elif st.stale %}
 <div class="catnote catnote--warn">
   <p>{% if st.rebuild %}장부를 새 방식으로 처음부터 다시 정리해야 해요. 이력서 줄과 경험 카드를 서로 묶어 빠진 곳을 찾아요.{% else %}아직 장부에 안 넣은 자료 문단이 {{ "{:,}".format(st.pending) }}개 있어요.{% endif %}</p>

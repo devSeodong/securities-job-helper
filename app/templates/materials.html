@@ -242,8 +242,9 @@
       <div class="card__head">
         <h2 class="card__title">내 자료 {{ o.total }}개{% if o.skipped %} <span class="muted small">뺀 파일 {{ o.skipped }}개</span>{% endif %} {{ tip("필요 없는 파일은 눌러서 「이 파일 통째로 빼기」를 누르면 AI에 안 보내요. 원본은 그대로예요.") }}</h2>
         <span class="card__tools">{% if o.files|length > 1 %}{{ finder("#files", "li", "파일 찾기") }}{% endif %}
-        {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" data-toggle="files">전체 보기</button>{% endif %}</span>
+        {% if o.files|length > 6 %}<button class="btn btn--ghost" type="button" id="files-all-open">전체 보기</button>{% endif %}</span>
       </div>
+      <div id="files-wrap">
       <ul class="rows{% if o.files|length > 6 %} is-collapsed{% endif %}" data-collapse id="files">
         {% for f in o.files %}
         <li>
@@ -270,6 +271,16 @@
         </li>
         {% endfor %}
       </ul>
+      </div>
+      {% if o.files|length > 6 %}
+      {# 전체 보기는 모달에서: 같은 목록을 모달로 옮겨 다 보여 주고 찾게 하고, 닫으면 카드로 돌려놓는다 #}
+      <dialog class="modal files-modal" id="files-all" aria-labelledby="files-all-title">
+        <div class="card__head"><h2 class="card__title" id="files-all-title">내 자료 {{ o.total }}개</h2>
+          <button class="btn btn--weak btn--sm" type="button" data-files-close>닫기</button></div>
+        {{ finder("#files-wrap #files", "li", "파일 이름·폴더·형식으로 찾기") }}
+        <div class="files-modal__list" id="files-all-list"></div>
+      </dialog>
+      {% endif %}
     </section>
 
     {# 5. 바로 넣기: 메모·사진을 폴더에 파일로 저장하고 바로 읽는다 #}
@@ -344,6 +355,21 @@
     b.textContent = b.textContent === b.dataset.value ? "{{ PRIVATE_NOTE }}" : b.dataset.value;
   }));
 
+  // 내 자료 전체 보기: 카드의 목록을 모달로 옮겨 다 보이고 찾게 한다. 닫으면 돌려놓고 앞 6개만 보인다
+  const fdlg = document.getElementById("files-all");
+  if (fdlg) {
+    const wrap = document.getElementById("files-wrap"), flist = document.getElementById("files");
+    const home = wrap.parentNode, after = wrap.nextSibling, slot = document.getElementById("files-all-list");
+    const fq = fdlg.querySelector("input[data-find]");
+    const clear = () => document.querySelectorAll('input[data-find$="#files"]').forEach(i => { i.value = ""; i.dispatchEvent(new Event("input")); });
+    document.getElementById("files-all-open").addEventListener("click", () => {
+      clear(); slot.appendChild(wrap); flist.classList.remove("is-collapsed"); fdlg.showModal(); fq.focus();
+    });
+    fdlg.addEventListener("close", () => { clear(); home.insertBefore(wrap, after); flist.classList.add("is-collapsed"); });
+    fdlg.querySelector("[data-files-close]").addEventListener("click", () => fdlg.close());
+    fdlg.addEventListener("click", e => { if (e.target === fdlg) fdlg.close(); });
+  }
+
   // 첨부: 끌어다 놓기 · 붙여넣기 · 고르기. 고른 파일은 메모와 같이 보낸다(저장·초안 정리)
   const input = document.getElementById("attach-input");
   const zone = document.getElementById("dropzone");
@@ -403,7 +429,7 @@
       const pr = s.progress;
       badge.textContent = (s.status === "reading" && pr && pr.total) ? `읽는 중 ${pr.done}/${pr.total}` + (pr.name ? ` · ${pr.name}` : "") : w[0];
       badge.className = "watch " + w[1];
-      if (s.version !== version && !typing()) location.reload();
+      if (s.version !== version && !typing() && !document.querySelector("dialog[open]")) location.reload();
     } catch (_) { /* 앱이 꺼졌으면 조용히 둔다 */ }
   }, 3000);
 })();

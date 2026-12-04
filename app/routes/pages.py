@@ -261,7 +261,8 @@ def ledger_state(request) -> dict:
         from app.services.profile import resume
         conn = request.app.state.db
         w = getattr(request.app.state, "watcher", None)
-        out["busy"] = _busy("resume") or bool(w and w.ledger_status == "running")
+        # /progress 와 같은 기준이어야 app.js 가 「하는 중」 표시가 끝난 걸 알아본다
+        out["busy"] = _busy("resume") or ledger.PROGRESS["running"] or bool(w and w.ledger_status == "running")
         if not conn.execute("SELECT 1 FROM chunks LIMIT 1").fetchone():
             return out
         out["rebuild"] = resume.needs_rebuild(conn)
@@ -333,8 +334,11 @@ def progress(request: Request) -> dict:
         jobs.append({"kind": "read", "short": "자료 읽는 중", "label": "폴더의 자료를 읽고 있어요", "done": READ["done"], "total": READ["total"],
                      "detail": READ["name"], "eta": eta(READ), "unit": "파일"})
     if LEDGER["running"] or watch.get("ledger") == "running":
+        waited = round(time.time() - LEDGER["call_started"]) if LEDGER["running"] and LEDGER.get("call_started") else 0
+        # 숫자는 AI 답이 하나 끝나야 올라가서, 그 사이에도 돌고 있다는 걸 기다린 시간으로 보여 준다
+        detail = (f"AI 답 기다리는 중 · {_took(waited)} 지났어요 · 한 번에 보통 2~5분 걸려요" if waited >= 5 else "")
         jobs.append({"kind": "ledger", "short": "경험 장부 정리 중", "label": "AI가 경험 장부를 정리하고 있어요", "done": LEDGER["done"],
-                     "total": LEDGER["total"], "detail": "", "eta": eta(LEDGER), "unit": "번"})
+                     "total": LEDGER["total"], "detail": detail, "eta": eta(LEDGER), "unit": "번"})
     elif watch.get("ledger") == "waiting":
         jobs.append({"kind": "ledger", "short": "곧 경험 장부 정리", "label": "폴더가 잠잠해지면 경험 장부를 정리할게요", "done": 0, "total": 0,
                      "detail": "", "eta": None, "unit": ""})

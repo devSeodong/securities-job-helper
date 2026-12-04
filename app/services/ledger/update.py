@@ -35,7 +35,7 @@ CALL_TIMEOUT = 12 * 60
 MIN_BATCH = 1500
 CARD_FIELDS = list(FIELDS)
 # 화면 위 진행 막대용. 「AI 몇 번째 / 전체」와 시작 시각(남은 시간 어림)
-PROGRESS = {"running": False, "done": 0, "total": 0, "started": 0.0}
+PROGRESS = {"running": False, "done": 0, "total": 0, "started": 0.0, "call_started": 0.0}   # call_started: 지금 AI 답을 기다리기 시작한 때
 # 자료가 여러 개면 서로 보태지는 칸. 제목·기간처럼 하나뿐인 칸만 「자료마다 달라요」로 묻는다.
 APPEND_FIELDS = ("situation", "role", "action", "result", "metrics")
 
@@ -165,6 +165,7 @@ def _update_ledger(conn: sqlite3.Connection, provider: Provider | None, max_batc
                         break
                     summary.batches += 1
                     summary.files.update(p["file"] for p in batch)
+                    PROGRESS["call_started"] = time.time()
                     try:
                         run(conn, provider, batch, summary)
                     except LLMTimeout as e:

@@ -417,6 +417,22 @@ def shared_pages(token: str, transport: httpx.BaseTransport | None = None) -> li
     return sorted(pages, key=lambda p: p["title"])
 
 
+_SHARED: dict[str, tuple[float, list[dict]]] = {}
+SHARED_TTL = 300
+
+
+def shared_pages_cached(token: str, fresh: bool = False) -> list[dict]:
+    """설정 화면용. 허용한 페이지를 끝까지 읽으면 노션에 여러 번 물어 몇 초 걸려서 5분 기억한다(「목록 새로 고침」은 fresh)."""
+    import time
+    hit = _SHARED.get(token)
+    if hit and not fresh and time.monotonic() - hit[0] < SHARED_TTL:
+        return hit[1]
+    pages = shared_pages(token)
+    _SHARED.clear()
+    _SHARED[token] = (time.monotonic(), pages)
+    return pages
+
+
 def under(pages: list[dict], roots: set[str]) -> set[str]:
     """roots(하이픈 뺀 id) 아래에 있는 페이지 id 들. 고른 페이지의 하위는 그 페이지를 읽을 때 같이 읽혀서 목록에서 뺀다."""
     parent = {p["id"].replace("-", ""): (p.get("parent") or "").replace("-", "") for p in pages}
