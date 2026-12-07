@@ -1237,3 +1237,19 @@ def test_banned_marks_in_essay_rules_are_left_out_of_resume_values(client):
     set_setting(db, rules.GLOBAL_KEY, "")
     rows = {r["f"]["sjh"]: r for r in web.plan(db, 7, web.fields_from(raw), use_ai=False)}
     assert rows["t1"]["value"] == "Python·SQL ・ 엑셀 실습"   # 규칙이 없으면 그대로
+
+
+def test_label_shared_by_many_fields_is_not_remembered_or_used(client):
+    """이름표를 못 찾아 여러 칸(글 칸·라디오)이 화면 제목 「지원서 작성」을 같이 받으면, 그 이름표로 기억한 값은 쓰지도 새로 남기지도 않는다."""
+    from app.db.settings import get_setting, set_setting
+    from app.services.apply import web
+    db = client.app.state.db
+    db.execute("INSERT INTO postings(id, company, title) VALUES (7, '가나증권', 'IB')")
+    set_setting(db, web.ANSWERS, {web.norm_label("지원서 작성"): "WRONG"})
+    db.commit()
+    fields = [{"sjh": "a", "label": "지원서 작성", "type": "text", "tag": "input", "section": "지원서 작성"},
+              {"sjh": "b", "label": "지원서 작성", "type": "radio", "tag": "input", "options": ["해당", "해당없음"]}]
+    rows = client.post("/ext/plan", json={"pid": 7, "url": "https://apply.example.test/f", "fields": fields}, headers=H).json()["rows"]
+    assert all(r["value"] != "WRONG" for r in rows)
+    client.post("/ext/typed", json={"pid": 7, "label": "지원서 작성", "value": "NEW", "kind": "text", "type": "text"}, headers=H)
+    assert get_setting(db, web.ANSWERS)[web.norm_label("지원서 작성")] == "WRONG"

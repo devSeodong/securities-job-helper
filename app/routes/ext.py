@@ -154,11 +154,12 @@ async def typed(request: Request):
         str(body.get("name") or ""), label, str(body.get("section") or ""), nth)
     placed = resume.learn(conn, key, value, web.ASKED.get(body.get("pid"), frozenset()))
     before = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label))
-    if not (key and resume.is_piece(key, value)):   # 세 칸으로 나뉜 번호의 한 칸은 이름표로도 남기지 않는다
+    # 세 칸으로 나뉜 번호의 한 칸, 여러 칸이 같이 받은 이름표(「지원서 작성」)는 이름표로 남기지 않는다
+    if not (key and resume.is_piece(key, value)) and web.norm_label(label) not in web.SHARED.get(body.get("pid"), frozenset()):
         web.remember(conn, label, value)
     conn.commit()
     kept = placed or (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
-    if not placed and not key and len(label) <= 20:
+    if not placed and not key and len(label) <= 20 and web.norm_label(label) not in web.SHARED.get(body.get("pid"), frozenset()):
         _new_col(request, label, str(body.get("section") or ""), nth, value)
     return {"ok": True, "kept": kept, "key": key if placed else None}
 
