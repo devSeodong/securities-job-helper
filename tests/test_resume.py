@@ -604,3 +604,19 @@ def test_resume_page_offers_merge(client):
     r = client.post("/resume/merge", data={"keep": a, "other": b}, follow_redirects=False)
     assert r.status_code == 303
     assert json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (a,)).fetchone()[0])["발급기관"] == "한국데이터산업진흥원"
+
+
+def test_twins_buttons_keep_the_list_open(client):
+    """「같은 것일 수 있는 줄」에서 합치기·다른 거예요를 눌러도 목록이 열린 채로 돌아와 다음 쌍을 이어서 고른다."""
+    db = client.app.state.db
+    a = _put(db, "자격증", {"자격증명": "SQLD"})
+    b = _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원"})
+    c = _put(db, "자격증", {"자격증명": "ADsP"})
+    d = _put(db, "국가공인민간자격", {"자격명": "데이터분석 준전문가 (ADsP)"})
+    db.commit()
+    assert 'id="twins" open' in client.get("/resume?open=twins").text
+    assert 'id="twins" open' not in client.get("/resume").text
+    r = client.post("/resume/not-same", data={"a": c, "b": d}, follow_redirects=False)
+    assert r.headers["location"] == "/resume?open=twins#twins"
+    r = client.post("/resume/merge", data={"from": "twins", "keep": a, "other": b}, follow_redirects=False)
+    assert r.headers["location"] == "/resume?open=twins#twins"
