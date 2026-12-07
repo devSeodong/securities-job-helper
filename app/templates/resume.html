@@ -45,7 +45,7 @@
 
   <div class="rmain" id="rmain">
   {% if twins %}
-  <details class="rgroup rtwins find-off" id="twins">
+  <details class="rgroup rtwins find-off" id="twins"{% if request.query_params.get("open") == "twins" %} open{% endif %}>
     <summary class="rgroup__head"><h2>같은 것일 수 있는 줄 {{ twins|length }}쌍</h2><span class="sub small">합치면 지원서 칸에 두 줄의 값을 모두 모아 넣어요 {{ tip("이름이 같거나, 같은 경험에서 왔거나, 기관·기간이 겹치는 줄이에요. 다른 것이면 「다른 거예요」를 누르면 다시 묻지 않아요.") }}</span></summary>
     <div class="rtable" style="--cols: 3">
       <div class="rtable__head"><span></span><span>이 줄</span><span>저 줄</span><span>까닭</span><span></span></div>
@@ -54,7 +54,7 @@
         <span><a href="#item-{{ t.b.id }}">{{ t.b.name }}</a> <small class="muted">{{ t.b.sec }}</small></span>
         <span class="muted">{{ t.why }}</span>
         <span class="rtwins__btns">
-          <form method="post" action="/resume/merge"><input type="hidden" name="keep" value="{{ t.a.id }}"><input type="hidden" name="other" value="{{ t.b.id }}"><button class="btn btn--primary btn--sm" type="submit">합치기</button></form>
+          <form method="post" action="/resume/merge"><input type="hidden" name="from" value="twins"><input type="hidden" name="keep" value="{{ t.a.id }}"><input type="hidden" name="other" value="{{ t.b.id }}"><button class="btn btn--primary btn--sm" type="submit">합치기</button></form>
           <form method="post" action="/resume/not-same" data-nobusy><input type="hidden" name="a" value="{{ t.a.id }}"><input type="hidden" name="b" value="{{ t.b.id }}"><button class="btn btn--weak btn--sm" type="submit">다른 거예요</button></form>
         </span>
       </div>{% endfor %}

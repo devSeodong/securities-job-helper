@@ -110,6 +110,8 @@ async def merge(request: Request):
         n = 0
     request.app.state.flash = (f"{n + 1}줄을 한 줄로 합쳤어요. 지원서 채울 때 모은 값을 같이 써요." if n
                                else "합칠 줄이 없어요. 같은 종류의 줄끼리만 합칠 수 있어요.")
+    if form.get("from") == "twins":   # 「같은 것일 수 있는 줄」 목록을 열어 둔 채로 돌아가 다음 쌍을 이어서 고른다
+        return RedirectResponse("/resume?open=twins#twins", status_code=303)
     return RedirectResponse(f"/resume#item-{keep}" if n else "/resume", status_code=303)
 
 
@@ -121,4 +123,4 @@ async def not_same(request: Request):
         resume.not_same(request.app.state.db, int(form.get("a") or 0), int(form.get("b") or 0))
     except (KeyError, ValueError):
         pass
-    return RedirectResponse("/resume#twins", status_code=303)
+    return RedirectResponse("/resume?open=twins#twins", status_code=303)
