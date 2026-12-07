@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 | 글 칸 모양 이름표</title>
+<!-- 요즘 채용 솔루션(antd 기반) 화면 꼴: 칸 이름표가 <label> 이 아니라 글 칸 모양 div.label(contenteditable=false),
+     칸에는 name·id·aria-label 이 하나도 없다. 화면 맨 위 h1 「지원서 작성」 말고는 제목(h2…)이 없다.
+     「경력사항」 한 덩어리 안에 회사명·입사일·퇴사일·고용형태(사이트가 만든 펼침 단추)·직급/직책·근무부서·담당업무가 칸 안 안내 글로만 이름이 있고,
+     날짜는 누르면 달력이 뜨는 읽기 전용 칸(ant-picker), 라디오는 name 없이 보기 글이 옆 div. 값은 모두 가짜 -->
+<style>.blk{margin:10px 0;padding:6px;border:1px solid #eee}</style></head><body>
+<h1 class="Heading ApplyHeader__TitleFont">지원서 작성</h1>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false" placeholder="제목을 입력해 주세요.">성명</div><div class="EditableLabel__RequiredMark">*</div></div>
+  <div class="ApplicationFormLayout__Layout"><div class="ApplicationFormLayout__FormLayout"><div class="ApplicationInputLayout__Layout"><div class="N_Input__Layout"><div class="N_Input__Container">
+    <input type="text" placeholder="내용을 입력해 주세요." maxlength="50" data-expect="{name}">
+  </div></div></div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">영문 성명</div></div>
+  <div class="ApplicationFormLayout__Layout"><div class="ApplicationFormLayout__FormLayout"><div class="ApplicationInputLayout__Layout"><div class="N_Input__Layout"><div class="N_Input__Container">
+    <input type="text" placeholder="내용을 입력해 주세요." maxlength="50" data-expect="">
+  </div></div></div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">생년월일</div></div>
+  <div class="Input__Container DatePickerInput__AntContainer"><div class="ant-picker"><div class="ant-picker-input">
+    <input readonly placeholder="날짜 선택" size="12" autocomplete="off" data-expect="">
+  </div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">경력사항</div></div>
+  <div tabindex="0" class="Checkbox__CheckboxWrapper checkbox"><input type="checkbox" data-expect="false"><span class="Checkbox__Label">해당없음</span></div>
+  <div class="EditableDescription__Input" contenteditable="false">담당업무는 구체적으로 적어 주세요. 고용형태가 기타면 담당업무에 적어 주세요.</div>
+  <div class="FlexBox"><div class="ApplicationInputLayout__Layout ExperienceInputForm__InputLayout">
+    <div class="N_Input__Layout ExperienceInputForm__TopTextInput"><input type="text" placeholder="회사명" autocomplete="organization" data-expect="다라증권"></div>
+    <div class="ant-picker ExperienceInputForm__MiddleDateInput"><div class="ant-picker-input"><input readonly placeholder="입사일" size="12" autocomplete="off" data-expect=""></div></div>
+    <div class="ant-picker ExperienceInputForm__MiddleDateInput"><div class="ant-picker-input"><input readonly placeholder="퇴사일" size="12" autocomplete="off" data-expect=""></div></div>
+    <div class="ExperienceInputForm__CheckboxWrapper"><input type="checkbox" data-expect="false"><span>재직중</span></div>
+    <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger ApplicationSelector__Selector"><span class="Selector__BodyStyle">고용형태</span><div class="Selector__IconWrapper">▾</div></div></div>
+    <div class="N_Input__Layout ExperienceInputForm__MiddleTextInput"><input type="text" placeholder="직급/직책" maxlength="100" data-expect=""></div>
+    <div class="N_Input__Layout ExperienceInputForm__MiddleTextInput"><input type="text" placeholder="근무부서" maxlength="100" data-expect="리서치센터"></div>
+    <div class="N_Input__Layout"><textarea placeholder="담당업무" data-expect="산업 자료 정리"></textarea></div>
+  </div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">가나 아카데미 우수 수료생 여부</div></div>
+  <div class="EditableDescription__Input" contenteditable="false">해당하는 경우 증빙을 함께 올려 주세요.</div>
+  <div class="FlexBox"><div class="ApplicationInputLayout__Layout SingleChoiceInput__OptionInputLayout">
+    <div class="OptionInput__Wrapper"><div class="OptionInput__Container"><div class="FlexBox"><input type="radio" data-expect="false"><div class="ContentEditable OptionInput__Title" contenteditable="false">해당</div></div></div></div>
+    <div class="OptionInput__Wrapper"><div class="OptionInput__Container"><div class="FlexBox"><input type="radio" data-expect="false"><div class="ContentEditable OptionInput__Title" contenteditable="false">해당없음</div></div></div></div>
+  </div></div>
+</div>
+<button type="button" onclick="window.__submitted = true">제출하기</button>
+</body></html>

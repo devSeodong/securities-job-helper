@@ -41,6 +41,7 @@ class WebField:
     fmt: str = ""             # 달력 칸 날짜 모양(YM·YMD)
     search: str = ""          # 검색 창으로 고르는 칸이면 그 버튼 글(학교검색 …)
     off: bool = False         # 꺼진 칸(disabled). 앞 구분 칸을 골라야 켜진다
+    picker: bool = False      # 누르면 달력이 뜨는 읽기 전용 날짜 칸. 앱이 못 넣어서 값만 알려 준다
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
@@ -100,6 +101,7 @@ def fields_from(raw: list[dict]) -> list[WebField]:
             d["label"] = ph
         d["type"] = str(d.get("type") or "text").lower()
         d["off"] = bool(d.get("off"))
+        d["picker"] = bool(d.get("picker"))
         d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
         d["options"] = [str(o) for o in (d.get("options") or [])][:200]
         mx = d.get("maxlength")
@@ -305,6 +307,22 @@ def _name_hint(f: WebField) -> str | None:
     return None
 
 
+SHARED: dict[int, frozenset] = {}   # 공고 → 마지막으로 읽은 지원서에서 여러 칸이 같이 받은 이름표(그 이름표로는 기억도, 기억한 값 쓰기도 안 함)
+
+
+def shared_labels(fields: list) -> frozenset:
+    """한 화면에서 칸 하나를 가리키지 못하는 이름표: 종류가 다른 칸 여럿이 같이 받았거나(성명·라디오가 모두 「지원서 작성」),
+    묶음 제목과 같은 이름표(이름표를 못 찾아 화면 제목을 받은 칸). 휴대폰 [010]-[1234]-[5678] 처럼 같은 글 칸이 잇단 건 칸 하나로 본다."""
+    by: dict[str, set] = {}
+    heads = set()
+    for f in fields:
+        if f.kind == "skip" or not f.label:
+            continue
+        by.setdefault(norm_label(f.label), set()).add((f.kind, f.type))
+        heads |= {norm_label(h) for h in (f.section or "").split(" > ") if h.strip()}
+    return frozenset(k for k, kinds in by.items() if len(kinds) > 1 or k in heads)
+
+
 ASKED: dict[int, frozenset] = {}   # 공고 → 마지막으로 읽은 지원서가 따로 묻는 묶음(지원서에 적은 값을 같은 줄에 넣을 때 씀)
 
 
@@ -351,6 +369,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     res_items = resume.items(conn)
     res_items.asked = ASKED[pid] = resume.asked_of(known.values())   # 이 지원서가 따로 묻는 묶음(인턴 칸이 따로면 경력 칸에 인턴을 또 넣지 않음)
     answers = get_setting(conn, ANSWERS) or {}
+    shared = SHARED[pid] = shared_labels(fields)
     labels = dict(mapping.catalog(conn, pid)) | {"gpa.score": "학점", "gpa.max": "학점 만점"}
     labels |= {k: resume.key_label(k) for k in known.values() if k.startswith("r.")}
     rows = []
@@ -375,7 +394,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             continue
         key = known.get(f.sjh)
         v = key_value(conn, key, res_items, prof)
-        mine = answers.get(norm_label(f.label))
+        mine = None if norm_label(f.label) in shared else answers.get(norm_label(f.label))
         if key:
             row.update(key=key, key_label=labels.get(key, key))
         # 이름표로만 기억한 값(「만점기준 4.5」)은 어느 학교 칸인지 모른다: 장부에 그 묶음 줄이 없으면(대학원) 기억도 안 쓴다
@@ -388,7 +407,11 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             row.update(status="none", why="꺼진 칸이에요. 켜지면 다시 볼게요")
             rows.append(row)
             continue
-        if v:
+        if f.picker:
+            # 달력으로만 고르는 칸: 넣을 수 없으니 장부 값을 알려 주고 직접 고르게 한다(기억한 값은 쓰지 않는다)
+            got = _fit(f, v, key) if v else ""
+            row.update(status="ask", why="달력에서 직접 골라 주세요" + (f" · 내 이력: {got}" if got else ""))
+        elif v:
             row.update(value=_clean(f, _fit(f, v, key), marks), status="ready", why="", _raw=v)
         elif mine:
             row.update(value=_clean(f, _fit(f, mine), marks), status="ready", why="전에 적은 값")

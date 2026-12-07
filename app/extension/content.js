@@ -215,6 +215,26 @@ S.scan = (base) => {
     const a = [...el.attributes].filter((x) => /date|format/i.test(x.name)).map((x) => x.value).join(" ");
     return /\bYMD\b|yy.?mm.?dd/i.test(a) ? "YMD" : /\bYM\b|yy.?mm\b/i.test(a) ? "YM" : "";
   };
+  // 칸 덩어리 맨 앞 이름표가 <label> 이 아니라 글 칸 모양(contenteditable div.label, 「EditableLabel」)인 채용 솔루션 화면.
+  // 그 덩어리에 칸이 하나(또는 라디오 한 묶음)면 그게 칸 이름이고, 여럿이면(경력사항: 회사명·입사일·직급 …) 묶음 이름이라 칸 이름은 칸 안 안내 글로 읽는다
+  const LBL = ".label,[class*=Label__Input],[class*=FieldLabel],[class*=field-label],[class*=FormLabel]";
+  const blocks = new WeakMap();
+  let nb = 0;
+  const block = (el) => {
+    let node = el.parentElement;
+    for (let i = 0; i < 10 && node && node !== document.body; i++, node = node.parentElement) {
+      const ls = [...node.querySelectorAll(LBL)].filter((x) => !x.querySelector(CTRL) && x.tagName !== "LABEL"
+        && lab(x.innerText) && lab(x.innerText).length <= 60 && (x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+      if (!ls.length) continue;
+      const cs = [...node.querySelectorAll(CTRL)].filter((c) => !["checkbox", "hidden"].includes((c.type || "").toLowerCase()));
+      const count = cs.filter((c) => (c.type || "").toLowerCase() !== "radio").length + (cs.some((c) => (c.type || "").toLowerCase() === "radio") ? 1 : 0);
+      if (!blocks.has(node)) blocks.set(node, "b" + (nb++));
+      return { text: lab(ls[ls.length - 1].innerText), many: count > 1, id: blocks.get(node) };
+    }
+    return null;
+  };
+  // 달력 칸(antd DatePicker 처럼 누르면 달력이 뜨는 읽기 전용 칸): 앱이 넣을 수 없어 값만 알려 주고 직접 고르게 한다
+  const picker = (el) => el.readOnly && !!el.closest("[class*=picker],[class*=Picker]");
   const out = [], radios = {};
   // 접힌 드롭다운·닫힌 목록 안의 선택지(조상이 display:none): 칸이 아니라 그 목록 단추로 고르는 것이라 읽지 않는다
   const closed = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).display === "none") return true; return false; };
@@ -229,7 +249,8 @@ S.scan = (base) => {
     // 읽기 전용 칸은 건너뛰되, 옆에 「학교검색」「자격증검색」 같은 검색 버튼이 있으면 검색으로 고르는 칸으로 읽는다
     // 꺼진 칸(disabled)도 읽는다: 「졸업 구분」 같은 앞 칸을 골라야 켜지는 화면이 많다(학교 칸). 앱이 앞 칸부터 넣으면 켜진다
     const sbtn = el.readOnly && type !== "password" ? searchBtn(el) : null;
-    if (el.readOnly && !sbtn) continue;
+    const pick = !sbtn && picker(el);
+    if (el.readOnly && !sbtn && !pick) continue;
     // 치고 Enter 를 누르면 칸 아래에 결과 목록이 뜨는 검색 칸(「학교검색」 「키워드 입력 후 Enter로 검색」)
     const inline = !sbtn && inlineSearch(el);
     if (type !== "radio" && type !== "checkbox" && !shown(el)) continue;
@@ -239,18 +260,22 @@ S.scan = (base) => {
     // 고른 답을 보여 주려고 사이트가 둔 이름 없는 체크(글도 숨김)는 칸이 아니다
     if (type === "checkbox" && !el.name && !el.id && !own(el)) continue;
     const many = type === "checkbox" && el.name && boxes[el.name] >= 3;
-    if ((type === "radio" || many) && el.name && radios[el.name]) {
-      radios[el.name].options.push(own(el) || el.value);
-      el.setAttribute("data-sjh", radios[el.name].sjh);
+    const blk = block(el);
+    // 이름 없는 라디오(보기 글이 옆 div)는 같은 덩어리끼리 한 질문으로 묶는다
+    const group = el.name || (type === "radio" && blk ? "~" + blk.id : "");
+    if ((type === "radio" || many) && group && radios[group]) {
+      radios[group].options.push(own(el) || optText(el));
+      el.setAttribute("data-sjh", radios[group].sjh);
       continue;
     }
     const sjh = prefix + "s" + (n++);
     el.setAttribute("data-sjh", sjh);
     const f = {
       sjh, tag: el.tagName.toLowerCase(), type, name: el.name || el.id || "",
-      label: (type === "radio" || many ? around(el) : (own(el) || around(el))).slice(0, 300),
+      label: (type === "radio" || many ? ((blk && blk.text) || around(el))
+        : (own(el) || (blk ? (blk.many ? (lab(el.getAttribute("placeholder") || "") || around(el)) : blk.text) : around(el)))).slice(0, 300),
       ph: txt(el.getAttribute("placeholder") || ""), fmt: datefmt(el),
-      section: [section(el), (grid(el) || {}).row].filter(Boolean).join(" > ").slice(0, 100), maxlength: el.maxLength > 0 ? el.maxLength : (el.tagName === "TEXTAREA" ? counter(el) : null),
+      section: [section(el), (grid(el) || {}).row, blk && blk.many && type !== "radio" ? blk.text : ""].filter(Boolean).join(" > ").slice(0, 100), maxlength: el.maxLength > 0 ? el.maxLength : (el.tagName === "TEXTAREA" ? counter(el) : null),
       required: !!el.required || el.getAttribute("aria-required") === "true" || starred(el),
       value: type === "password" || type === "radio" ? "" : type === "checkbox" ? (el.checked ? "체크함" : "") : (el.value || ""),
       options: [], off: !!el.disabled,
@@ -262,7 +287,8 @@ S.scan = (base) => {
     }
     // 기간 두 칸이 같은 이름표를 받으면 앞·뒤를 이름표에 적는다(이름표가 칸 바로 옆에 따로 있으면 그대로)
     if (type !== "radio" && !many && !own(el)) f.label = halved(f.label, half(el)).slice(0, 300);
-    if (type === "radio" || many) { f.options = [own(el) || el.value]; if (el.name) radios[el.name] = f; }
+    if (type === "radio" || many) { f.options = [own(el) || optText(el)]; if (group) radios[group] = f; }
+    if (pick) f.picker = true;
     if (many) f.multi = true;
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
     if (inline) {

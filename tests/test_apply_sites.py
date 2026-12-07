@@ -36,6 +36,10 @@ def seed(db) -> None:
     add("수상", {"상훈명": "가나 투자 공모전 대상", "수상일": "2023-11"})
     add("공모전 수상", {"공모전명": "가나 투자 공모전 대상", "주최기관": "가나경제신문", "기여내용": "기업 가치 평가 모형"})
     add("공모전 수상", {"공모전명": "다라 데이터 해커톤 우수상", "주최기관": "다라재단", "수상일": "2022-08"})
+    # 이름표를 못 찾아 화면 제목을 받은 칸에 예전에 적은 값: 이런 이름표로 기억한 값은 어느 칸에도 넣지 않아야 한다
+    from app.db.settings import set_setting
+    from app.services.apply import web
+    set_setting(db, web.ANSWERS, {web.norm_label("지원서 작성"): "WRONG"})
     db.commit()
 
 
