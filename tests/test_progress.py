@@ -93,6 +93,7 @@ def test_progress_says_it_is_waiting_for_the_first_answer(client, monkeypatch):
 def test_old_ledger_stop_notice_goes_away_when_a_new_run_starts(client, monkeypatch):
     """감시가 남긴 「멈췄어요」(예: 이번 달 한도)는 버튼으로 다시 시작하면 지난 일이라 안 보인다."""
     w = client.app.state.watcher
+    monkeypatch.setattr(ledger_update, "PROGRESS", {"running": False, "done": 0, "total": 0, "started": 0})   # 앞 테스트가 돌린 정리 시각이 남지 않게
     w.ledger_error, w.ledger_no_ai, w.ledger_last = "이번 달 AI 한도를 다 썼어요", False, "2026-12-03T21:33:00"
     assert w.state()["ledger_error"]
     from datetime import datetime
