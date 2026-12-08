@@ -251,7 +251,7 @@ S.scan = (base) => {
     }
     return null;
   };
-  // 달력 칸(antd DatePicker 처럼 누르면 달력이 뜨는 읽기 전용 칸): 앱이 넣을 수 없어 값만 알려 주고 직접 고르게 한다
+  // 달력 칸(antd DatePicker 처럼 누르면 달력이 뜨는 읽기 전용 칸): 글자로는 못 넣어서 「차례대로 하기」가 달력을 열어 고른다(S.calendar)
   const picker = (el) => el.readOnly && !!el.closest("[class*=picker],[class*=Picker]");
   const out = [], radios = {};
   // 접힌 드롭다운·닫힌 목록 안의 선택지(조상이 display:none): 칸이 아니라 그 목록 단추로 고르는 것이라 읽지 않는다
@@ -333,7 +333,7 @@ S.scan = (base) => {
     // 기간 두 칸이 같은 이름표를 받으면 앞·뒤를 이름표에 적는다(이름표가 칸 바로 옆에 따로 있으면 그대로)
     if (type !== "radio" && !many && !own(el)) f.label = halved(f.label, half(el)).slice(0, 300);
     if (type === "radio" || many) { f.options = [own(el) || optText(el)]; if (group) radios[group] = f; }
-    if (pick) f.picker = true;
+    if (pick) { f.picker = true; el.setAttribute("data-sjh-picker", "1"); }
     if (many) f.multi = true;
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
     if (inline) {
@@ -356,6 +356,7 @@ S.fill = (items) => {
     if (!els.length) continue;
     const el = els[0], type = (el.type || "").toLowerCase(), v = norm(it.value);
     if (isCombo(el)) continue;   // 펼침 목록은 눌러서 고른다(S.combo, 차례대로 하기에서)
+    if (el.hasAttribute("data-sjh-picker")) continue;   // 달력 칸도 눌러서 고른다(S.calendar)
     if (type === "password" || type === "checkbox" || type === "file") continue;   // 앱은 절대 넣지 않는다
     if (el.disabled) { res[it.sjh] = "off"; continue; }   // 아직 꺼진 칸(앞 칸을 골라야 켜짐)
     try {
@@ -709,6 +710,7 @@ S.fillSteps = async (items, stop, tips) => {
       if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
     } else if (search === "inline") res[it.sjh] = await S.pickInline(it.sjh, it.value, it.hint);
     else if (combo) res[it.sjh] = comboEmpty(el) ? await S.combo(it.sjh, it.value) : "ok";
+    else if (el.hasAttribute("data-sjh-picker")) res[it.sjh] = el.value ? "ok" : await S.calendar(it.sjh, it.value);
     else {
       Object.assign(res, S.fill([it]));
       if (res[it.sjh] === "ok" && el.tagName !== "SELECT" && (el.type || "").toLowerCase() !== "radio") {
@@ -946,6 +948,63 @@ S.combo = async (sjh, value) => {
   const ok = await until(() => !comboEmpty(el) && n(comboText(el)).includes(n(hit[1])), 1500);
   if (document.documentElement.contains(menu) && visible(menu) && !/hidden/i.test(menu.className || "")) await closeMenu(el, menu);
   return ok ? "ok" : "gone";
+};
+
+// 달력 칸 고르기(antd DatePicker 꼴): 칸을 눌러 뜬 달력에서 연도 → 월 → 일 칸을 차례로 누른다.
+// 달력 칸에는 날짜가 title 로 붙어 있다(일 2000-01-15, 월 2000-01, 연 2000). 찾는 칸이 안 보이면 연도 단추로 올라가
+// 연도 목록을 앞뒤(«·»)로 넘긴다. 월만 고르는 달력은 월을 누르면 끝난다. 일이 없는 값(2023-07)으로 일 달력을 만나면 지어 넣지 않는다.
+// 무엇이든 안 되면 달력을 닫고 「nomatch」·「nopopup」: 패널이 「달력에서 직접 골라 주세요」로 짚는다
+const PICKER_POP = ".ant-picker-dropdown,[class*=picker-dropdown],[class*=Picker-dropdown],[class*=picker-popup],[class*=Picker-popup]";
+const pops = () => [...document.querySelectorAll(PICKER_POP)].filter((p) => visible(p) && !/hidden/i.test(typeof p.className === "string" ? p.className : "")
+  && !(p.parentElement && p.parentElement.closest(PICKER_POP)) && p.querySelector("td[title], [class*=cell][title]"));
+S.calendar = async (sjh, value) => {
+  const el = els(sjh)[0];
+  const m = /(\d{4})\D{0,3}(\d{1,2})(?:\D{0,3}(\d{1,2}))?/.exec(value || "");
+  if (!el || !m) return "none";
+  const y = m[1], mo = m[2].padStart(2, "0"), d = m[3] ? m[3].padStart(2, "0") : "";
+  const ym = `${y}-${mo}`, ymd = d ? `${ym}-${d}` : "";
+  const before = new Set(pops());
+  el.focus();
+  press(el);
+  const pop = await until(() => pops().find((p) => !before.has(p)) || pops()[0] || null, 2000);
+  if (!pop) return "nopopup";
+  const close = async () => {
+    for (const t of [el, document.activeElement || document.body]) t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+    await sleep(150);
+    if (visible(pop) && !/hidden/i.test(pop.className || "")) settle();
+    await sleep(100);
+  };
+  const off = (c) => /disabled/i.test(c.className || "") || c.getAttribute("aria-disabled") === "true";
+  const btn = (re) => [...pop.querySelectorAll("button, [role=button], a")].find((b) => visible(b) && re.test(typeof b.className === "string" ? b.className : ""));
+  const shownOk = () => { const v = (el.value || "").replace(/\D/g, ""); return v.startsWith(y + mo) && (!d || v.slice(6, 8) === d) ? "ok" : null; };
+  for (let step = 0; step < 40; step++) {
+    if (running && halt) { await close(); return halt; }
+    if (!visible(pop) || /hidden/i.test(pop.className || "")) break;   // 다 골라서 닫혔다
+    const cells = [...pop.querySelectorAll("td[title], [class*=cell][title]")].filter((c) => visible(c) && !off(c));
+    const by = (t) => cells.filter((c) => c.title === t).sort((a, b) => /in-view/.test(b.className) - /in-view/.test(a.className))[0];
+    const kind = cells.some((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.title)) ? "date" : cells.some((c) => /^\d{4}-\d{2}$/.test(c.title)) ? "month"
+      : cells.some((c) => /^\d{4}$/.test(c.title)) ? "year" : "";
+    let hit = null;
+    if (kind === "date") {
+      if (!d) break;   // 일이 없는 값: 1일로 지어 넣지 않는다
+      hit = by(ymd) || btn(/year-btn/) || btn(/month-btn/);
+    } else if (kind === "month") hit = by(ym) || btn(/year-btn|decade-btn/);
+    else if (kind === "year") {
+      hit = by(y);
+      if (!hit) {
+        const ys = cells.map((c) => +c.title).filter(Boolean);
+        hit = +y < Math.min(...ys) ? btn(/super-prev/) || btn(/prev/) : btn(/super-next/) || btn(/next/);
+      }
+    }
+    if (!hit) break;
+    press(hit);
+    await sleep(150);
+    if (shownOk()) break;
+  }
+  const ok = await until(shownOk, 1000);
+  if (visible(pop) && !/hidden/i.test(pop.className || "")) await close();
+  leave(el);
+  return ok ? "ok" : "nomatch";
 };
 
 const ADD_RE = /^\s*[+＋]?\s*(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가(?:하기)?|더\s*하기|add(?:\s+more)?)\s*[+＋]?\s*$|^\s*[+＋]\s*$/i;
