@@ -42,6 +42,7 @@ class WebField:
     search: str = ""          # 검색 창으로 고르는 칸이면 그 버튼 글(학교검색 …)
     off: bool = False         # 꺼진 칸(disabled). 앞 구분 칸을 골라야 켜진다
     picker: bool = False      # 누르면 달력이 뜨는 읽기 전용 날짜 칸. 앱이 못 넣어서 값만 알려 준다
+    combo: bool = False       # 사이트가 만든 펼침 목록(div 단추 → 보기 목록). tag 는 select 로 온다
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
@@ -102,6 +103,7 @@ def fields_from(raw: list[dict]) -> list[WebField]:
         d["type"] = str(d.get("type") or "text").lower()
         d["off"] = bool(d.get("off"))
         d["picker"] = bool(d.get("picker"))
+        d["combo"] = bool(d.get("combo"))
         d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
         d["options"] = [str(o) for o in (d.get("options") or [])][:200]
         mx = d.get("maxlength")

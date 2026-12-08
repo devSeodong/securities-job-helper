@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 | 사이트가 만든 펼침 목록</title>
+<!-- 채용 솔루션(antd 기반) 화면 꼴: 목록 칸이 <select> 가 아니라 div 단추(ant-dropdown-trigger)이고, 누르면 몸통 끝에 보기 목록
+     (div.ant-dropdown > ul[role=menu] > li[role=menuitem])이 그려진다. 숨은 <select>·값 칸이 없어 단추 글이 곧 값이고,
+     비었을 때는 「성별을 선택해 주세요.」「학력 구분」 같은 안내 글을 회색으로 보여 준다. 학력 구분을 골라야 학교 칸이 생긴다.
+     antd Select(읽기 전용 combobox 칸 + 목록)도 하나. 값은 모두 가짜 -->
+<style>.blk{margin:10px 0;padding:6px;border:1px solid #eee}.ph{color:#AFB5C2}.trig{display:inline-block;min-width:160px;padding:6px;border:1px solid #ccc;cursor:pointer}
+.ant-dropdown{position:absolute;background:#fff;border:1px solid #ccc;z-index:10}.ant-dropdown-hidden{display:none}li{list-style:none;padding:4px 8px;cursor:pointer}
+.ant-select{display:inline-block;min-width:160px;border:1px solid #ccc}.ant-select-dropdown{position:absolute;background:#fff;border:1px solid #ccc}.ant-select-dropdown-hidden{display:none}</style></head><body>
+<h1>지원서 작성</h1>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">성명</div><div class="EditableLabel__RequiredMark"></div></div>
+  <div><input type="text" placeholder="내용을 입력해 주세요." data-expect="{name}"></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">성별</div></div>
+  <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger trig" data-opts="남성|여성" data-expect="" id="sex"><span class="Selector__BodyStyle ph">성별을 선택해 주세요.</span><div class="Selector__IconWrapper">▾</div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">학력사항</div></div>
+  <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger EducationInput__TopSelector trig" data-opts="고등학교|대학교(2,3년)|대학교(4년)|대학원(석사)" id="edu" data-expect=""><span class="Selector__BodyStyle ph">학력 구분</span><div class="Selector__IconWrapper">▾</div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">외국어</div></div>
+  <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger trig" data-opts="TOEIC Speaking|TOEIC|OPIc" data-reveal="lang-score" id="langtest" data-expect="TOEIC"><span class="Selector__BodyStyle ph">시험 종류 선택</span><div class="Selector__IconWrapper">▾</div></div></div>
+  <div id="lang-score" hidden><input type="text" placeholder="점수" data-expect="905"></div>
+</div>
+<div class="blk">
+  <h3>자격증</h3>
+  <div class="ant-select" id="cert" data-expect="투자자산운용사"><div class="ant-select-selector"><span class="ant-select-selection-search"><input role="combobox" readonly aria-label="자격증명" aria-controls="lang-list" style="width:2px;opacity:0"></span><span class="ant-select-selection-placeholder">선택</span></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">경력사항</div></div>
+  <div class="FlexBox">
+    <input type="text" placeholder="회사명" autocomplete="organization" data-expect="다라증권">
+    <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger ExperienceInputForm__CustomSelector trig" data-opts="정규직|계약직|인턴|아르바이트|기타" id="emp" data-expect=""><span class="Selector__BodyStyle ph">고용형태</span><div class="Selector__IconWrapper">▾</div></div></div>
+    <input type="text" placeholder="근무부서" data-expect="리서치센터">
+  </div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">본 채용 공고를 알게 된 경로를 선택해 주시기 바랍니다.</div></div>
+  <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger trig" data-opts="채용 사이트|지인 추천|학교 게시판|기타" data-expect=""><span class="Selector__BodyStyle ph">선택해주세요.</span><div class="Selector__IconWrapper">▾</div></div></div>
+</div>
+<div class="ant-select-dropdown ant-select-dropdown-hidden" id="lang-pop"><div id="lang-list" role="listbox"><div class="ant-select-item ant-select-item-option" role="option">정보처리기사</div><div class="ant-select-item ant-select-item-option" role="option">투자자산운용사</div><div class="ant-select-item ant-select-item-option" role="option">SQLD</div></div></div>
+<button type="button" onclick="window.__submitted = true">제출하기</button>
+<script>
+// antd Dropdown 흉내: 누르면 몸통 끝에 목록을 그리고, 보기를 누르면 단추 글을 바꾸고 목록을 숨긴다(지우지 않고 ant-dropdown-hidden)
+const pops = new Map();
+const close = () => { for (const p of pops.values()) p.classList.add("ant-dropdown-hidden"); document.getElementById("lang-pop").classList.add("ant-select-dropdown-hidden"); };
+document.addEventListener("click", (e) => {
+  const t = e.target.closest(".ant-dropdown-trigger");
+  if (!t) { if (!e.target.closest(".ant-dropdown,.ant-select,.ant-select-dropdown")) close(); return; }
+  close();
+  let pop = pops.get(t);
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.className = "ant-dropdown ant-dropdown-placement-bottomLeft";
+    pop.innerHTML = '<ul class="ant-dropdown-menu" role="menu">' + t.dataset.opts.split("|").map((o) => `<li class="ant-dropdown-menu-item" role="menuitem">${o}</li>`).join("") + "</ul>";
+    pop.addEventListener("click", (ev) => {
+      const li = ev.target.closest("li");
+      if (!li) return;
+      const span = t.querySelector("span");
+      span.textContent = li.textContent; span.classList.remove("ph");
+      t.dataset.value = li.textContent;
+      if (t.dataset.reveal) document.getElementById(t.dataset.reveal).hidden = false;
+      pop.classList.add("ant-dropdown-hidden");
+    });
+    document.body.appendChild(pop);
+    pops.set(t, pop);
+  }
+  const r = t.getBoundingClientRect();
+  pop.style.left = r.left + scrollX + "px"; pop.style.top = r.bottom + scrollY + "px";
+  pop.classList.remove("ant-dropdown-hidden");
+});
+// antd Select 흉내: mousedown 으로 열린다
+document.getElementById("cert").addEventListener("mousedown", (e) => {
+  const pop = document.getElementById("lang-pop"), r = e.currentTarget.getBoundingClientRect();
+  pop.style.left = r.left + scrollX + "px"; pop.style.top = r.bottom + scrollY + "px";
+  pop.classList.remove("ant-select-dropdown-hidden");
+});
+document.getElementById("lang-pop").addEventListener("click", (e) => {
+  const o = e.target.closest("[role=option]");
+  if (!o) return;
+  const sel = document.querySelector("#cert .ant-select-selector");
+  sel.querySelector(".ant-select-selection-placeholder").outerHTML = `<span class="ant-select-selection-item">${o.textContent}</span>`;
+  document.getElementById("cert").dataset.value = o.textContent;
+  document.getElementById("lang-pop").classList.add("ant-select-dropdown-hidden");
+});
+</script>
+</body></html>

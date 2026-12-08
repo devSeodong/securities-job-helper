@@ -29,6 +29,23 @@ const deep = (sel, root = document) => {
   walk(root);
   return out;
 };
+// 사이트가 만든 펼침 목록(<select> 가 아닌 div 단추를 누르면 몸통 끝에 보기 목록이 그려지는 antd Dropdown·Select, role=combobox …).
+// 숨은 <select> 도 값 칸도 없어서 단추에 보이는 글이 곧 값이다. 비었을 때는 「성별을 선택해 주세요.」「병역구분」 같은 안내 글을 보여 준다
+const TRIG = "[class*=ant-dropdown-trigger],.ant-select-selector,[aria-haspopup=listbox],[aria-haspopup=menu],[role=combobox]:not(input):not(select):not(textarea)";
+const MENU = "[role=listbox],[role=menu],.ant-dropdown,.ant-select-dropdown,[class*=dropdown-menu],[class*=DropdownMenu]";
+const COMBO_PH = /(선택|입력)\s*(해\s*주\s*(세요|십시오)|하세요|하십시오)?[.\s]*$|^[-\s]*$|(구분|여부|형태|종류|유형|분류)$/;
+const isCombo = (el) => !!el && el.nodeType === 1 && el.hasAttribute("data-sjh-combo");
+const comboText = (el) => {
+  const x = el.querySelector(".ant-select-selection-item,.ant-select-selection-placeholder");
+  // 화살표 글자(▾ ▼ ⌄)처럼 앞뒤에 붙은 기호는 값이 아니다
+  return ((x || el).innerText || "").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}(]+|[^\p{L}\p{N})]+$/gu, "").trim();
+};
+const comboEmpty = (el) => {
+  if (el.querySelector(".ant-select-selection-placeholder")) return true;
+  const t = comboText(el);
+  return !t || t === el.getAttribute("data-sjh-ph") || COMBO_PH.test(t);
+};
+
 S.scan = (base) => {
   const prefix = base + Math.random().toString(36).slice(2, 6) + "_";
 
@@ -227,7 +244,8 @@ S.scan = (base) => {
         && lab(x.innerText) && lab(x.innerText).length <= 60 && (x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
       if (!ls.length) continue;
       const cs = [...node.querySelectorAll(CTRL)].filter((c) => !["checkbox", "hidden"].includes((c.type || "").toLowerCase()));
-      const count = cs.filter((c) => (c.type || "").toLowerCase() !== "radio").length + (cs.some((c) => (c.type || "").toLowerCase() === "radio") ? 1 : 0);
+      const ts = [...node.querySelectorAll(TRIG)].filter((t) => !(t.parentElement && t.parentElement.closest(TRIG)));
+      const count = cs.filter((c) => (c.type || "").toLowerCase() !== "radio").length + (cs.some((c) => (c.type || "").toLowerCase() === "radio") ? 1 : 0) + ts.length;
       if (!blocks.has(node)) blocks.set(node, "b" + (nb++));
       return { text: lab(ls[ls.length - 1].innerText), many: count > 1, id: blocks.get(node) };
     }
@@ -242,7 +260,34 @@ S.scan = (base) => {
   const boxes = {};
   for (const c of deep("input[type=checkbox]")) if (c.name) boxes[c.name] = (boxes[c.name] || 0) + 1;
   let n = 0;
-  for (const el of deep("input, textarea, select")) {
+  for (const el of deep("input, textarea, select, " + TRIG)) {
+    if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
+      // 사이트가 만든 펼침 목록 단추. 머리글·메뉴의 펼침 단추, 다른 단추 안 단추, 글을 치는 검색형 목록(칸이 따로 읽힘)은 뺀다
+      if (el.parentElement && el.parentElement.closest(TRIG)) continue;
+      if (el.closest("header,nav,[role=navigation],[role=banner],[role=menubar]," + MENU)) continue;
+      if ([...el.querySelectorAll("input,textarea,select")].some((c) => !c.readOnly && (c.type || "").toLowerCase() !== "hidden")) continue;
+      if (!shown(el)) continue;
+      const now = comboText(el);
+      if (!el.hasAttribute("data-sjh-ph") && now && COMBO_PH.test(now)) el.setAttribute("data-sjh-ph", now);
+      const ph = el.getAttribute("data-sjh-ph") || "";
+      const blk = block(el);
+      const sjh = prefix + "s" + (n++);
+      el.setAttribute("data-sjh", sjh);
+      el.setAttribute("data-sjh-combo", "1");
+      let seen = [];
+      try { seen = JSON.parse(el.getAttribute("data-sjh-opts") || "[]"); } catch (e) {}
+      const name = ph.replace(/\s*[을를]?\s*(선택|입력)\s*(해\s*주\s*(세요|십시오)|하세요|하십시오)?[.\s]*$/, "");
+      out.push({
+        sjh, tag: "select", type: "select", name: el.id || "", combo: true,
+        label: (own(el) || (blk ? (blk.many ? (lab(name) || around(el)) : blk.text) : (lab(name) || around(el)))).slice(0, 300),
+        ph, fmt: "",
+        section: [section(el), (grid(el) || {}).row, blk && blk.many ? blk.text : ""].filter(Boolean).join(" > ").slice(0, 100),
+        maxlength: null, required: starred(el), value: comboEmpty(el) ? "" : now,
+        // 첫 보기는 안내 글 자리(<select> 처럼). 보기는 한 번 펼쳐 본 뒤에 안다
+        options: seen.length ? [ph || "선택", ...seen] : [], off: offBtn(el),
+      });
+      continue;
+    }
     const type = (el.tagName === "INPUT" ? (el.type || "text") : el.tagName).toLowerCase();
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue;
     // 비밀번호 칸은 「직접 입력」으로 보여 주려고 자리만 센다. 값은 읽지 않는다.
@@ -310,6 +355,7 @@ S.fill = (items) => {
     const els = deep(`[data-sjh="${it.sjh}"]`);
     if (!els.length) continue;
     const el = els[0], type = (el.type || "").toLowerCase(), v = norm(it.value);
+    if (isCombo(el)) continue;   // 펼침 목록은 눌러서 고른다(S.combo, 차례대로 하기에서)
     if (type === "password" || type === "checkbox" || type === "file") continue;   // 앱은 절대 넣지 않는다
     if (el.disabled) { res[it.sjh] = "off"; continue; }   // 아직 꺼진 칸(앞 칸을 골라야 켜짐)
     try {
@@ -401,6 +447,17 @@ S.learn = (list) => {
     const type = (el.type || "").toLowerCase();
     if (type === "password" || type === "file" || type === "checkbox" || type === "hidden") continue;
     learning.add(el);
+    if (isCombo(el)) {
+      // 펼침 목록은 change 가 없다: 동생이 보기를 누른 뒤 단추 글이 바뀌면 그 글을 보낸다
+      let last = comboText(el);
+      new MutationObserver(() => {
+        const t = comboText(el);
+        if (t === last) return;
+        last = t;
+        if (Date.now() - touched < 3000 && !comboEmpty(el)) send({ type: "sjh-typed", sjh, value: t });
+      }).observe(el, { subtree: true, childList: true, characterData: true });
+      continue;
+    }
     el.addEventListener("change", (e) => {
       if (!e.isTrusted) return;
       let value = "";
@@ -460,7 +517,7 @@ S.point = (sjh, msg, step, remember) => {
   const type = (el.type || "").toLowerCase();
   const done = () => {
     if (type === "checkbox") return group.some((g) => g.checked);
-    if (type === "radio" || el.tagName === "SELECT") return answered(el);   // 「작성안함」·「선택」은 안 고른 것
+    if (type === "radio" || el.tagName === "SELECT" || isCombo(el)) return answered(el);   // 「작성안함」·「선택」은 안 고른 것
     return (el.value || "").trim().length > 0;
   };
   const on = () => {
@@ -469,14 +526,21 @@ S.point = (sjh, msg, step, remember) => {
     if (remember && type !== "password" && type !== "file") {
       if (type === "radio") { const r = group.find((x) => x.checked); value = (r && ((r.labels && r.labels[0] && r.labels[0].innerText) || r.value)) || ""; }
       else if (el.tagName === "SELECT") value = el.options[el.selectedIndex].text;
+      else if (isCombo(el)) value = comboText(el);
       else value = el.value;
     }
     unwait();
     send({ type: "sjh-done", sjh, step, value: (value || "").trim() });
   };
   const evs = type === "checkbox" || type === "radio" || el.tagName === "SELECT" || type === "file" ? ["change"] : ["change", "blur"];
-  for (const g of group) for (const e of evs) g.addEventListener(e, on);
-  stopWait = () => { for (const g of group) for (const e of evs) g.removeEventListener(e, on); };
+  if (isCombo(el)) {
+    const mo = new MutationObserver(() => setTimeout(on, 50));
+    mo.observe(el, { subtree: true, childList: true, characterData: true });
+    stopWait = () => mo.disconnect();
+  } else {
+    for (const g of group) for (const e of evs) g.addEventListener(e, on);
+    stopWait = () => { for (const g of group) for (const e of evs) g.removeEventListener(e, on); };
+  }
   if (done()) setTimeout(on, 600);   // 앞에서 이미 한 칸(예: 켜지기를 기다리며 고른 「졸업 구분」)은 바로 넘어간다
   return true;
 };
@@ -487,6 +551,7 @@ const optText = (r) => ((r.labels && r.labels[0] && r.labels[0].innerText)
   || (r.nextSibling && r.nextSibling.nodeType === 3 && r.nextSibling.textContent.trim())
   || (r.nextElementSibling && !r.nextElementSibling.matches("input,select,textarea") && r.nextElementSibling.innerText) || r.value || "").trim();
 const answered = (c) => {
+  if (isCombo(c)) return !comboEmpty(c);
   if ((c.type || "").toLowerCase() === "radio") {
     const g = c.name ? [...c.getRootNode().querySelectorAll(`input[type=radio][name="${CSS.escape(c.name)}"]`)] : [c];
     const on = g.find((r) => r.checked);
@@ -503,14 +568,14 @@ const sameBlock = (a, b) => {
   return !!p && p.querySelectorAll(HEADS).length <= 1;
 };
 const controller = (el) => {
-  const all = deep("input[type=radio], select, input, textarea");
+  const all = deep("input[type=radio], select, input, textarea, [data-sjh-combo]");
   const at = all.indexOf(el);
   const back = [];
   for (let i = at - 1, n = 0; i >= 0 && n < 14; i--, n++) if (!all[i].disabled && visible(all[i]) && sameBlock(all[i], el)) back.push(all[i]);
   // 학교를 검색해 골라야 켜지는 칸(만점기준 …)이 많다: 앞에 아직 안 고른 검색 칸이 있으면 그게 먼저
   const search = back.find((c) => c.getAttribute("data-sjh-search") && !(c.value || "").trim());
   if (search) return search;
-  return back.find((c) => ((c.type || "").toLowerCase() === "radio" || c.tagName === "SELECT") && !answered(c)) || null;
+  return back.find((c) => ((c.type || "").toLowerCase() === "radio" || c.tagName === "SELECT" || isCombo(c)) && !answered(c)) || null;
 };
 const offBtn = (b) => !!b && (b.disabled || b.getAttribute("aria-disabled") === "true" || /(^|[\s_-])disabled?($|[\s_-])/i.test(b.className || ""));
 
@@ -544,7 +609,8 @@ S.waitOn = async (sjh, msg) => {
 // 사람 손이 먼저: 앱이 채우는 동안 동생이 화면을 누르거나 타자를 치면 그 자리에서 멈춘다(앱이 누른 건 isTrusted 가 아니다).
 // 멈춘 뒤엔 패널에서 「이어서 채우기」를 눌러야만 다시 움직인다
 let running = false, halt = "";
-const human = (e) => { if (running && e.isTrusted && !(layer && layer.contains(e.target))) halt = "human"; };
+const human = (e) => { if (e.isTrusted) touched = Date.now(); if (running && e.isTrusted && !(layer && layer.contains(e.target))) halt = "human"; };
+let touched = 0;   // 동생이 마지막으로 화면을 누르거나 친 때(펼침 목록에서 고른 값을 기억하려고)
 for (const t of ["pointerdown", "keydown", "touchstart"]) document.addEventListener(t, human, true);
 S.halt = () => { if (running) halt = "panel"; return true; };
 
@@ -622,7 +688,8 @@ S.fillSteps = async (items, stop, tips) => {
     // 사이트 창이 떠 있으면 그 창 밖 칸은 건너뛰고(가려짐) 창 안 칸만 넣는다. 창을 닫으면 「이어서 채우기」로 남은 칸을
     if (openPop(el)) { res[it.sjh] = "blocked"; continue; }
     const search = el.getAttribute("data-sjh-search");
-    const isOff = () => el.disabled || (search === "1" && offBtn(searchBtn(el)));
+    const combo = isCombo(el);
+    const isOff = () => el.disabled || (combo && offBtn(el)) || (search === "1" && offBtn(searchBtn(el)));
     if (isOff() && changed) await until(() => !isOff(), 1500);   // 바로 앞에서 고른 칸이 이 칸을 켜는 데 걸리는 시간
     // 칸 밖(바탕)을 눌러야 앞 칸 값을 확인하고 뒤 칸을 켜는 화면(학교·평점 → 만점기준)이 있다: 바탕을 한 번 누르고 잠깐 본다
     if (isOff()) { settle(); await until(() => !isOff(), 800); }
@@ -641,6 +708,7 @@ S.fillSteps = async (items, stop, tips) => {
       res[it.sjh] = await S.pick(it.sjh, it.value, it.hint);
       if (["nopopup", "none"].includes(res[it.sjh]) && controller(el)) res[it.sjh] = "off";
     } else if (search === "inline") res[it.sjh] = await S.pickInline(it.sjh, it.value, it.hint);
+    else if (combo) res[it.sjh] = comboEmpty(el) ? await S.combo(it.sjh, it.value) : "ok";
     else {
       Object.assign(res, S.fill([it]));
       if (res[it.sjh] === "ok" && el.tagName !== "SELECT" && (el.type || "").toLowerCase() !== "radio") {
@@ -655,7 +723,7 @@ S.fillSteps = async (items, stop, tips) => {
       }
     }
     if (res[it.sjh] === "off" && stop) { for (const rest of items.slice(i + 1)) res[rest.sjh] = "later"; break; }
-    changed = ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT") && res[it.sjh] === "ok";
+    changed = ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT" || combo) && res[it.sjh] === "ok";
     if (changed) await sleep(150);   // 고르면 다른 칸이 켜지는 화면
     else if (res[it.sjh] === "ok" && search) changed = true;   // 학교를 고르면 소재지 칸이 켜지는 화면
     S.mark([[it.sjh, res[it.sjh] === "ok" ? "app" : "me"]]);
@@ -833,6 +901,53 @@ S.pickInline = async (sjh, query, hint) => {
 // 「+」(추가) 버튼으로 줄 더 만들기: 장부에 자격증·수상·컴퓨터활용 … 줄이 화면 줄보다 많으면 그만큼 누른다.
 // 칸이 든 묶음(제목 하나 아래) 안의 마지막 추가 버튼을 누르고, 그 이름(award[1].…)의 줄이 늘었는지 본다. 안 늘면 멈춘다(최대 건수)
 // 「+」「추가」「+ 경력 추가」「자격증 추가하기」「Add」. 「추가 질문」처럼 추가가 앞에 오는 글은 아니다
+// 사이트가 만든 펼침 목록 고르기: 단추를 누르고, 새로 뜬 보기 목록에서 같은 글(없으면 한쪽이 다른 쪽을 품는 보기 하나)을 누른다.
+// 맞는 보기가 없으면 목록을 닫고 「nomatch」. 본 보기 글은 단추에 남겨(data-sjh-opts) 다음 읽기 때 앱이 보기 중에서 고를 수 있게 한다
+const press = (el) => {
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  for (const t of ["pointerover", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    const E = t.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
+    el.dispatchEvent(new E(t, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 }));
+  }
+};
+const menus = () => [...document.querySelectorAll(MENU)].filter((m) => visible(m) && !/hidden/i.test(typeof m.className === "string" ? m.className : ""));
+const ITEM = "[role=option],[role=menuitem],[role=menuitemradio],.ant-select-item-option,.ant-dropdown-menu-item,li";
+const choices = (menu) => {
+  const all = [...menu.querySelectorAll(ITEM)].filter((o) => visible(o) && !o.querySelector(ITEM));
+  return all.filter((o) => o.getAttribute("aria-disabled") !== "true" && !/(^|[\s_-])disabled?($|[\s_-])/i.test(typeof o.className === "string" ? o.className : ""))
+    .map((o) => [o, (o.innerText || "").replace(/\s+/g, " ").trim()]).filter(([, t]) => t);
+};
+const closeMenu = async (el, menu) => {
+  for (const t of [document.activeElement || document.body, el]) t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+  await sleep(150);
+  if (document.documentElement.contains(menu) && visible(menu) && !/hidden/i.test(menu.className || "")) press(el);
+  await sleep(150);
+};
+S.combo = async (sjh, value) => {
+  const el = els(sjh)[0];
+  if (!el || !value) return "none";
+  const before = new Set(menus());
+  const ctl = el.getAttribute("aria-controls") || (el.querySelector("[aria-controls]") || { getAttribute: () => "" }).getAttribute("aria-controls");
+  press(el);
+  const menu = await until(() => {
+    const own = ctl && document.getElementById(ctl);
+    if (own && visible(own)) return own.closest(MENU) || own;
+    return menus().find((m) => !before.has(m)) || null;
+  }, 2000);
+  if (!menu) return "nopopup";
+  await sleep(100);   // 보기가 다 그려질 때까지
+  const opts = choices(menu);
+  el.setAttribute("data-sjh-opts", JSON.stringify(opts.map(([, t]) => t).slice(0, 200)));
+  const n = (s) => (s || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase(), v = n(value);
+  const hit = opts.find(([, t]) => n(t) === v)
+    || (() => { const part = opts.filter(([, t]) => v && n(t) && (n(t).includes(v) || v.includes(n(t)))); return part.length === 1 ? part[0] : null; })();
+  if (!hit) { await closeMenu(el, menu); return "nomatch"; }
+  press(hit[0]);
+  const ok = await until(() => !comboEmpty(el) && n(comboText(el)).includes(n(hit[1])), 1500);
+  if (document.documentElement.contains(menu) && visible(menu) && !/hidden/i.test(menu.className || "")) await closeMenu(el, menu);
+  return ok ? "ok" : "gone";
+};
+
 const ADD_RE = /^\s*[+＋]?\s*(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가(?:하기)?|더\s*하기|add(?:\s+more)?)\s*[+＋]?\s*$|^\s*[+＋]\s*$/i;
 const isAdd = (b) => /(^|[\s_-])(btn-?add|add-?btn|add)($|[\s_-])/i.test(typeof b.className === "string" ? b.className : "")
   || ADD_RE.test(btnText(b));
