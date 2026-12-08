@@ -1253,3 +1253,36 @@ def test_label_shared_by_many_fields_is_not_remembered_or_used(client):
     assert all(r["value"] != "WRONG" for r in rows)
     client.post("/ext/typed", json={"pid": 7, "label": "지원서 작성", "value": "NEW", "kind": "text", "type": "text"}, headers=H)
     assert get_setting(db, web.ANSWERS)[web.norm_label("지원서 작성")] == "WRONG"
+
+
+def test_site_dropdown_reads_options_after_a_miss_and_skips_header_menus(page, tmp_path):
+    """사이트가 만든 펼침 목록: 맞는 보기가 없으면 고르지 않고 목록을 닫으며, 본 보기 글은 다음 읽기 때 보기로 보낸다.
+    머리글 메뉴의 펼침 단추는 칸이 아니다. 이미 고른 단추는 값으로 읽는다."""
+    html = """<!doctype html><meta charset="utf-8"><header><div class="ant-dropdown-trigger">내 정보 ▾</div></header>
+    <div class="blk"><div class="label">병역사항</div>
+      <div class="ant-dropdown-trigger" id="mil"><span>병역구분</span></div></div>
+    <div class="blk"><div class="label">보훈여부</div>
+      <div class="ant-dropdown-trigger" id="vet"><span>비대상</span></div></div>
+    <script>
+    document.getElementById("mil").addEventListener("click", () => {
+      let p = document.getElementById("pop");
+      if (!p) { p = document.createElement("div"); p.id = "pop"; p.className = "ant-dropdown";
+        p.innerHTML = '<ul role="menu"><li role="menuitem">군필</li><li role="menuitem">미필</li><li role="menuitem">면제</li></ul>';
+        document.body.appendChild(p); }
+      p.classList.remove("ant-dropdown-hidden");
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("pop").classList.add("ant-dropdown-hidden"); });
+    </script><style>.ant-dropdown-hidden{display:none}</style>"""
+    f = tmp_path / "d.html"
+    f.write_text(html, encoding="utf-8")
+    page.goto(f.as_uri())
+    page.add_script_tag(path=str(CONTENT))
+    got = {x["label"]: x for x in page.evaluate("() => window.__sjh.scan('t')")}
+    assert set(got) == {"병역사항", "보훈여부"}
+    assert got["병역사항"]["value"] == "" and got["병역사항"]["options"] == [] and got["병역사항"]["tag"] == "select"
+    assert got["보훈여부"]["value"] == "비대상"
+    res = page.evaluate("(s) => window.__sjh.fillSteps([{sjh: s, value: '병역필'}], false, {})", got["병역사항"]["sjh"])
+    assert res[got["병역사항"]["sjh"]] == "nomatch"
+    assert page.evaluate("() => getComputedStyle(document.getElementById('pop')).display") == "none"
+    again = {x["label"]: x for x in page.evaluate("() => window.__sjh.scan('t')")}
+    assert again["병역사항"]["options"] == ["병역구분", "군필", "미필", "면제"] and again["병역사항"]["value"] == ""

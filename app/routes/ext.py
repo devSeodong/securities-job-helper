@@ -99,7 +99,7 @@ def _public(r: dict) -> dict:
             "section": f["section"], "row_no": f["row_no"], "required": f["required"],
             "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
             "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or "",
-            "hint": r.get("hint") or [], "choices": len(f.get("options") or [])}
+            "combo": bool(f.get("combo")), "hint": r.get("hint") or [], "choices": len(f.get("options") or [])}
 
 
 @router.post("/plan")

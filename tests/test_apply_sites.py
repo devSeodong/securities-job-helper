@@ -91,7 +91,7 @@ def _expected(page) -> list[tuple[str, str, str]]:
     for fr in page.frames:
         out += fr.evaluate("""() => [...document.querySelectorAll('[data-expect]')].map((e) => [
             e.id || e.name || e.getAttribute('aria-label') || e.outerHTML.slice(0, 60), e.dataset.expect,
-            e.type === 'checkbox' || e.type === 'radio' ? String(e.checked) : (e.value || '')]).concat(
+            e.type === 'checkbox' || e.type === 'radio' ? String(e.checked) : 'value' in e ? (e.value || '') : (e.dataset.value || '')]).concat(
             [...document.querySelectorAll('[data-want]')].filter((h) => h.shadowRoot).map((h) => [
             h.getAttribute('label') || h.tagName, h.dataset.want, (h.shadowRoot.querySelector('input,select,textarea') || {}).value || '']))""")
     return [(n, want.format(**PERSON), got) for n, want, got in out]
