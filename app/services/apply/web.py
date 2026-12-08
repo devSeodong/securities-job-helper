@@ -218,6 +218,15 @@ def _fit(f: WebField, value: str, key: str | None = None) -> str:
     return value
 
 
+def _picker_day(value: str) -> str:
+    """달력 칸에 고를 날짜: 2000-01-15, 일이 없으면 2000-01. 날짜가 아니면 빈 값."""
+    m = re.search(r"(\d{4})\D{0,3}(\d{1,2})(?:\D{0,3}(\d{1,2}))?", value or "")
+    if not m or not 1 <= int(m.group(2)) <= 12 or (m.group(3) and not 1 <= int(m.group(3)) <= 31):
+        return ""
+    y, mo = m.group(1), int(m.group(2))
+    return f"{y}-{mo:02d}-{int(m.group(3)):02d}" if m.group(3) else f"{y}-{mo:02d}"
+
+
 def date_part(options: list[str]) -> str | None:
     """「2015년 · 2016년 …」「1월 · 2월 …」처럼 날짜를 나눠 고르는 목록이면 Y·M·D."""
     nums = [int(m[1]) for o in options if (m := re.match(r"^\s*0?(\d{1,4})\s*[년월일]?\s*$", o))]
@@ -410,9 +419,13 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         if f.picker:
-            # 달력으로만 고르는 칸: 넣을 수 없으니 장부 값을 알려 주고 직접 고르게 한다(기억한 값은 쓰지 않는다)
-            got = _fit(f, v, key) if v else ""
-            row.update(status="ask", why="달력에서 직접 골라 주세요" + (f" · 내 이력: {got}" if got else ""))
+            # 달력으로만 고르는 칸: 장부에 날짜가 있으면 「차례대로 하기」가 달력을 열어 연도 → 월 → 일을 누른다(content.js S.calendar).
+            # 값은 2000-01-15(일이 없으면 2000-01). 날짜가 아니거나 없으면 직접 고르게 한다(기억한 값은 쓰지 않는다)
+            day = _picker_day(v) if v else ""
+            if day:
+                row.update(value=day, status="ready", why="달력을 열어 골라요", _raw=v)
+            else:
+                row.update(status="ask", why="달력에서 직접 골라 주세요" + (f" · 내 이력: {_fit(f, v, key)}" if v else ""))
         elif v:
             row.update(value=_clean(f, _fit(f, v, key), marks), status="ready", why="", _raw=v)
         elif mine:

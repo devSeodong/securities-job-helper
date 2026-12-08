@@ -1,0 +1,105 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 | 누르면 뜨는 달력</title>
+<!-- antd DatePicker 꼴 달력 칸: 칸은 읽기 전용이라 글자로는 못 넣고, 누르면 몸통 끝에 달력(.ant-picker-dropdown)이 뜬다.
+     달력 칸에는 날짜가 title 로 붙는다(일 1999-01-05, 월 2023-07, 연 1999). 머리글의 연도 단추로 연도 목록, «·» 로 10년씩 넘긴다.
+     생년월일은 몇십 년 전이라 연도 목록을 여러 번 넘겨야 하고, 인턴 기간은 월만 고르는 달력이다.
+     맨 아래 칸은 글자로 치는 보통 날짜 칸(리크루터 꼴): 그대로 글자로 넣어야 한다. 값은 모두 가짜 -->
+<style>.blk{margin:10px 0;padding:6px;border:1px solid #eee}
+.ant-picker-dropdown{position:absolute;background:#fff;border:1px solid #ccc;padding:4px;z-index:10}
+.ant-picker-dropdown-hidden{display:none}.ant-picker-cell{padding:2px 4px;cursor:pointer}.ant-picker-cell-disabled{color:#ccc}</style></head><body>
+<h1>지원서 작성</h1>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">성명</div></div>
+  <div class="N_Input__Layout"><input type="text" placeholder="내용을 입력해 주세요." data-expect="{name}"></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">생년월일</div></div>
+  <div class="DatePickerInput__AntContainer"><div class="ant-picker" data-mode="date"><div class="ant-picker-input">
+    <input readonly placeholder="날짜 선택" size="12" autocomplete="off" data-expect="1999-01-05">
+  </div></div></div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">인턴 경력</div></div>
+  <div class="FlexBox">
+    <div class="N_Input__Layout"><input type="text" placeholder="회사명" data-expect="다라증권"></div>
+    <div class="ant-picker" data-mode="month"><div class="ant-picker-input"><input readonly placeholder="시작년월" size="12" autocomplete="off" data-expect="2023-07"></div></div>
+    <div class="ant-picker" data-mode="month"><div class="ant-picker-input"><input readonly placeholder="종료년월" size="12" autocomplete="off" data-expect="2023-08"></div></div>
+  </div>
+</div>
+<div class="ApplicationFormInput__Layout blk">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">지원 가능일</div></div>
+  <div class="ant-picker" data-mode="date"><div class="ant-picker-input"><input readonly placeholder="날짜 선택" size="12" autocomplete="off" data-expect=""></div></div>
+</div>
+<div class="blk"><label for="hsin">고등학교 입학년월</label>
+  <input type="text" id="hsin" name="highschool.entranceDate" data-format="YM" data-expect="2015.03"></div>
+<button type="button" onclick="window.__submitted = true">제출하기</button>
+<script>
+// 아주 작은 antd 꼴 달력. 오늘은 2026-12 로 둔다(테스트가 날짜에 따라 달라지지 않게)
+const pad = (n) => String(n).padStart(2, "0");
+let openOne = null;
+for (const wrap of document.querySelectorAll(".ant-picker")) {
+  const input = wrap.querySelector("input"), mode = wrap.dataset.mode;
+  const pop = document.createElement("div");
+  pop.className = "ant-picker-dropdown ant-picker-dropdown-hidden";
+  document.body.appendChild(pop);
+  let view, y, m;
+  const cell = (title, text, inView = true) => `<td title="${title}" class="ant-picker-cell${inView ? " ant-picker-cell-in-view" : ""}"><div class="ant-picker-cell-inner">${text}</div></td>`;
+  const draw = () => {
+    let head = `<button type="button" class="ant-picker-header-super-prev-btn">«</button>`;
+    if (view === "date") head += `<button type="button" class="ant-picker-header-prev-btn">‹</button>`;
+    const d0 = Math.floor(y / 10) * 10;
+    head += `<div class="ant-picker-header-view">` + (view === "year" ? `<button type="button" class="ant-picker-decade-btn">${d0}-${d0 + 9}</button>`
+      : `<button type="button" class="ant-picker-year-btn">${y}년</button>` + (view === "date" ? `<button type="button" class="ant-picker-month-btn">${m}월</button>` : "")) + `</div>`;
+    if (view === "date") head += `<button type="button" class="ant-picker-header-next-btn">›</button>`;
+    head += `<button type="button" class="ant-picker-header-super-next-btn">»</button>`;
+    let body = "<tr>";
+    if (view === "date") {
+      const first = new Date(y, m - 1, 1), start = new Date(y, m - 1, 1 - first.getDay());
+      for (let i = 0; i < 42; i++) {
+        const t = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+        if (i && i % 7 === 0) body += "</tr><tr>";
+        body += cell(`${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, t.getDate(), t.getMonth() === m - 1);
+      }
+    } else if (view === "month") {
+      for (let i = 1; i <= 12; i++) { body += cell(`${y}-${pad(i)}`, `${i}월`); if (i % 3 === 0 && i < 12) body += "</tr><tr>"; }
+    } else {
+      for (let i = -1; i <= 10; i++) { body += cell(`${d0 + i}`, d0 + i, i >= 0 && i <= 9); if ((i + 2) % 3 === 0 && i < 10) body += "</tr><tr>"; }
+    }
+    pop.innerHTML = `<div class="ant-picker-panel"><div class="ant-picker-header">${head}</div><table class="ant-picker-content"><tbody>${body}</tr></tbody></table></div>`;
+  };
+  const close = () => { pop.className = "ant-picker-dropdown ant-picker-dropdown-hidden"; if (openOne === close) openOne = null; };
+  const open = () => {
+    if (!pop.className.includes("hidden")) return;
+    if (openOne) openOne();
+    view = mode === "month" ? "month" : "date"; y = 2026; m = 12;
+    const r = input.getBoundingClientRect();
+    pop.style.left = r.left + scrollX + "px"; pop.style.top = r.bottom + scrollY + 4 + "px";
+    pop.className = "ant-picker-dropdown"; openOne = close; draw();
+  };
+  input.addEventListener("mousedown", open);
+  input.addEventListener("click", open);
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  pop.addEventListener("mousedown", (e) => e.stopPropagation());
+  pop.addEventListener("click", (e) => {
+    const b = e.target.closest("button, td");
+    if (!b) return;
+    const c = b.className;
+    if (c.includes("super-prev")) y -= view === "year" ? 10 : 1;
+    else if (c.includes("super-next")) y += view === "year" ? 10 : 1;
+    else if (c.includes("header-prev")) { m -= 1; if (m < 1) { m = 12; y -= 1; } }
+    else if (c.includes("header-next")) { m += 1; if (m > 12) { m = 1; y += 1; } }
+    else if (c.includes("year-btn")) view = "year";
+    else if (c.includes("month-btn")) view = "month";
+    else if (b.tagName === "TD") {
+      const t = b.title;
+      if (view === "year") { y = +t; view = "month"; }
+      else if (view === "month") {
+        if (mode === "month") { input.value = t; input.dispatchEvent(new Event("change", { bubbles: true })); return close(); }
+        [y, m] = t.split("-").map(Number); view = "date";
+      } else { input.value = t; input.dispatchEvent(new Event("change", { bubbles: true })); return close(); }
+    }
+    draw();
+  });
+  document.addEventListener("mousedown", (e) => { if (!wrap.contains(e.target)) close(); });
+}
+</script>
+</body></html>

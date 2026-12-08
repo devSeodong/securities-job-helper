@@ -301,6 +301,7 @@ const PICK = {
   picked: (v) => `「${v}」를 골랐어요. 창에서 맞게 들어갔는지 확인해 주세요`,
   off: (v) => `아직 꺼진 칸이에요. 앞의 구분을 고른 뒤 「${v}」를 찾아 골라 주세요`,
   combo: (v) => `목록을 눌러 「${v}」에 맞는 걸 골라 주세요`,
+  picker: (v) => `달력을 눌러 「${v}」를 직접 골라 주세요`,
 };
 
 // 사이트별 요령: 그 사이트에서 먹힌 날짜 모양 같은 것. 다음에 같은 사이트를 만나면 그 모양부터 넣는다
@@ -341,6 +342,7 @@ async function fill_rows(rows, stop) {
       if (r && HELD[res[it.sjh]]) { held.push(r); why ||= res[it.sjh]; continue; }
       if (r && (res[it.sjh] === "off" || res[it.sjh] === "later")) { offs.push(r); if (res[it.sjh] === "later") halted = true; continue; }
       if (r && res[it.sjh] === "dead") { picks.push({ ...r, status: "ask", why: PICK.off(r.value) }); continue; }
+      if (r && r.picker) { picks.push({ ...r, status: "ask", why: PICK.picker(r.value) }); continue; }
       if (r && r.combo) { picks.push({ ...r, status: "ask", why: PICK.combo(r.value) }); continue; }
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
       miss++;

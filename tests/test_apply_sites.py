@@ -166,3 +166,23 @@ def test_essay_limit_from_counter_and_label(client, page, tmp_path):
     assert got == [(1, "학업·프로젝트에서 AI를 활용하여 문제를 해결한 경험을 기술해 주세요.", 800),
                    (2, "지원 동기를 적어 주세요", 500),
                    (3, "입사 후 포부를 적어 주세요.", None)]
+
+
+def test_calendar_fields_pick_by_clicking_and_fall_back(client, page):
+    """누르면 달력이 뜨는 읽기 전용 날짜 칸: 장부에 날짜가 있으면 앱이 달력을 열어 연도 → 월 → 일을 누르고(몇십 년 전 생년월일, 월만 고르는 달력),
+    장부 값이 없으면 직접 고르게 짚는다. 일이 없는 값(2023-07)은 일 달력에 1일로 지어 넣지 않는다. 글자로 치는 날짜 칸은 그대로 글자로 넣는다."""
+    seed(client.app.state.db)
+    rows = _run(client, page, Path(__file__).parent / "sites" / "date_picker.html")
+    by = {r["label"]: r for r in rows}
+    assert by["생년월일"]["status"] == "ready" and by["생년월일"]["value"] == "1999-01-05" and by["생년월일"]["picker"]
+    assert by["지원 가능일"]["status"] == "ask" and by["지원 가능일"]["picker"]
+    assert not page.evaluate("() => [...document.querySelectorAll('.ant-picker-dropdown')].some((p) => !p.className.includes('hidden'))"), "달력이 열린 채 남았어요"
+    # 일이 없는 값으로 일 달력을 만나면 고르지 않고 닫는다
+    page.goto((Path(__file__).parent / "sites" / "date_picker.html").as_uri())
+    page.add_script_tag(path=str(CONTENT))
+    fields = page.evaluate("() => window.__sjh.scan('t')")
+    birth = next(f for f in fields if f["label"] == "생년월일")
+    res = page.evaluate("(s) => window.__sjh.fillSteps([{sjh: s, value: '1999-01'}], true, {})", birth["sjh"])
+    assert res[birth["sjh"]] == "nomatch"
+    assert page.evaluate("() => document.querySelector('[data-mode=date] input').value") == ""
+    assert not page.evaluate("() => [...document.querySelectorAll('.ant-picker-dropdown')].some((p) => !p.className.includes('hidden'))")
