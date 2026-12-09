@@ -1,0 +1,330 @@
+"""F-16 웹 지원서 화면 지도: AI 가 화면 전체 개요를 한 번 읽고 「무엇이 무엇인지」 정한다.
+
+칸 모양마다 규칙을 붙이는 대신(땜질), 화면의 덩어리·칸·단추 개요(값 없음)를 AI 에 보여 주고 지도를 받는다.
+- 칸 → 장부의 무엇(기본 정보 키, 또는 이력 묶음.칸). 몇 번째 줄인지는 앱이 화면 순서로 센다
+- 반복 덩어리 → 장부 묶음, 줄을 늘리는 방법(add_button: 「+」를 누르고 채움 / entry_save: 「구분」을 고르고 채운 뒤
+  덩어리 안 「입력사항 저장」 꼴 단추로 한 줄씩 쌓음), 그 단추, 그 구분 칸
+- 절대 누르면 안 되는 단추(제출·다음·임시 저장 …)
+앱은 이 지도대로 장부 값을 넣는다. 값(이름·연락처·자격증 이름 …)은 AI 에 보내지 않는다. 화면 글 속 내 값은 가린다.
+같은 모양 화면은 답을 기억해(프롬프트가 같으면 캐시) AI 를 다시 부르지 않는다.
+AI 가 없거나 실패하면 지도 없이 지금까지의 규칙(web.plan)만 쓴다.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field
+
+from app.services.llm.client import LLMError, complete_json, pick_provider
+
+FORMMAP_VERSION = "formmap-v1"
+ROW_BTN_RE = re.compile(r"^\s*(?:[+＋]\s*)?(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가|등록|저장)(?:하기)?\s*$|^\s*[+＋]\s*$")
+NEVER_BTN_RE = re.compile(r"제출|지원\s*하기|다음|임시|최종|완료|확인|취소|삭제|이전|로그|submit|next|draft", re.I)
+REPEATS = ("none", "add_button", "entry_save")
+DATE_RE = re.compile(r"(19|20)\d{2}\s*[.\-/년]\s*\d{1,2}(\s*[.\-/월]\s*\d{1,2})?")
+# 지도에 늘 보여 주는 이력 묶음(장부에 줄이 없어도 「비어 있어요」를 바로 말할 수 있게). 장부에 줄이 있는 묶음은 더한다
+CORE = ("고등학교", "대학교", "대학원", "직장경력", "인턴경력", "아르바이트", "자격증", "공인외국어시험", "수상", "교육이수",
+        "대외활동", "봉사활동", "동아리", "프로젝트", "컴퓨터활용", "해외경험", "어학연수", "병역사항", "보훈사항", "장애사항",
+        "취미", "특기", "희망연봉", "희망근무지역")
+
+PROMPT = """너는 채용 지원서 화면을 읽고 「화면 지도」를 만든다. 아래는 화면 개요다. 칸에 적힌 값은 없다(이름표·안내 글·보기만).
+[G번호] 는 화면 덩어리(안쪽으로 들여 씀), F번호는 입력 칸, B번호는 단추, 「글:」은 화면에 보이는 글이다.
+
+할 일:
+1. fields: 칸마다 지원자 자료의 무엇을 넣는 칸인지. 기본 정보 키(아래 목록의 영어 키) 또는 「이력 묶음.칸」(아래 목록의 이름 그대로).
+   여러 줄이 반복되는 덩어리의 칸도 묶음.칸만 적는다(몇 번째 줄인지는 앱이 센다). 모르거나 맞는 것이 없으면 null.
+   자기소개서 문항(긴 글)은 null. 동의·서약·비밀번호·파일은 null.
+2. groups: 장부의 이력 묶음 하나 이상을 받는 덩어리마다 하나.
+   - box: 그 덩어리 G번호, ledger: 받는 이력 묶음 이름들(「자격증/수상」이면 ["자격증", "수상"])
+   - repeat: 줄을 늘리는 방법. "add_button" = 「+」「추가」를 누르면 빈 줄이 생기고 거기에 적는 꼴,
+     "entry_save" = 구분을 고르면 칸이 나오고 다 적은 뒤 덩어리 안 「입력사항 저장」「등록」 같은 단추를 눌러야 한 줄이 쌓이는 꼴,
+     "none" = 줄이 고정
+   - button: add_button·entry_save 일 때 그 덩어리 안의 그 단추 B번호(없으면 null). 제출·다음·임시 저장 단추는 절대 아님
+   - gate: entry_save 에서 「구분」처럼 어떤 이력 묶음을 적을지 고르는 칸 F번호(없으면 null)
+   - gate_words: 이력 묶음 이름 → 그 구분 칸에서 고를 보기 글로 보이는 말(모르면 묶음 이름 그대로)
+3. never: 지원서를 내거나 다음 화면으로 가거나 임시 저장하는 단추 B번호들.
+
+JSON 하나만: {{"fields": {{"F1": "name", "F2": "자격증.자격증명", "F3": null}}, "groups": [{{"box": "G4", "ledger": ["자격증"], "repeat": "entry_save", "button": "B2", "gate": "F5", "gate_words": {{"자격증": "자격증"}}}}], "never": ["B9"]}}
+
+기본 정보 키:
+{singles}
+
+이력 묶음(묶음: 칸·칸 …):
+{sections}
+
+화면 개요:
+{outline}
+"""
+
+COLS_PROMPT = """채용 지원서의 한 덩어리에 「{sec}」 한 줄을 적는다. 칸 이름표마다 장부 「{sec}」의 어느 칸인지 골라 줘.
+맞는 칸이 없으면 null. 값은 없고 이름표만 있다.
+장부 칸: {cols}
+칸 이름표:
+{labels}
+JSON 하나만: {{"1": "칸 이름", "2": null}}"""
+
+
+@dataclass
+class Group:
+    box: str
+    ledger: list[str]
+    repeat: str = "none"
+    button: str | None = None       # 확장이 누를 단추 표시(data-sjh-btn)
+    gate: str | None = None         # 구분 칸 sjh
+    gate_words: dict[str, list[str]] = field(default_factory=dict)
+    fields: list[str] = field(default_factory=list)   # 이 덩어리 안 칸 sjh
+
+
+@dataclass
+class FormMap:
+    fields: dict[str, str | tuple[str, str] | None] = field(default_factory=dict)   # sjh → 키 / (묶음, 칸) / None(모름)
+    groups: list[Group] = field(default_factory=list)
+    never: set[str] = field(default_factory=set)
+    box_of: dict[str, str] = field(default_factory=dict)   # sjh → 덩어리
+
+    def group_of(self, sjh: str) -> Group | None:
+        box = self.box_of.get(sjh)
+        parents = []
+        while box:
+            parents.append(box)
+            box = self._parent.get(box)
+        for b in parents:   # 가장 가까운 덩어리부터
+            for g in self.groups:
+                if g.box == b:
+                    return g
+        return None
+
+    _parent: dict[str, str] = field(default_factory=dict)
+
+
+def _kind(f) -> str:
+    if f.picker:
+        return "달력"
+    if f.combo:
+        return "펼침목록"
+    if f.tag == "select":
+        return "목록"
+    if f.type == "radio":
+        return "라디오"
+    if f.type == "checkbox":
+        return "체크"
+    if f.type in ("password", "file"):
+        return {"password": "비밀번호", "file": "파일"}[f.type]
+    if f.tag == "textarea":
+        return "긴 글칸"
+    return "글칸"
+
+
+def render(frames: list[dict], fields: dict, mask) -> tuple[str, dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
+    """개요(프레임마다 덩어리·칸·단추·글) → 들여 쓴 글. F·B·G 번호는 화면 순서라 같은 모양 화면이면 글이 같다(캐시).
+    돌려줌: 글, F번호→sjh, B번호→단추 표시, sjh→G번호, G번호→부모 G번호."""
+    lines: list[str] = []
+    fmap: dict[str, str] = {}
+    bmap: dict[str, str] = {}
+    box_of: dict[str, str] = {}
+    parent: dict[str, str] = {}
+    gno: dict[str, str] = {}
+    for fi, fr in enumerate(frames or []):
+        items = [i for i in (fr.get("items") or []) if isinstance(i, dict)][:1500]
+        par = {b.get("id"): b.get("parent") for b in (fr.get("boxes") or []) if isinstance(b, dict)}
+        kids: dict[str | None, list] = {}
+        order: list = []
+        def place(box):   # 덩어리를 부모 아래에 처음 나온 순서로 둔다
+            if box in kids or box is None:
+                return
+            kids[box] = []
+            p = par.get(box)
+            place(p)
+            kids.setdefault(p, []).append(("box", box))
+        kids[None] = []
+        for it in items:
+            box = it.get("box")
+            place(box)
+            kids[box].append(("item", it))
+        def g_of(box) -> str:
+            k = f"{fi}:{box}"
+            if k not in gno:
+                gno[k] = f"G{len(gno) + 1}"
+            return gno[k]
+        def emit(box, depth):
+            for kind, x in kids.get(box, []):
+                pad = "  " * depth
+                if kind == "box":
+                    if not kids.get(x):
+                        continue
+                    g = g_of(x)
+                    if box is not None:
+                        parent[g] = g_of(box)
+                    lines.append(f"{pad}[{g}]")
+                    emit(x, depth + 1)
+                    continue
+                t = x.get("t")
+                here = g_of(box) if box is not None else ""
+                if t == "x":
+                    text = mask(str(x.get("text") or ""))[:120]
+                    if text:
+                        lines.append(f"{pad}글: {text}")
+                elif t == "f":
+                    f = fields.get(str(x.get("sjh")))
+                    if f is None:
+                        continue
+                    n = f"F{len(fmap) + 1}"
+                    fmap[n] = f.sjh
+                    box_of[f.sjh] = here
+                    bits = [n, _kind(f)]
+                    if f.label:
+                        bits.append(f"이름표 「{f.label[:80]}」")
+                    if f.ph and f.ph != f.label:
+                        bits.append(f"안내 「{f.ph[:40]}」")
+                    if f.options and (f.tag == "select" or f.type == "radio"):
+                        bits.append("보기 " + "|".join(o[:20] for o in f.options[:12]))
+                    if f.required:
+                        bits.append("필수")
+                    if f.off:
+                        bits.append("꺼짐")
+                    lines.append(pad + " · ".join(bits))
+                elif t == "b":
+                    n = f"B{len(bmap) + 1}"
+                    bmap[n] = str(x.get("id") or "")
+                    box_of[bmap[n]] = here
+                    lines.append(f"{pad}{n} 단추 「{str(x.get('text') or '')[:30]}」" + (" (꺼짐)" if x.get("off") else ""))
+        emit(None, 0)
+    return "\n".join(lines), fmap, bmap, box_of, parent
+
+
+def catalog(conn: sqlite3.Connection) -> tuple[str, str, set[str], dict[str, list[str]]]:
+    """기본 정보 키와 이력 묶음·칸 이름(값 없음). 묶음은 늘 보여 주는 것 + 장부에 줄이 있는 것."""
+    from app.services.profile import resume
+    from app.services.profile.extract import LABELS, SINGLE_KEYS
+    items = resume.items(conn)
+    secs = [s for s in resume.SECTIONS if s in CORE or items.get(s)]
+    cols = {s: resume.cols(s) for s in secs}
+    singles = "\n".join(f"{k}: {LABELS[k]}" for k in SINGLE_KEYS)
+    sections = "\n".join(f"{s}: " + "·".join(c) for s, c in cols.items())
+    return singles, sections, set(SINGLE_KEYS), cols
+
+
+def _mask_fn(conn: sqlite3.Connection):
+    """화면 글 속 내 값(기본 정보 값, 장부 줄의 이름·날짜 …)을 가린다. 4자 이상만(「영어」 같은 흔한 말은 그대로)."""
+    from app.services.profile import resume
+    vals: set[str] = set()
+    for r in conn.execute("SELECT value, confirmed_value FROM profile_fields"):
+        vals |= {str(v).strip() for v in (r["value"], r["confirmed_value"]) if v and len(str(v).strip()) >= 2}
+    for rows in resume.items(conn).values():
+        for row in rows:
+            for k, v in row.items():
+                if not k.startswith("_") and isinstance(v, str) and len(v.strip()) >= 4:
+                    vals.add(v.strip())
+    ordered = sorted(vals, key=len, reverse=True)
+
+    def mask(text: str) -> str:
+        for v in ordered:
+            if v in text:
+                text = text.replace(v, "＊" * min(len(v), 6))
+        return DATE_RE.sub("0000.00", text)   # 화면에 쌓인 줄의 날짜도 내 값이다
+    return mask
+
+
+def build(conn: sqlite3.Connection, frames: list[dict], fields: list, provider=None) -> FormMap | None:
+    """화면 개요 + 칸 → 지도. AI 가 없거나 답을 못 읽으면 None(규칙만 쓴다)."""
+    if not frames or not fields:
+        return None
+    by = {f.sjh: f for f in fields}
+    text, fmap, bmap, box_of, parent = render(frames, by, _mask_fn(conn))
+    if not fmap:
+        return None
+    singles, sections, single_keys, cols = catalog(conn)
+    try:
+        provider = provider or pick_provider(conn, "forms")
+        data = complete_json(conn, provider, "apply_formmap", FORMMAP_VERSION,
+                             PROMPT.format(singles=singles, sections=sections, outline=text))
+    except LLMError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    out = FormMap(box_of=box_of)
+    out._parent = parent
+    for n, v in (data.get("fields") or {}).items() if isinstance(data.get("fields"), dict) else []:
+        sjh = fmap.get(str(n).strip())
+        if not sjh:
+            continue
+        out.fields[sjh] = _key(v, single_keys, cols)
+    gsjh = {v: k for k, v in fmap.items()}
+    for g in data.get("groups") or []:
+        if not isinstance(g, dict):
+            continue
+        box = str(g.get("box") or "")
+        ledger = [s for s in (g.get("ledger") or []) if isinstance(s, str) and s in cols]
+        if not box or not ledger:
+            continue
+        rep = g.get("repeat") if g.get("repeat") in REPEATS else "none"
+        btn = bmap.get(str(g.get("button") or ""))
+        gate = fmap.get(str(g.get("gate") or ""))
+        # AI 가 이름표 덩어리처럼 한 단계 안쪽을 짚었으면, 짚은 단추·구분 칸을 둘 다 품는 바깥 덩어리로 넓힌다
+        while parent.get(box) and any(x and not _within(box_of.get(x, ""), box, parent) for x in (btn, gate)):
+            box = parent[box]
+        inside = lambda node, box=box: _within(node, box, parent)
+        # 단추는 그 덩어리 안, 줄 쌓기 꼴 글, 제출·다음·임시 저장 꼴이 아닌 것만(AI 가 잘못 짚어도 안 누른다)
+        if btn and not (inside(box_of.get(btn, "")) and str(g.get("button")) not in set(data.get("never") or [])):
+            btn = None
+        if gate and not (inside(box_of.get(gate, "")) and (by[gate].combo or by[gate].tag == "select")):
+            gate = None
+        words = {}
+        gw = g.get("gate_words") if isinstance(g.get("gate_words"), dict) else {}
+        for s in ledger:
+            w = gw.get(s)
+            words[s] = [x for x in ([w] if isinstance(w, str) else w if isinstance(w, list) else []) if isinstance(x, str) and x] + [s]
+        if rep == "entry_save" and not (btn and gate):
+            rep = "none"
+        if rep == "add_button" and not btn:
+            rep = "none"
+        out.groups.append(Group(box=box, ledger=ledger, repeat=rep, button=btn, gate=gate, gate_words=words,
+                                fields=[s for s, b in box_of.items() if s in by and inside(b)]))
+    out.never = {bmap[b] for b in data.get("never") or [] if isinstance(b, str) and b in bmap}
+    return out
+
+
+def _within(node: str, box: str, parent: dict[str, str]) -> bool:
+    while node:
+        if node == box:
+            return True
+        node = parent.get(node, "")
+    return False
+
+
+def _key(v, single_keys: set[str], cols: dict[str, list[str]]):
+    if not isinstance(v, str) or not v.strip():
+        return None
+    v = v.strip()
+    if v in single_keys:
+        return v
+    if "." in v:
+        sec, col = v.split(".", 1)
+        if sec in cols and col in cols[sec]:
+            return (sec, col)
+    return None
+
+
+def entry_columns(conn: sqlite3.Connection, sec: str, labels: list[str], provider=None) -> dict[int, str]:
+    """줄 적기 덩어리에서 구분을 고른 뒤 나온 칸 이름표 → 장부 칸(규칙으로 못 맞춘 것만, AI 1번·캐시)."""
+    from app.services.profile import resume
+    if not labels:
+        return {}
+    cols = resume.cols(sec)
+    try:
+        provider = provider or pick_provider(conn, "forms")
+        data = complete_json(conn, provider, "apply_formmap_cols", FORMMAP_VERSION,
+                             COLS_PROMPT.format(sec=sec, cols="·".join(cols),
+                                                labels="\n".join(f"{i}: {l}" for i, l in enumerate(labels, 1))))
+    except LLMError:
+        return {}
+    out = {}
+    for k, v in (data or {}).items() if isinstance(data, dict) else []:
+        try:
+            i = int(str(k).strip()) - 1
+        except ValueError:
+            continue
+        if 0 <= i < len(labels) and isinstance(v, str) and v in cols:
+            out[i] = v
+    return out

@@ -1,6 +1,7 @@
 // 커리어원장 · 화면에 붙는 스크립트(모든 프레임). 사이트마다 맞추지 않고 화면 구조(HTML)에서 칸을 읽는다.
 // 지키는 것: 비밀번호 칸은 자리만 세고 값은 읽지 않는다. 비밀번호·체크(동의)·파일 칸은 앱이 절대 넣지 않는다.
-// 제출·다음·임시 저장 버튼은 누르지 않는다.
+// 제출·다음·임시 저장 버튼은 누르지 않는다. 누르는 단추는 줄을 늘리는 「+·추가」와, 화면 지도가 줄 적기 덩어리 안에서 짚은
+// 「입력사항 저장·등록」 꼴 단추뿐(S.pressRow, 글 모양을 한 번 더 본다).
 (() => {
 if (window.__sjh) return;
 const S = (window.__sjh = {});
@@ -46,8 +47,11 @@ const comboEmpty = (el) => {
   return !t || t === el.getAttribute("data-sjh-ph") || COMBO_PH.test(t);
 };
 
-S.scan = (base) => {
+S.scan = (base, within) => {
   const prefix = base + Math.random().toString(36).slice(2, 6) + "_";
+  // within: 지도에서 받은 줄 적기 묶음(그 묶음 안 단추·칸 하나의 data-sjh)만 다시 읽는다. 다른 칸의 표시(data-sjh)는 그대로 둔다
+  const inside = within ? boxOfMark(within) : null;
+  if (within && !inside) return [];
 
   const txt = (s) => (s || "").replace(/\s+/g, " ").trim();
   // 「답변을 선택하세요.」「- 선택 -」 같은 안내 글은 이름표가 아니다(목록 단추·첫 보기 글)
@@ -261,6 +265,7 @@ S.scan = (base) => {
   for (const c of deep("input[type=checkbox]")) if (c.name) boxes[c.name] = (boxes[c.name] || 0) + 1;
   let n = 0;
   for (const el of deep("input, textarea, select, " + TRIG)) {
+    if (inside && !inside.contains(el)) continue;
     if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
       // 사이트가 만든 펼침 목록 단추. 머리글·메뉴의 펼침 단추, 다른 단추 안 단추, 글을 치는 검색형 목록(칸이 따로 읽힘)은 뺀다
       if (el.parentElement && el.parentElement.closest(TRIG)) continue;
@@ -284,7 +289,7 @@ S.scan = (base) => {
         section: [section(el), (grid(el) || {}).row, blk && blk.many ? blk.text : ""].filter(Boolean).join(" > ").slice(0, 100),
         maxlength: null, required: starred(el), value: comboEmpty(el) ? "" : now,
         // 첫 보기는 안내 글 자리(<select> 처럼). 보기는 한 번 펼쳐 본 뒤에 안다
-        options: seen.length ? [ph || "선택", ...seen] : [], off: offBtn(el),
+        options: seen.length ? [ph || "선택", ...seen] : [], off: offBtn(el), gate: el.hasAttribute("data-sjh-gate"),
       });
       continue;
     }
@@ -334,6 +339,7 @@ S.scan = (base) => {
     if (type !== "radio" && !many && !own(el)) f.label = halved(f.label, half(el)).slice(0, 300);
     if (type === "radio" || many) { f.options = [own(el) || optText(el)]; if (group) radios[group] = f; }
     if (pick) { f.picker = true; el.setAttribute("data-sjh-picker", "1"); }
+    if (el.hasAttribute("data-sjh-gate")) f.gate = true;
     if (many) f.multi = true;
     if (sbtn) { f.search = btnText(sbtn).slice(0, 30) || "검색"; el.setAttribute("data-sjh-search", "1"); }
     if (inline) {
@@ -1049,6 +1055,147 @@ S.addRows = async (sjh, n, prefix) => {
     await sleep(150);
   }
   return added;
+};
+
+// ---------------------------------------------------------------- 화면 지도용 개요
+// 「이 화면 읽기」 뒤 패널이 앱에 보낸다. 앱이 AI 에 한 번 보여 주고 「이 덩어리는 장부의 자격증·수상, 줄은 구분을 고르고 채운 뒤
+// 이 단추로 쌓는다, 이 칸은 취득일」 같은 지도를 받는다. 값은 넣지 않는다: 칸은 이름표·안내 글·보기 글·종류만, 단추는 글만,
+// 글은 화면에 보이는 짧은 글(이메일·긴 숫자는 가림, 내 값은 앱이 한 번 더 가림). 덩어리는 칸·단추·글을 둘 이상 품는 가장 작은 조상이다
+const ROW_BTN_RE = /^\s*(?:[+＋]\s*)?(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가|등록|저장)(?:하기)?\s*$|^\s*[+＋]\s*$/;
+const NEVER_BTN_RE = /제출|지원\s*하기|다음|임시|최종|완료|확인|취소|삭제|이전|로그|submit|next|save\s*draft/i;
+S.outline = () => {
+  const T = (x) => (x || "").replace(/\s+/g, " ").trim();
+  const items = [];
+  let nbtn = 0;
+  const skip = (e) => e.closest("script,style,noscript,template,option,[data-sjh-layer],svg") || !visible(e);
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(n) {
+      if (n.nodeType === 3) return n.parentElement && !skip(n.parentElement) && T(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|SELECT|OPTION)$/i.test(n.tagName) && !n.hasAttribute("data-sjh")) return NodeFilter.FILTER_REJECT;
+      if (n.hasAttribute("data-sjh-layer")) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    } });
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n.nodeType === 3) {
+      const t = MASK(T(n.nodeValue));
+      if (t.length <= 120 && !(n.parentElement.closest("[data-sjh],button,[role=button]"))) items.push({ el: n.parentElement, t: "x", text: t });
+      continue;
+    }
+    if (n.hasAttribute("data-sjh") && !n.closest("[data-sjh] [data-sjh]")) {
+      const s = n.getAttribute("data-sjh");
+      if (!items.some((i) => i.sjh === s)) items.push({ el: n, t: "f", sjh: s });
+      continue;
+    }
+    if (n.matches("button,[role=button],input[type=button],input[type=submit],a[class*=btn],a[class*=Btn]") && visible(n) && !n.closest("[data-sjh]")) {
+      const t = MASK(btnText(n)).slice(0, 30);
+      if (!t) continue;
+      if (!n.hasAttribute("data-sjh-btn")) n.setAttribute("data-sjh-btn", "b" + Math.random().toString(36).slice(2, 7) + (nbtn++));
+      items.push({ el: n, t: "b", id: n.getAttribute("data-sjh-btn"), text: t, off: !!n.disabled || n.getAttribute("aria-disabled") === "true" });
+    }
+  }
+  // 조상마다 품은 것 수. 덩어리 = 둘 이상 품는 가장 가까운 조상, 그 부모 덩어리 = 더 많이 품는 가장 가까운 조상
+  const count = new Map();
+  for (const it of items) for (let a = it.el.parentElement; a && a !== document.documentElement; a = a.parentElement) count.set(a, (count.get(a) || 0) + 1);
+  const ids = new Map(), boxes = [];
+  const idOf = (a) => {
+    if (ids.has(a)) return ids.get(a);
+    const id = "g" + ids.size;
+    ids.set(a, id);
+    let p = a.parentElement;
+    while (p && p !== document.documentElement && (count.get(p) || 0) <= (count.get(a) || 0)) p = p.parentElement;
+    boxes.push({ id, parent: p && p !== document.documentElement ? idOf(p) : null });
+    return id;
+  };
+  const out = [];
+  for (const it of items) {
+    let a = it.el.parentElement;
+    while (a && a !== document.documentElement && (count.get(a) || 0) < 2) a = a.parentElement;
+    const { el, ...rest } = it;
+    out.push({ ...rest, box: a && a !== document.documentElement ? idOf(a) : null });
+  }
+  return { url: location.origin + location.pathname, boxes, items: out.slice(0, 1500) };
+};
+// 지도가 말한 덩어리: 그 덩어리 안 칸·단추 하나(표시)에서 위로, 지도의 단추와 구분 칸을 둘 다 품는 가장 작은 조상
+const byMark = (m) => deep(`[data-sjh="${m}"],[data-sjh-btn="${m}"]`)[0] || null;
+const boxOfMark = (m) => {
+  const lb = deep(`[data-sjh-linebox="${m}"]`)[0];
+  if (lb) return lb;
+  const [a, b] = String(m).split("|").map(byMark);
+  if (!a) return null;
+  if (!b) return a.parentElement;
+  let p = a.parentElement;
+  while (p && !p.contains(b)) p = p.parentElement;
+  return p;
+};
+// 줄 쌓기 단추 누르기(지도가 그 덩어리 안 단추로 짚은 것만). 「추가·등록·입력사항 저장」 꼴이 아니거나 제출·다음·임시 저장 꼴이면 안 누른다.
+// 누른 뒤 덩어리가 바뀌기(칸이 늘거나, 적은 칸이 비거나 사라짐)를 기다린다
+S.pressRow = async (btnId, boxMark) => {
+  const b = byMark(btnId);
+  if (!b || !visible(b)) return "none";
+  const t = btnText(b);
+  if (!ROW_BTN_RE.test(t) || NEVER_BTN_RE.test(t)) return "refused";
+  const box = boxMark ? boxOfMark(boxMark) : b.parentElement;
+  const sig = () => box ? [...box.querySelectorAll("input,textarea,select," + TRIG)].map((e) => (e.value || "") + (isCombo(e) ? comboText(e) : "")).join("|") + box.querySelectorAll("input,textarea,select").length : "";
+  if (b.disabled || b.getAttribute("aria-disabled") === "true") await until(() => !b.disabled && b.getAttribute("aria-disabled") !== "true", 1500);
+  if (b.disabled || b.getAttribute("aria-disabled") === "true") return "disabled";
+  const before = sig();
+  press(b);
+  const ok = await until(() => sig() !== before, 2500);
+  await sleep(200);
+  return ok ? "ok" : "stuck";
+};
+// 줄 적기 덩어리: 지도가 짚은 구분 칸과 저장 단추를 둘 다 품는 가장 작은 조상에 표시를 붙인다(다시 읽어도 칸 표시가 바뀌어도 그대로)
+S.lineBox = (gate, btnId) => {
+  const box = boxOfMark(gate + "|" + btnId), g = els(gate)[0];
+  if (!box || !g) return null;
+  if (!box.hasAttribute("data-sjh-linebox")) box.setAttribute("data-sjh-linebox", "L" + Math.random().toString(36).slice(2, 8));
+  g.setAttribute("data-sjh-gate", "1");
+  return box.getAttribute("data-sjh-linebox");
+};
+// 지도의 「+」(줄 늘리기) 단추를 n 번 누른다. 누를 때마다 칸이 늘었는지 본다(안 늘면 멈춤). 글 모양이 줄 늘리기 꼴일 때만
+S.rowBtn = async (btnId, n) => {
+  let added = 0;
+  for (let i = 0; i < Math.min(n, 10); i++) {
+    const b = byMark(btnId);
+    if (!b || !visible(b) || !ROW_BTN_RE.test(btnText(b)) || NEVER_BTN_RE.test(btnText(b))) break;
+    const count = () => deep("input,select,textarea," + TRIG).length;
+    const before = count();
+    press(b);
+    if (!(await until(() => count() > before, 2000))) break;
+    added++;
+    await sleep(150);
+  }
+  return added;
+};
+// 줄 적기 덩어리의 「구분」 고르기: 보기 중 장부 묶음 이름(자격증·수상 …)이 든 것. 이미 고른 값이 그 묶음이면 그대로
+S.gate = async (boxMark, words) => {
+  const box = boxOfMark(boxMark), g = box && box.querySelector("[data-sjh-gate]");
+  const sjh = g && g.getAttribute("data-sjh");
+  const el = g;
+  if (!el || !sjh) return "none";
+  const n = (x) => (x || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
+  if (isCombo(el) && !comboEmpty(el) && words.some((w) => n(comboText(el)).includes(n(w)) || n(w).includes(n(comboText(el))))) return "ok";
+  for (const w of words) {
+    if (el.tagName === "SELECT") {
+      const o = [...el.options].find((o) => o.index > 0 && (n(o.text).includes(n(w)) || n(w).includes(n(o.text)) && n(o.text)));
+      if (o) { el.focus(); el.value = o.value; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return "ok"; }
+      continue;
+    }
+    const r = await S.combo(sjh, w);
+    if (r === "ok") return "ok";
+    if (r === "nopopup") return r;
+  }
+  return "nomatch";
+};
+// 덩어리 글(이미 쌓인 줄을 알아보는 데 씀, 이 PC 앱에만 보냄)
+// 덩어리 글: 줄 적기 덩어리에서 위로, 다른 칸(그 덩어리 밖 data-sjh)이 들지 않는 가장 큰 조상까지(쌓인 줄 목록은 칸 옆에 따로 있다)
+S.boxText = (mark) => {
+  let b = boxOfMark(mark);
+  if (!b) return "";
+  const box = b;
+  while (b.parentElement && b.parentElement !== document.body
+    && ![...b.parentElement.querySelectorAll("[data-sjh]")].some((e) => !box.contains(e))) b = b.parentElement;
+  return (b.innerText || "").slice(0, 4000);
 };
 
 // 「이 화면 구조 보내기」: 채우기가 잘 안 되는 화면을 연습 지원서로 만들 수 있게 화면 뼈대만 HTML 로 돌려준다.

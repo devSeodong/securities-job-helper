@@ -157,7 +157,9 @@ async function scan_plan() {
   st.frames = {};
   for (const fr of res) for (const f of fr.result || []) { st.frames[f.sjh] = fr.frameId; fields.push(f); }
   st.fields = fields;
-  const j = await api("/ext/plan", { pid: st.pid, url: st.url, fields });
+  // 화면 개요(값 없음): 앱이 AI 에 한 번 보여 주고 화면 지도(무엇이 무엇인지·줄 늘리는 방법)를 받는다. 같은 모양이면 기억한 답
+  const outline = (await call_all("outline").catch(() => [])).map((fr) => fr && fr.result).filter(Boolean);
+  const j = await api("/ext/plan", { pid: st.pid, url: st.url, fields, outline });
   st.rows = j.rows || [];
   return j;
 }
@@ -176,7 +178,8 @@ async function read() {
       st.filling = true;   // 줄을 만드는 동안 생긴 칸 때문에 또 읽지 않게
       let added = 0;
       try {
-        for (const m of j.more) added += (await call(st.frames[m.sjh], "addRows", m.sjh, m.add, m.prefix).catch(() => 0)) || 0;
+        for (const m of j.more) added += (await (m.btn ? call(st.frames[m.sjh], "rowBtn", m.btn, m.add)
+          : call(st.frames[m.sjh], "addRows", m.sjh, m.add, m.prefix)).catch(() => 0)) || 0;
       } finally { setTimeout(() => { st.filling = false; }, 1500); }
       if (added) {
         j = await scan_plan();
@@ -316,8 +319,43 @@ const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 �
   blocked: "창이 떠 있어서 멈췄어요. 창을 닫거나 다 고른 뒤 「이어서 채우기」를 눌러 주세요.",
   panel: "멈췄어요. 「이어서 채우기」를 누르면 남은 칸부터 넣어요." };
 
+// 줄 적기 덩어리(자격증/수상 「구분 → 칸 → 입력사항 저장」): 장부 줄마다 구분을 고르고, 그 덩어리만 다시 읽어 앱이 칸 값을 정하고,
+// 채운 뒤 지도가 짚은 덩어리 안 저장 단추를 누른다. 이미 쌓인 줄(덩어리 글에 이름이 있음)은 건너뛴다.
+// 무엇이든 애매하면(구분 보기가 없음·나온 칸을 모름·칸을 못 넣음) 저장을 누르지 않고 멈춰 짚는다
+async function fill_lines(r, tips) {
+  const fid = st.frames[r.sjh];
+  const box = await call(fid, "lineBox", r.sjh, r.line_btn).catch(() => null);
+  if (!box) return { done: 0, why: "구분을 골라 직접 적고 저장 단추를 눌러 주세요" };
+  const n = (x) => (x || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
+  let done = 0;
+  for (const e of r.lines) {
+    const what = e.name || e.sec;
+    const shown = n(await call(fid, "boxText", box).catch(() => ""));
+    if (e.name && n(e.name).length >= 2 && shown.includes(n(e.name))) continue;   // 이미 쌓인 줄
+    const g = await call(fid, "gate", box, e.words).catch(() => "none");
+    if (g !== "ok") return { done, why: `구분에서 「${e.words[0]}」를 골라 「${what}」를 적고 저장 단추를 눌러 주세요` };
+    await new Promise((ok) => setTimeout(ok, 400));
+    const fs = (await call(fid, "scan", "f", box).catch(() => [])) || [];
+    for (const f of fs) st.frames[f.sjh] = fid;
+    const gate = (fs.find((f) => f.gate) || {}).sjh || "";
+    const j = await api("/ext/line", { pid: st.pid, fields: fs, line: e, gate }).catch(() => ({}));
+    const ready = (j.rows || []).filter((x) => x.status === "ready" && x.sjh !== gate);
+    if (!ready.length) return { done, why: `구분을 고른 뒤 나온 칸을 앱이 못 알아봤어요. 「${what}」를 적고 저장 단추를 눌러 주세요` };
+    const res = (await call(fid, "fillSteps", ready.map((x) => ({ sjh: x.sjh, value: x.value, hint: x.hint })), false, tips).catch(() => null)) || {};
+    const bad = ready.filter((x) => res[x.sjh] !== "ok");
+    if (bad.length && HELD[res[bad[0].sjh]]) return { done, held: res[bad[0].sjh] };
+    if (bad.length) return { done, why: `「${what}」 줄의 칸 ${bad.length}개를 못 넣어서 저장 단추는 누르지 않았어요. 채우고 직접 눌러 주세요` };
+    const sv = await call(fid, "pressRow", r.line_btn, box).catch(() => "none");
+    if (sv !== "ok") return { done, why: `「${what}」 줄을 채웠는데 저장 단추가 ${sv === "disabled" ? "꺼져 있어요" : "눌리지 않았어요"}. 확인하고 직접 눌러 주세요` };
+    done++;
+  }
+  return { done };
+}
+
 async function fill_rows(rows, stop) {
   const groups = [];
+  const lines = rows.filter((r) => (r.lines || []).length && r.line_btn);   // 줄 적기 덩어리는 다른 칸을 다 넣은 뒤에
+  rows = rows.filter((r) => !lines.includes(r));
   for (const r of rows) {
     const fid = st.frames[r.sjh], last = groups[groups.length - 1];
     if (last && last.fid === fid) last.items.push({ sjh: r.sjh, value: r.value, hint: r.hint }); else groups.push({ fid, items: [{ sjh: r.sjh, value: r.value, hint: r.hint }] });
@@ -347,6 +385,13 @@ async function fill_rows(rows, stop) {
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
       miss++;
     }
+  }
+  for (const r of lines) {
+    if (why || halted) { (why ? held : offs).push(r); continue; }
+    const out = await fill_lines(r, tips);
+    ok += out.done;
+    if (out.held) { held.push(r); why = out.held; }
+    else if (out.why) picks.push({ ...r, status: "ask", why: out.why });
   }
   st.running = false;
   // 채우는 동안 뜬 사이트 알림창 글: 패널에 보여 준다(앱은 「확인」·「아니요」 말고는 아무것도 누르지 않았다)
