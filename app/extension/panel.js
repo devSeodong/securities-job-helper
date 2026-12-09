@@ -66,14 +66,20 @@ async function host_pid() { const h = host(); if (!h) return null; const o = awa
 async function remember_pid(pid) { const h = host(); if (!h) return; const o = await chrome.storage.local.get("hosts"); const hs = o.hosts || {}; hs[h] = pid; await chrome.storage.local.set({ hosts: hs }); }
 
 // ---------------------------------------------------------------- 탭 따라가기
+// 백그라운드와 끈을 잇고 있어야 패널을 닫을 때 백그라운드가 표시를 지운다. 백그라운드는 30초쯤 조용하면 잠들어 끈이 끊기므로
+// 20초마다 신호를 보내 깨워 두고, 그래도 끊기면 바로 다시 이어 보고 있는 탭을 다시 알린다
 let port = null;
+const hello_bg = () => { if (st.tabId != null) port.postMessage({ tabId: st.tabId, windowId: st.windowId }); };
 const bg = () => {
   if (!port) {
     port = chrome.runtime.connect({ name: "sjh-panel" });
-    port.onDisconnect.addListener(() => { port = null; });
+    port.onDisconnect.addListener(() => { port = null; setTimeout(() => { try { bg(); hello_bg(); } catch (e) {} }, 300); });
   }
   return port;
 };
+setInterval(() => { try { bg().postMessage({ ping: 1 }); } catch (e) {} }, 20000);
+// 패널이 닫히는 순간에도 직접 지워 본다(닫히며 끝까지 못 갈 수 있어 백그라운드가 한 번 더 지운다)
+addEventListener("pagehide", () => { if (st.tabId != null) call_all("clear").catch(() => {}); });
 
 async function follow(tab) {
   if (!tab) return;
@@ -81,7 +87,8 @@ async function follow(tab) {
   if (moved && st.tabId != null) await call_all("clear").catch(() => {});
   if (tab.id !== st.tabId) st.watch = false;   // 다른 탭이면 저절로 다시 읽기를 멈춘다
   st.tabId = tab.id;
-  try { bg().postMessage({ tabId: tab.id }); } catch (e) {}   // 패널을 닫으면 백그라운드가 이 탭의 표시를 지운다
+  st.windowId = tab.windowId;
+  try { bg(); hello_bg(); } catch (e) {}   // 패널을 닫으면 백그라운드가 이 탭의 표시를 지운다
   st.url = tab.url || "";
   $("tab-title").textContent = tab.title || "(제목 없음)";
   $("tab-host").textContent = host() || st.url.split(":")[0];
@@ -89,7 +96,11 @@ async function follow(tab) {
   if (moved) { reset(); hello(); }
 }
 
+let mapRun = 0;   // 지도 기다리기 차례(다시 읽거나 탭을 옮기면 늘려 앞 기다리기를 멈춤)
+const unlock = () => { if (st.unlock) { st.unlock(); st.unlock = null; } };
+
 function reset(text) {
+  mapRun++; unlock();   // 다른 탭·화면: 지도 기다리기를 멈추고 단추를 돌려놓는다
   st.rows = []; st.steps = []; st.now = -1; st.frames = {}; st.fields = [];
   $("result").hidden = true;
   say(text || "지원서 화면에서 「이 화면 읽기」를 누르면 칸을 내 자료와 맞춰 볼게요.");
@@ -188,12 +199,39 @@ async function read() {
     }
     build();
     say(j.msg);
+    wait_map(j.mapping);
     st.watch = true;
     st.open = j.open || null;
     $("essays").hidden = !j.essays_added;
   } catch (e) {
     say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
   } finally { stop(); setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
+}
+
+// 처음 보는 화면: 목록은 규칙으로 바로 보여 주고, 앱이 AI 화면 지도를 뒤에서 만드는 동안 「차례대로 하기」·「앱 칸 한 번에 채우기」를
+// 「AI가 화면을 보는 중 · N초」로 잠가 둔다. 지도가 오면 한 번 다시 맞추고 켠다. 지도를 못 만들거나 너무 오래 걸리면 규칙대로 켠다
+// (기억한 지도가 있거나 AI 가 연결 안 됐으면 mapping 이 false 라 기다리지 않는다)
+async function wait_map(mapping) {
+  const me = ++mapRun;
+  unlock();
+  if (!mapping) return;
+  const stopGo = busy($("go"), "AI가 화면을 보는 중"), stopAll = busy($("all"), "잠깐만요");
+  st.unlock = () => { stopGo(); stopAll(); };
+  const tab = st.tabId, until = Date.now() + 90000;
+  let j = null;
+  while (Date.now() < until) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    if (me !== mapRun || st.tabId !== tab) return;   // 다시 읽었거나 다른 탭: 그쪽이 맡는다
+    if (st.reading) continue;
+    j = await scan_plan().catch(() => null);
+    if (me !== mapRun) return;
+    if (!j || !j.mapping) break;
+  }
+  if (me !== mapRun) return;
+  if (j) build();   // 다시 읽으면 칸 표시(data-sjh)가 새로 붙으므로 단계도 새 표시로
+  if (j && j.mapped) say(j.msg);
+  else say("AI 화면 지도를 못 만들어서 규칙으로 맞춘 대로 할게요. " + ((j && j.msg) || ""));
+  unlock();
 }
 
 const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
@@ -324,7 +362,7 @@ const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 �
 // 무엇이든 애매하면(구분 보기가 없음·나온 칸을 모름·칸을 못 넣음) 저장을 누르지 않고 멈춰 짚는다
 async function fill_lines(r, tips) {
   const fid = st.frames[r.sjh];
-  const box = await call(fid, "lineBox", r.sjh, r.line_btn).catch(() => null);
+  const box = await call(fid, "lineBox", r.sjh, r.line_btn, r.line_gated !== false).catch(() => null);
   if (!box) return { done: 0, why: "구분을 골라 직접 적고 저장 단추를 눌러 주세요" };
   const n = (x) => (x || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
   let done = 0;
@@ -332,9 +370,15 @@ async function fill_lines(r, tips) {
     const what = e.name || e.sec;
     const shown = n(await call(fid, "boxText", box).catch(() => ""));
     if (e.name && n(e.name).length >= 2 && shown.includes(n(e.name))) continue;   // 이미 쌓인 줄
-    const g = await call(fid, "gate", box, e.words).catch(() => "none");
-    if (g !== "ok") return { done, why: `구분에서 「${e.words[0]}」를 골라 「${what}」를 적고 저장 단추를 눌러 주세요` };
-    await new Promise((ok) => setTimeout(ok, 400));
+    if (r.line_gated !== false) {
+      let g = await call(fid, "gate", box, e.words).catch(() => "none");
+      if (g && g.many) {   // 보기 여럿(대학교(2,3년)·(4년)): 앱이 그 줄에 맞는 하나를 정한다
+        const p = await api("/ext/gatepick", { pid: st.pid, line: e, options: g.many }).catch(() => ({}));
+        g = p.pick ? await call(fid, "gate", box, [p.pick]).catch(() => "none") : "many";
+      }
+      if (g !== "ok") return { done, why: `구분에서 「${e.words[0]}」에 맞는 것을 골라 「${what}」를 적고 저장 단추를 눌러 주세요` };
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
     const fs = (await call(fid, "scan", "f", box).catch(() => [])) || [];
     for (const f of fs) st.frames[f.sjh] = fid;
     const gate = (fs.find((f) => f.gate) || {}).sjh || "";

@@ -226,23 +226,80 @@ def _mask_fn(conn: sqlite3.Connection):
     return mask
 
 
-def build(conn: sqlite3.Connection, frames: list[dict], fields: list, provider=None) -> FormMap | None:
-    """화면 개요 + 칸 → 지도. AI 가 없거나 답을 못 읽으면 None(규칙만 쓴다)."""
+@dataclass
+class Prep:
+    text: str
+    fmap: dict[str, str]
+    bmap: dict[str, str]
+    box_of: dict[str, str]
+    parent: dict[str, str]
+    by: dict
+    shape: str     # 화면 모양 열쇠: 칸·단추·덩어리 줄만(화면 글·쌓인 줄·적은 값은 빼서, 채운 뒤 다시 읽어도 같다)
+
+
+SHAPES = "apply.formmap."   # 설정: 모양 열쇠 → AI 지도 답(같은 모양이면 다시 안 부름)
+
+
+def prepare(conn: sqlite3.Connection, frames: list[dict], fields: list, host: str = "") -> Prep | None:
     if not frames or not fields:
         return None
+    import hashlib
     by = {f.sjh: f for f in fields}
     text, fmap, bmap, box_of, parent = render(frames, by, _mask_fn(conn))
     if not fmap:
         return None
-    singles, sections, single_keys, cols = catalog(conn)
+    # 화면 글(쌓인 줄 목록 …)과 단추 켜짐·꺼짐은 채우는 동안 바뀌니 모양에서 뺀다
+    lines = [ln.strip().replace(" (꺼짐)", "") for ln in text.splitlines() if not ln.strip().startswith("글:")]
+    shape = hashlib.sha256((FORMMAP_VERSION + "\n" + host + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()[:24]
+    return Prep(text, fmap, bmap, box_of, parent, by, shape)
+
+
+def cached(conn: sqlite3.Connection, prep: Prep) -> dict | None:
+    from app.db.settings import get_setting
+    d = get_setting(conn, SHAPES + prep.shape)
+    return d if isinstance(d, dict) else None
+
+
+def ask(conn: sqlite3.Connection, prep: Prep, provider=None) -> dict | None:
+    """AI 에 지도를 한 번 묻고 모양 열쇠로 기억한다. AI 가 없거나 실패하면 None."""
+    from app.db.settings import set_setting
+    singles, sections, _, _ = catalog(conn)
     try:
         provider = provider or pick_provider(conn, "forms")
         data = complete_json(conn, provider, "apply_formmap", FORMMAP_VERSION,
-                             PROMPT.format(singles=singles, sections=sections, outline=text))
+                             PROMPT.format(singles=singles, sections=sections, outline=prep.text))
     except LLMError:
         return None
     if not isinstance(data, dict):
         return None
+    set_setting(conn, SHAPES + prep.shape, data)
+    conn.commit()
+    return data
+
+
+def can_ask(conn: sqlite3.Connection) -> bool:
+    try:
+        pick_provider(conn, "forms")
+        return True
+    except LLMError:
+        return False
+
+
+def build(conn: sqlite3.Connection, frames: list[dict], fields: list, provider=None) -> FormMap | None:
+    """화면 개요 + 칸 → 지도(기억한 답이 없으면 그 자리에서 AI). AI 가 없거나 답을 못 읽으면 None(규칙만 쓴다)."""
+    prep = prepare(conn, frames, fields)
+    if prep is None:
+        return None
+    data = cached(conn, prep) or ask(conn, prep, provider)
+    return interpret(conn, prep, data) if data else None
+
+
+def interpret(conn: sqlite3.Connection, prep: Prep, data: dict) -> FormMap | None:
+    """AI 답(F·B·G 번호) → 이번에 읽은 칸 표시(sjh)·단추 표시로. 단추·구분 칸이 덩어리 밖이면 버린다."""
+    if not isinstance(data, dict):
+        return None
+    fmap, bmap, box_of, parent, by = prep.fmap, prep.bmap, prep.box_of, prep.parent, prep.by
+    _, _, single_keys, cols = catalog(conn)
     out = FormMap(box_of=box_of)
     out._parent = parent
     for n, v in (data.get("fields") or {}).items() if isinstance(data.get("fields"), dict) else []:
@@ -275,12 +332,18 @@ def build(conn: sqlite3.Connection, frames: list[dict], fields: list, provider=N
         for s in ledger:
             w = gw.get(s)
             words[s] = [x for x in ([w] if isinstance(w, str) else w if isinstance(w, list) else []) if isinstance(x, str) and x] + [s]
-        if rep == "entry_save" and not (btn and gate):
+        members = [s for s, b in box_of.items() if s in by and inside(b)]
+        if rep == "entry_save" and btn and not gate:
+            # 구분 칸을 안 짚었어도 덩어리 안 칸이 펼침 목록·목록 하나뿐이면(학력 구분을 골라야 학교 칸이 나옴) 그게 구분 칸이다.
+            # 칸이 여럿 보이면 구분 없이 「채우고 저장」을 되풀이하는 꼴(경력사항)
+            solo = [s for s in members if by[s].kind != "skip"]
+            if len(solo) == 1 and (by[solo[0]].combo or by[solo[0]].tag == "select"):
+                gate = solo[0]
+        if rep == "entry_save" and not btn:
             rep = "none"
         if rep == "add_button" and not btn:
             rep = "none"
-        out.groups.append(Group(box=box, ledger=ledger, repeat=rep, button=btn, gate=gate, gate_words=words,
-                                fields=[s for s, b in box_of.items() if s in by and inside(b)]))
+        out.groups.append(Group(box=box, ledger=ledger, repeat=rep, button=btn, gate=gate, gate_words=words, fields=members))
     out.never = {bmap[b] for b in data.get("never") or [] if isinstance(b, str) and b in bmap}
     return out
 
@@ -328,3 +391,31 @@ def entry_columns(conn: sqlite3.Connection, sec: str, labels: list[str], provide
         if 0 <= i < len(labels) and isinstance(v, str) and v in cols:
             out[i] = v
     return out
+
+
+PICK_PROMPT = """채용 지원서의 「구분」 목록에서 지원자 장부 「{sec}」 한 줄에 맞는 보기 하나를 골라 줘.
+장부 줄의 구분 값(이름·날짜 같은 값은 없음): {facts}
+보기: {options}
+JSON 하나만: {{"pick": "보기 글 그대로"}} (맞는 게 없으면 null)"""
+# 구분을 고르는 데 쓰는 칸(이름·날짜·기관처럼 사람을 알아볼 수 있는 값은 안 보낸다)
+FACT_COLS = re.compile(r"학위|구분|종류|유형|과정|수업\s*연한|학제|졸업\s*여부|졸업\s*상태|등급|분류")
+
+
+def pick_gate(conn: sqlite3.Connection, sec: str, n: int, options: list[str], provider=None) -> str | None:
+    """구분 보기 중 장부 sec n 번째 줄에 맞는 것(「대학교(2,3년)」·「대학교(4년)」처럼 묶음 이름이 든 보기가 여럿일 때).
+    줄의 구분 성격 칸만 AI 에 보낸다. AI 가 없으면 None(직접 고르게)."""
+    from app.services.profile import resume
+    rows = resume.rows_of(resume.items(conn), sec)
+    if not options or not 1 <= n <= len(rows):
+        return None
+    row = rows[n - 1]
+    facts = {c: v for c, v in row.items() if not c.startswith("_") and isinstance(v, str) and v and FACT_COLS.search(c) and len(v) <= 20}
+    try:
+        provider = provider or pick_provider(conn, "forms")
+        data = complete_json(conn, provider, "apply_formmap_gate", FORMMAP_VERSION,
+                             PICK_PROMPT.format(sec=sec, facts=", ".join(f"{c}: {v}" for c, v in facts.items()) or "(없음)",
+                                                options=" | ".join(options[:30])))
+    except LLMError:
+        return None
+    got = data.get("pick") if isinstance(data, dict) else None
+    return got if isinstance(got, str) and got in options else None

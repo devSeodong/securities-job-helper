@@ -61,14 +61,19 @@ def _outline(page) -> list[dict]:
 
 def _lines(client, fr, r: dict) -> int:
     """패널 fill_lines 와 같은 차례: 줄 적기 덩어리에서 장부 줄마다 구분 고르기 → 덩어리만 다시 읽기 → 앱이 값 → 채우기 → 저장 단추."""
-    box = fr.evaluate("([g, b]) => window.__sjh.lineBox(g, b)", [r["sjh"], r["line_btn"]])
+    box = fr.evaluate("([g, b, x]) => window.__sjh.lineBox(g, b, x)", [r["sjh"], r["line_btn"], r.get("line_gated", True)])
     assert box, "줄 적기 덩어리를 못 찾았어요"
     n = lambda x: "".join(ch for ch in (x or "") if ch not in " -.()·,/").lower()
     done = 0
     for e in r["lines"]:
         if e["name"] and len(n(e["name"])) >= 2 and n(e["name"]) in n(fr.evaluate("(b) => window.__sjh.boxText(b)", box)):
             continue
-        assert fr.evaluate("([b, w]) => window.__sjh.gate(b, w)", [box, e["words"]]) == "ok", e
+        if r.get("line_gated", True):
+            g = fr.evaluate("([b, w]) => window.__sjh.gate(b, w)", [box, e["words"]])
+            if isinstance(g, dict) and g.get("many"):
+                pick = client.post("/ext/gatepick", json={"pid": 1, "line": e, "options": g["many"]}, headers=H).json()["pick"]
+                g = fr.evaluate("([b, w]) => window.__sjh.gate(b, w)", [box, [pick]]) if pick else "many"
+            assert g == "ok", (e, g, fr.evaluate("() => [document.querySelector('.ant-dropdown')?.className, document.body.innerText.slice(0, 400)]"))
         fs = fr.evaluate("(b) => window.__sjh.scan('f', b)", box)
         gate = next((f["sjh"] for f in fs if f.get("gate")), "")
         j = client.post("/ext/line", json={"pid": 1, "fields": fs, "line": e, "gate": gate}, headers=H).json()
@@ -145,43 +150,49 @@ class FakeMapLLM:
     def available(self):
         return True, None
 
+    # 덩어리 이름표 → (장부 묶음, 구분 칸을 짚을지). 진짜 AI 처럼 구분 칸을 안 짚는 덩어리도 있다(앱이 알아서 찾아야 함)
+    GROUPS = {"자격증/수상": (["자격증", "수상"], True), "학력": (["고등학교", "대학교"], False), "인턴 경력": (["인턴경력"], False)}
+
     def run(self, prompt: str):
         import json
         import re
         from app.services.llm.providers import Reply
         self.prompts.append(prompt)
+        if "보기:" in prompt:   # 구분 보기 고르기: 값은 안 오고 보기만 온다
+            opts = prompt.split("보기:", 1)[1].splitlines()[0].split(" | ")
+            pick = next((o.strip() for o in opts if "4년" in o), None)
+            return Reply(text=json.dumps({"pick": pick}, ensure_ascii=False), input_tokens=10, output_tokens=5)
         out = {"fields": {}, "groups": [], "never": []}
         if "화면 개요:" in prompt:
-            lines = prompt.split("화면 개요:", 1)[1].splitlines()
             stack: list[tuple[int, str]] = []
-            group = None
-            for ln in lines:
+            groups: list[dict] = []
+            for ln in prompt.split("화면 개요:", 1)[1].splitlines():
                 ind = len(ln) - len(ln.lstrip())
                 t = ln.strip()
-                while stack and stack[-1][0] >= ind and t.startswith("[G"):
-                    stack.pop()
+                g = groups[-1] if groups and ind > groups[-1]["ind"] else None
                 if m := re.match(r"\[(G\d+)\]", t):
+                    while stack and stack[-1][0] >= ind:
+                        stack.pop()
                     stack.append((ind, m[1]))
-                    if group and ind <= group["ind"]:
-                        group = None if group.get("done") else group
                     continue
                 if m := re.match(r"(F\d+) · ", t):
                     if "「성명」" in t:
                         out["fields"][m[1]] = "name"
-                    if group and ind > group["ind"] and "펼침목록" in t and "gate" not in group:
-                        group["gate"] = m[1]
+                    if g and g["gated"] and "펼침목록" in t and "gate" not in g:
+                        g["gate"] = m[1]
                 if m := re.match(r"(B\d+) 단추 「(.*?)」", t):
                     if re.search(r"제출|임시", m[2]):
                         out["never"].append(m[1])
-                    if group and ind > group["ind"] and "저장" in m[2] and "임시" not in m[2]:
-                        group["button"] = m[1]
-                if t == "글: 자격증/수상" and stack:
-                    box_ind, box = next(((i, g) for i, g in reversed(stack) if i < ind), stack[-1])
-                    # 이름표 글은 이름표 덩어리 안에 있다: 칸·단추가 같이 든 덩어리는 한 단계 바깥일 수 있어 맨 바깥에서 가장 가까운 것부터 본다
-                    group = {"box": box, "ind": box_ind}
-            if group and group.get("gate") and group.get("button"):
-                out["groups"].append({"box": group["box"], "ledger": ["자격증", "수상"], "repeat": "entry_save",
-                                      "button": group["button"], "gate": group["gate"], "gate_words": {"자격증": "자격증", "수상": "수상"}})
+                    elif g and "저장" in m[2]:
+                        g.setdefault("button", m[1])
+                if t.startswith("글: ") and t[3:] in self.GROUPS and stack:
+                    box_ind, box = next(((i, b) for i, b in reversed(stack) if i < ind), stack[-1])
+                    ledger, gated = self.GROUPS[t[3:]]
+                    groups.append({"box": box, "ind": box_ind, "ledger": ledger, "gated": gated})
+            for g in groups:
+                if g.get("button"):
+                    out["groups"].append({"box": g["box"], "ledger": g["ledger"], "repeat": "entry_save", "button": g["button"],
+                                          "gate": g.get("gate"), "gate_words": {s: s for s in g["ledger"]}})
         return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
 
 
@@ -327,3 +338,56 @@ def test_honest_reasons_when_the_app_does_not_know(client):
     assert rows["a"]["why"].startswith("앱이 이 칸이 무엇을 묻는지 못 알아봤어요")
     assert "내 자료에 없어요" not in rows["a"]["why"]
     assert rows["b"]["status"] in ("ask", "none")
+
+
+def test_school_and_ungated_rows_follow_the_form_map(client, page, monkeypatch):
+    """진짜 AI 가 학력 덩어리의 구분 칸을 안 짚어도(학교 칸은 구분을 골라야 나옴) 덩어리 안 유일한 펼침 목록을 구분 칸으로 삼아
+    고등학교·대학교 줄을 쌓는다. 「대학교(2,3년)·대학교(4년)」처럼 보기가 여럿이면 앱이 그 줄에 맞는 하나를 고른다.
+    구분 없이 칸이 다 보이는 인턴 경력 덩어리는 채우고 저장을 줄 수만큼 되풀이한다. 처음 보는 화면은 지도를 기억해 두 번 묻지 않는다."""
+    from app.services.apply import formmap
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    db = client.app.state.db
+    seed(db)
+    _run(client, page, Path(__file__).parent / "sites" / "edu_rows.html")
+    edu = page.evaluate("() => [...document.querySelectorAll('#edu-saved li')].map((l) => [l.dataset.kind, l.textContent])")
+    assert [k for k, _ in edu] == ["고등학교", "대학교(4년)"], edu
+    assert "가나고등학교" in edu[0][1] and "가나대학교" in edu[1][1] and "경영학과" in edu[1][1], edu
+    intern = page.evaluate("() => [...document.querySelectorAll('#intern-saved li')].map((l) => l.textContent)")
+    assert len(intern) == 1 and "다라증권" in intern[0] and "리서치센터" in intern[0], intern
+    assert not page.evaluate("() => !!window.__submitted")
+    maps = [p for p in fake.prompts if "화면 개요:" in p]
+    sent = "\n".join(fake.prompts)
+    for v in ["가나고등학교", "가나대학교", "경영학과", "다라증권", "2018-03", FAKE_NAME]:
+        assert v not in sent, f"AI 에 값 {v} 이 갔어요"
+    assert len(maps) <= 3, f"같은 화면 지도를 {len(maps)}번 물었어요"
+
+
+def test_plan_answers_at_once_and_maps_in_the_background(client, monkeypatch):
+    """처음 보는 화면: /ext/plan 은 AI 를 기다리지 않고 규칙으로 바로 답하고(mapping), 지도가 오면 다음 읽기부터 지도를 쓴다."""
+    from app.services import jobs
+    from app.services.apply import formmap
+    import threading
+    gate = threading.Event()
+
+    class Slow(FakeMapLLM):
+        def run(self, prompt):
+            gate.wait(10)
+            return super().run(prompt)
+    fake = Slow()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    monkeypatch.setattr(jobs, "SYNC", False)
+    seed(client.app.state.db)
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"}]
+    outline = [{"url": "https://apply.example.test/form", "boxes": [{"id": "x1", "parent": ""}],
+                "items": [{"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"}]}]
+    body = {"pid": 1, "url": "https://apply.example.test/form", "fields": fields, "outline": outline}
+    j = client.post("/ext/plan", json=body, headers=H).json()
+    assert j["mapping"] is True and j["mapped"] is False
+    gate.set()
+    for _ in range(100):
+        if not any(k.startswith("formmap:") and not v["done"] for k, v in jobs.JOBS.items()):
+            break
+        threading.Event().wait(0.05)
+    j = client.post("/ext/plan", json=body, headers=H).json()
+    assert j["mapping"] is False and j["mapped"] is True

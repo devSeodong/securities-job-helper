@@ -481,6 +481,8 @@ S.learn = (list) => {
 S.mark = (list) => {
   for (const [sjh, who] of list) for (const el of els(sjh)) {
     if (!marked.has(el)) marked.set(el, [el.style.outline, el.style.outlineOffset]);
+    // 원래 테두리를 칸에도 적어 둔다: 확장을 다시 불러오거나 패널이 닫혀 이 코드(marked)가 사라져도 누구든 화면만 보고 지울 수 있게
+    if (!el.hasAttribute("data-sjh-mark")) el.setAttribute("data-sjh-mark", JSON.stringify([marked.get(el)[0], marked.get(el)[1]]));
     el.style.outline = "2px solid " + (who === "app" ? BLUE : ORANGE);
     el.style.outlineOffset = "2px";
   }
@@ -489,13 +491,19 @@ S.mark = (list) => {
 
 const unwait = () => { if (stopWait) { stopWait(); stopWait = null; } };
 
+// 지우기는 이 코드가 기억한 것(marked)이 아니라 화면에 남은 표시(data-sjh-mark·data-sjh-layer)로 한다.
+// background.js 의 CLEAR 도 같은 일을 한다(확장을 다시 불러온 뒤 남은 옛 표시까지)
 S.clear = () => {
   unwait();
   cancelAnimationFrame(raf);
   target = null;
-  for (const [el, [o, off]] of marked) { el.style.outline = o; el.style.outlineOffset = off; }
+  for (const [el, [o, off]] of marked) { el.style.outline = o; el.style.outlineOffset = off; el.removeAttribute("data-sjh-mark"); }
   marked.clear();
-  if (layer) layer.remove();
+  for (const el of deep("[data-sjh-mark]")) {
+    try { const [o, off] = JSON.parse(el.getAttribute("data-sjh-mark")); el.style.outline = o; el.style.outlineOffset = off; } catch (e) { el.style.outline = ""; }
+    el.removeAttribute("data-sjh-mark");
+  }
+  for (const l of deep("[data-sjh-layer]")) l.remove();
   layer = null;
   return true;
 };
@@ -941,7 +949,10 @@ S.combo = async (sjh, value) => {
     const own = ctl && document.getElementById(ctl);
     if (own && visible(own)) return own.closest(MENU) || own;
     return menus().find((m) => !before.has(m)) || null;
-  }, 2000);
+  }, 2000) || (() => {   // 앞서 닫지 못한 목록이 이 칸 바로 아래 그대로 떠 있으면 그것
+    const r = el.getBoundingClientRect();
+    return [...before].find((m) => { const q = m.getBoundingClientRect(); return visible(m) && Math.abs(q.top - r.bottom) < 60 && Math.abs(q.left - r.left) < 200; }) || null;
+  })();
   if (!menu) return "nopopup";
   await sleep(100);   // 보기가 다 그려질 때까지
   const opts = choices(menu);
@@ -1145,11 +1156,11 @@ S.pressRow = async (btnId, boxMark) => {
   return ok ? "ok" : "stuck";
 };
 // 줄 적기 덩어리: 지도가 짚은 구분 칸과 저장 단추를 둘 다 품는 가장 작은 조상에 표시를 붙인다(다시 읽어도 칸 표시가 바뀌어도 그대로)
-S.lineBox = (gate, btnId) => {
+S.lineBox = (gate, btnId, gated = true) => {
   const box = boxOfMark(gate + "|" + btnId), g = els(gate)[0];
   if (!box || !g) return null;
   if (!box.hasAttribute("data-sjh-linebox")) box.setAttribute("data-sjh-linebox", "L" + Math.random().toString(36).slice(2, 8));
-  g.setAttribute("data-sjh-gate", "1");
+  if (gated) g.setAttribute("data-sjh-gate", "1");   // 구분 없이 「채우고 저장」만 되풀이하는 덩어리는 칸을 하나 짚기만 한다
   return box.getAttribute("data-sjh-linebox");
 };
 // 지도의 「+」(줄 늘리기) 단추를 n 번 누른다. 누를 때마다 칸이 늘었는지 본다(안 늘면 멈춤). 글 모양이 줄 늘리기 꼴일 때만
@@ -1175,6 +1186,13 @@ S.gate = async (boxMark, words) => {
   if (!el || !sjh) return "none";
   const n = (x) => (x || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
   if (isCombo(el) && !comboEmpty(el) && words.some((w) => n(comboText(el)).includes(n(w)) || n(w).includes(n(comboText(el))))) return "ok";
+  words = [...new Set(words.filter(Boolean))];
+  const many = () => {   // 묶음 이름이 든 보기가 여럿(대학교(2,3년)·대학교(4년)): 고르지 않고 그 보기들을 돌려준다(앱이 그 줄에 맞는 하나를 정함)
+    let seen = [];
+    try { seen = el.tagName === "SELECT" ? [...el.options].slice(1).map((o) => o.text.trim()) : JSON.parse(el.getAttribute("data-sjh-opts") || "[]"); } catch (e) {}
+    const hit = seen.filter((o) => words.some((w) => n(w) && (n(o).includes(n(w)) || n(w).includes(n(o)))));
+    return hit.length > 1 && !hit.some((o) => words.some((w) => n(o) === n(w))) ? { many: hit } : null;
+  };
   for (const w of words) {
     if (el.tagName === "SELECT") {
       const o = [...el.options].find((o) => o.index > 0 && (n(o.text).includes(n(w)) || n(w).includes(n(o.text)) && n(o.text)));
@@ -1184,8 +1202,10 @@ S.gate = async (boxMark, words) => {
     const r = await S.combo(sjh, w);
     if (r === "ok") return "ok";
     if (r === "nopopup") return r;
+    const m = many();   // 펼쳐 본 보기로 이미 알 수 있으면 다시 펼치지 않는다
+    if (m) return m;
   }
-  return "nomatch";
+  return many() || "nomatch";
 };
 // 덩어리 글(이미 쌓인 줄을 알아보는 데 씀, 이 PC 앱에만 보냄)
 // 덩어리 글: 줄 적기 덩어리에서 위로, 다른 칸(그 덩어리 밖 data-sjh)이 들지 않는 가장 큰 조상까지(쌓인 줄 목록은 칸 옆에 따로 있다)

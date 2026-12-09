@@ -18,6 +18,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.db.settings import get_setting, set_setting
+from app.services import jobs
 from app.services.apply import formmap, web
 from app.services.postings import store
 
@@ -101,7 +102,7 @@ def _public(r: dict) -> dict:
             "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or "",
             "combo": bool(f.get("combo")), "picker": bool(f.get("picker")), "hint": r.get("hint") or [], "choices": len(f.get("options") or []),
             # 줄 적기 덩어리의 구분 칸: 장부 줄마다 {sec, n, words, name}, 덩어리 안 저장 단추 표시
-            "lines": r.get("entry") or [], "line_btn": r.get("entry_btn") or ""}
+            "lines": r.get("entry") or [], "line_btn": r.get("entry_btn") or "", "line_gated": bool(r.get("entry_gated"))}
 
 
 @router.post("/plan")
@@ -114,8 +115,18 @@ async def plan(request: Request):
     fields = web.fields_from(body.get("fields") or [])
     if not fields:
         return {"ok": True, "rows": [], "msg": "이 화면에서 입력 칸을 찾지 못했어요. 지원서 쓰는 화면으로 가서 다시 읽어 주세요."}
-    # AI 화면 지도: 패널이 보낸 화면 개요(값 없음)를 AI 가 한 번 읽는다. 같은 모양이면 기억한 답. 없거나 실패하면 규칙만
-    fmap = formmap.build(conn, body.get("outline") or [], fields) if body.get("outline") else None
+    # AI 화면 지도: 패널이 보낸 화면 개요(값 없음)를 AI 가 한 번 읽는다. 같은 모양이면 기억한 답을 바로 쓴다.
+    # 처음 보는 모양이면 AI 는 뒤에서 묻고(20~40초) 이번엔 규칙으로 바로 답한다(mapping): 패널이 잠시 뒤 다시 읽으면 지도가 들어간다
+    fmap, mapping = None, False
+    prep = formmap.prepare(conn, body.get("outline") or [], fields, _host(url)) if body.get("outline") else None
+    if prep is not None:
+        data = formmap.cached(conn, prep)
+        if data is None and formmap.can_ask(conn):
+            key = f"formmap:{prep.shape}"
+            jobs.start(key, "AI 가 지원서 화면 지도 만들기", request.app.state.paths.db_path, lambda c: formmap.ask(c, prep) and None)
+            data = formmap.cached(conn, prep)   # 테스트(SYNC)는 그 자리에서 끝난다
+            mapping = data is None and jobs.running(key)
+        fmap = formmap.interpret(conn, prep, data) if data else None
     rows = web.plan(conn, pid, fields, fmap=fmap)
     web.store_scan(pid, url, fields, rows)
     if host := _host(url):
@@ -138,7 +149,7 @@ async def plan(request: Request):
         msg += f" 자소서 문항 {added}개를 앱에 가져왔어요."
     return {"ok": True, "msg": msg, "rows": [_public(r) for r in rows], "summary": c, "entry": entry,
             "essays": sum(f.kind == "essay" for f in fields), "essays_added": added, "more": web.more_rows(conn, rows, fmap),
-            "mapped": fmap is not None,
+            "mapped": fmap is not None, "mapping": mapping,
             "open": f"/postings/{pid}" if added else None}
 
 
@@ -153,6 +164,17 @@ async def line(request: Request):
     fields = web.fields_from(body.get("fields") or [])
     rows = web.plan(conn, pid, fields, entry={"sec": e.get("sec"), "n": e.get("n"), "gate": body.get("gate")})
     return {"ok": True, "rows": [_public(r) for r in rows]}
+
+
+@router.post("/gatepick")
+async def gatepick(request: Request):
+    """줄 적기 구분 보기 중 묶음 이름이 든 것이 여럿(대학교(2,3년)·대학교(4년))일 때 그 줄에 맞는 보기 하나."""
+    conn = request.app.state.db
+    body = await request.json()
+    e = body.get("line") or {}
+    opts = [str(o) for o in (body.get("options") or [])][:30]
+    got = formmap.pick_gate(conn, str(e.get("sec") or ""), int(e.get("n") or 0), opts) if isinstance(e, dict) else None
+    return {"ok": True, "pick": got}
 
 
 @router.post("/typed")
