@@ -250,7 +250,9 @@ def prepare(conn: sqlite3.Connection, frames: list[dict], fields: list, host: st
         return None
     # 화면 글(쌓인 줄 목록 …)과 단추 켜짐·꺼짐은 채우는 동안 바뀌니 모양에서 뺀다
     lines = [ln.strip().replace(" (꺼짐)", "") for ln in text.splitlines() if not ln.strip().startswith("글:")]
-    shape = hashlib.sha256((FORMMAP_VERSION + "\n" + host + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()[:24]
+    # 사이트 주소는 열쇠에 넣지 않는다: AI 는 개요만 보고 지도를 그리므로, 같은 이력서 솔루션을 쓰는 다른 회사라도
+    # 칸·단추·덩어리가 똑같으면 지도도 같다(host 는 예전 호출 모양을 위해 받기만 한다)
+    shape = hashlib.sha256((FORMMAP_VERSION + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()[:24]
     return Prep(text, fmap, bmap, box_of, parent, by, shape)
 
 

@@ -391,3 +391,26 @@ def test_plan_answers_at_once_and_maps_in_the_background(client, monkeypatch):
         threading.Event().wait(0.05)
     j = client.post("/ext/plan", json=body, headers=H).json()
     assert j["mapping"] is False and j["mapped"] is True
+
+
+def test_same_form_on_another_company_site_reuses_the_map(client, monkeypatch):
+    """같은 이력서 솔루션을 쓰는 다른 회사 지원서: 칸·단추·덩어리가 같으면 회사 이름 같은 화면 글이 달라도 지도를 다시 묻지 않는다.
+    칸이 하나라도 다르면 새로 묻는다."""
+    from app.services.apply import formmap
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    seed(client.app.state.db)
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"}]
+
+    def plan(url, company, extra=False):
+        fs = fields + ([{"sjh": "a2", "label": "취미", "type": "text", "tag": "input"}] if extra else [])
+        items = [{"t": "x", "text": f"{company} 2026 신입 채용", "box": "x1"}, {"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"}]
+        items += [{"t": "f", "sjh": "a2", "box": "x1"}] if extra else []
+        outline = [{"url": url, "boxes": [{"id": "x1", "parent": ""}], "items": items}]
+        return client.post("/ext/plan", json={"pid": 1, "url": url, "fields": fs, "outline": outline}, headers=H).json()
+
+    assert plan("https://a-corp.recruiter.example.test/apply", "가나 회사")["mapped"]
+    assert plan("https://b-corp.recruiter.example.test/apply", "다라 회사")["mapped"]
+    assert len([p for p in fake.prompts if "화면 개요:" in p]) == 1
+    assert plan("https://c-corp.recruiter.example.test/apply", "마바 회사", extra=True)["mapped"]
+    assert len([p for p in fake.prompts if "화면 개요:" in p]) == 2
