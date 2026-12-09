@@ -481,6 +481,8 @@ S.learn = (list) => {
 S.mark = (list) => {
   for (const [sjh, who] of list) for (const el of els(sjh)) {
     if (!marked.has(el)) marked.set(el, [el.style.outline, el.style.outlineOffset]);
+    // 원래 테두리를 칸에도 적어 둔다: 확장을 다시 불러오거나 패널이 닫혀 이 코드(marked)가 사라져도 누구든 화면만 보고 지울 수 있게
+    if (!el.hasAttribute("data-sjh-mark")) el.setAttribute("data-sjh-mark", JSON.stringify([marked.get(el)[0], marked.get(el)[1]]));
     el.style.outline = "2px solid " + (who === "app" ? BLUE : ORANGE);
     el.style.outlineOffset = "2px";
   }
@@ -489,13 +491,19 @@ S.mark = (list) => {
 
 const unwait = () => { if (stopWait) { stopWait(); stopWait = null; } };
 
+// 지우기는 이 코드가 기억한 것(marked)이 아니라 화면에 남은 표시(data-sjh-mark·data-sjh-layer)로 한다.
+// background.js 의 CLEAR 도 같은 일을 한다(확장을 다시 불러온 뒤 남은 옛 표시까지)
 S.clear = () => {
   unwait();
   cancelAnimationFrame(raf);
   target = null;
-  for (const [el, [o, off]] of marked) { el.style.outline = o; el.style.outlineOffset = off; }
+  for (const [el, [o, off]] of marked) { el.style.outline = o; el.style.outlineOffset = off; el.removeAttribute("data-sjh-mark"); }
   marked.clear();
-  if (layer) layer.remove();
+  for (const el of deep("[data-sjh-mark]")) {
+    try { const [o, off] = JSON.parse(el.getAttribute("data-sjh-mark")); el.style.outline = o; el.style.outlineOffset = off; } catch (e) { el.style.outline = ""; }
+    el.removeAttribute("data-sjh-mark");
+  }
+  for (const l of deep("[data-sjh-layer]")) l.remove();
   layer = null;
   return true;
 };

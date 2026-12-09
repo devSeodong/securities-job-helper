@@ -66,14 +66,20 @@ async function host_pid() { const h = host(); if (!h) return null; const o = awa
 async function remember_pid(pid) { const h = host(); if (!h) return; const o = await chrome.storage.local.get("hosts"); const hs = o.hosts || {}; hs[h] = pid; await chrome.storage.local.set({ hosts: hs }); }
 
 // ---------------------------------------------------------------- 탭 따라가기
+// 백그라운드와 끈을 잇고 있어야 패널을 닫을 때 백그라운드가 표시를 지운다. 백그라운드는 30초쯤 조용하면 잠들어 끈이 끊기므로
+// 20초마다 신호를 보내 깨워 두고, 그래도 끊기면 바로 다시 이어 보고 있는 탭을 다시 알린다
 let port = null;
+const hello_bg = () => { if (st.tabId != null) port.postMessage({ tabId: st.tabId, windowId: st.windowId }); };
 const bg = () => {
   if (!port) {
     port = chrome.runtime.connect({ name: "sjh-panel" });
-    port.onDisconnect.addListener(() => { port = null; });
+    port.onDisconnect.addListener(() => { port = null; setTimeout(() => { try { bg(); hello_bg(); } catch (e) {} }, 300); });
   }
   return port;
 };
+setInterval(() => { try { bg().postMessage({ ping: 1 }); } catch (e) {} }, 20000);
+// 패널이 닫히는 순간에도 직접 지워 본다(닫히며 끝까지 못 갈 수 있어 백그라운드가 한 번 더 지운다)
+addEventListener("pagehide", () => { if (st.tabId != null) call_all("clear").catch(() => {}); });
 
 async function follow(tab) {
   if (!tab) return;
@@ -81,7 +87,8 @@ async function follow(tab) {
   if (moved && st.tabId != null) await call_all("clear").catch(() => {});
   if (tab.id !== st.tabId) st.watch = false;   // 다른 탭이면 저절로 다시 읽기를 멈춘다
   st.tabId = tab.id;
-  try { bg().postMessage({ tabId: tab.id }); } catch (e) {}   // 패널을 닫으면 백그라운드가 이 탭의 표시를 지운다
+  st.windowId = tab.windowId;
+  try { bg(); hello_bg(); } catch (e) {}   // 패널을 닫으면 백그라운드가 이 탭의 표시를 지운다
   st.url = tab.url || "";
   $("tab-title").textContent = tab.title || "(제목 없음)";
   $("tab-host").textContent = host() || st.url.split(":")[0];
