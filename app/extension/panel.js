@@ -187,13 +187,29 @@ async function read() {
       }
     }
     build();
-    say(j.msg);
+    say(j.mapping ? "규칙으로 먼저 맞췄어요. AI 가 이 화면 지도를 만드는 중이라(처음 한 번, 20~40초) 다 되면 저절로 다시 맞춰요. " + (j.msg || "") : j.msg);
+    if (j.mapping) wait_map();
     st.watch = true;
     st.open = j.open || null;
     $("essays").hidden = !j.essays_added;
   } catch (e) {
     say(/Cannot access|cannot be scripted|chrome:\/\//i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 지원서 사이트 탭에서 눌러 주세요." : e.message);
   } finally { stop(); setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
+}
+
+// 처음 보는 화면: 앱이 AI 화면 지도를 뒤에서 만든다. 다 되면 한 번 더 읽어 지도대로 다시 맞춘다(채우는 중이면 건드리지 않음)
+async function wait_map() {
+  const until = Date.now() + 120000;
+  while (Date.now() < until) {
+    await new Promise((ok) => setTimeout(ok, 5000));
+    if (st.filling || st.reading) continue;
+    const j = await scan_plan().catch(() => null);
+    if (!j) return;
+    if (j.mapping) continue;
+    build();
+    say(j.mapped ? "AI 화면 지도가 왔어요. 지도대로 다시 맞췄어요. " + (j.msg || "") : (j.msg || ""));
+    return;
+  }
 }
 
 const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
@@ -324,7 +340,7 @@ const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 �
 // 무엇이든 애매하면(구분 보기가 없음·나온 칸을 모름·칸을 못 넣음) 저장을 누르지 않고 멈춰 짚는다
 async function fill_lines(r, tips) {
   const fid = st.frames[r.sjh];
-  const box = await call(fid, "lineBox", r.sjh, r.line_btn).catch(() => null);
+  const box = await call(fid, "lineBox", r.sjh, r.line_btn, r.line_gated !== false).catch(() => null);
   if (!box) return { done: 0, why: "구분을 골라 직접 적고 저장 단추를 눌러 주세요" };
   const n = (x) => (x || "").replace(/[\s\-.()·,\/]/g, "").toLowerCase();
   let done = 0;
@@ -332,9 +348,15 @@ async function fill_lines(r, tips) {
     const what = e.name || e.sec;
     const shown = n(await call(fid, "boxText", box).catch(() => ""));
     if (e.name && n(e.name).length >= 2 && shown.includes(n(e.name))) continue;   // 이미 쌓인 줄
-    const g = await call(fid, "gate", box, e.words).catch(() => "none");
-    if (g !== "ok") return { done, why: `구분에서 「${e.words[0]}」를 골라 「${what}」를 적고 저장 단추를 눌러 주세요` };
-    await new Promise((ok) => setTimeout(ok, 400));
+    if (r.line_gated !== false) {
+      let g = await call(fid, "gate", box, e.words).catch(() => "none");
+      if (g && g.many) {   // 보기 여럿(대학교(2,3년)·(4년)): 앱이 그 줄에 맞는 하나를 정한다
+        const p = await api("/ext/gatepick", { pid: st.pid, line: e, options: g.many }).catch(() => ({}));
+        g = p.pick ? await call(fid, "gate", box, [p.pick]).catch(() => "none") : "many";
+      }
+      if (g !== "ok") return { done, why: `구분에서 「${e.words[0]}」에 맞는 것을 골라 「${what}」를 적고 저장 단추를 눌러 주세요` };
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
     const fs = (await call(fid, "scan", "f", box).catch(() => [])) || [];
     for (const f of fs) st.frames[f.sjh] = fid;
     const gate = (fs.find((f) => f.gate) || {}).sjh || "";

@@ -430,7 +430,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     rows = []
     # 줄 적기 덩어리(entry_save): 구분 칸 하나가 장부 줄 수만큼 「구분 고르기 → 칸 채우기 → 저장 단추」를 맡는다
     gates: dict[str, dict] = {}
-    quiet: set[str] = set()
+    quiet: dict[str, str] = {}
     for g in (fmap.groups if fmap is not None and not entry else []):
         if g.repeat != "entry_save":
             continue
@@ -439,22 +439,30 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             name = resume._name_col(sec)
             for i, r in enumerate(resume.rows_of(res_items, sec), 1):
                 todo.append({"sec": sec, "n": i, "words": g.gate_words.get(sec) or [sec], "name": str(r.get(name) or "") if name else ""})
-        gates[g.gate] = {"entry": todo[:30], "btn": g.button, "have": _have(res_items, g.ledger), "secs": g.ledger}
+        # 구분 칸이 없으면(칸이 다 보이고 「채우고 저장」을 되풀이하는 경력사항 꼴) 덩어리 첫 칸이 줄 적기를 맡는다
+        live = {x.sjh for x in fields if x.kind != "skip"}
+        carrier = g.gate or next((x for x in g.fields if x in live), None)
+        if not carrier:
+            continue
+        gates[carrier] = {"entry": todo[:30], "btn": g.button, "have": _have(res_items, g.ledger), "secs": g.ledger,
+                          "gated": bool(g.gate)}
         if todo:
-            quiet |= {s for s in g.fields if s != g.gate}
+            for s in g.fields:
+                if s != carrier:
+                    quiet[s] = "구분을 고르면 앱이 한 줄씩 넣어요" if g.gate else "앱이 장부 줄마다 이 칸을 채우고 저장 단추를 눌러요"
     for f in fields:
         row = {"f": f.to_dict(), "key": None, "key_label": "", "value": "", "status": "skip", "why": f.skip}
         if f.sjh in gates:
             gi = gates[f.sjh]
             if gi["entry"]:
-                row.update(status="ready", value=gi["entry"][0]["words"][0], entry=gi["entry"], entry_btn=gi["btn"],
-                           why=f"장부에 {gi['have']}가 있어요. 구분을 골라 한 줄씩 넣고 저장 단추를 눌러요")
+                row.update(status="ready", value=gi["entry"][0]["words"][0], entry=gi["entry"], entry_btn=gi["btn"], entry_gated=gi["gated"],
+                           why=f"장부에 {gi['have']}가 있어요. " + ("구분을 골라 " if gi["gated"] else "") + "한 줄씩 넣고 저장 단추를 눌러요")
             else:
                 row.update(status="none", why=f"내 이력에 {'·'.join(gi['secs'])} 줄이 없어요")
             rows.append(row)
             continue
         if f.sjh in quiet:
-            row.update(status="none", why="구분을 고르면 앱이 한 줄씩 넣어요")
+            row.update(status="none", why=quiet[f.sjh])
             rows.append(row)
             continue
         if f.kind == "skip":

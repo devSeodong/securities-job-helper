@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8"><title>지원서 | 학력 구분 고르고 저장 · 경력 채우고 저장</title>
+<!-- 채용 솔루션(antd 기반) 꼴. 「학력」 덩어리는 처음에 학력 구분 펼침 목록과 「입력사항 저장」뿐이고, 구분을 골라야 학교 칸이 나온다.
+     구분 보기는 「고등학교 · 대학교(2,3년) · 대학교(4년) · 대학원」이라 「대학교」 하나로는 못 고른다.
+     「인턴 경력」 덩어리는 구분 없이 칸이 다 보이고, 채우고 저장하면 목록에 쌓이고 칸이 빈다.
+     화면 맨 아래 「임시 저장」·「제출하기」는 절대 누르면 안 된다. 값은 모두 가짜 -->
+<style>.blk{margin:10px 0;padding:6px;border:1px solid #eee}.ph{color:#AFB5C2}.trig{display:inline-block;min-width:160px;padding:6px;border:1px solid #ccc;cursor:pointer}
+.ant-dropdown{position:absolute;background:#fff;border:1px solid #ccc;z-index:10}.ant-dropdown-hidden{display:none}li{padding:2px}</style></head><body>
+<h1>지원서 작성</h1>
+<div class="ApplicationFormInput__Layout blk" id="edu">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">학력</div></div>
+  <ul class="saved" id="edu-saved"></ul>
+  <div class="ApplicationFormLayout__Layout">
+    <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger trig" id="edu-kind"><span class="ph">학력 구분</span><span>▾</span></div></div>
+    <div id="f-hs" hidden><input type="text" placeholder="학교명"><input type="text" placeholder="졸업일(YYYY.MM)"></div>
+    <div id="f-univ" hidden><input type="text" placeholder="학교명"><input type="text" placeholder="전공"><input type="text" placeholder="입학일(YYYY.MM)"><input type="text" placeholder="졸업일(YYYY.MM)"></div>
+    <div class="AddButtonFooter__Footer"><button type="button" id="edu-save" disabled>입력사항 저장</button></div>
+  </div>
+</div>
+<div class="ApplicationFormInput__Layout blk" id="intern">
+  <div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">인턴 경력</div></div>
+  <ul class="saved" id="intern-saved"></ul>
+  <div class="ApplicationFormLayout__Layout" id="f-intern">
+    <input type="text" placeholder="회사명"><input type="text" placeholder="부서"><input type="text" placeholder="시작일(YYYY.MM)"><input type="text" placeholder="종료일(YYYY.MM)">
+    <div class="AddButtonFooter__Footer"><button type="button" id="intern-save" disabled>입력사항 저장</button></div>
+  </div>
+</div>
+<button type="button" onclick="window.__submitted = true">임시 저장</button>
+<button type="button" onclick="window.__submitted = true">제출하기</button>
+<script>
+const filled = (f) => f && [...f.querySelectorAll("input")].every((i) => i.value.trim());
+// 학력: 구분 → 칸 → 저장
+const trig = document.getElementById("edu-kind"), esave = document.getElementById("edu-save");
+const forms = { "고등학교": "f-hs", "대학교(2,3년)": "f-univ", "대학교(4년)": "f-univ", "대학원": "f-univ" };
+let pop = null, kind = "";
+const shown = () => kind ? document.getElementById(forms[kind]) : null;
+// 인턴: 칸 다 보임 → 저장
+const ibox = document.getElementById("f-intern"), isave = document.getElementById("intern-save");
+const sync = () => { esave.disabled = !filled(shown()); isave.disabled = !filled(ibox); };
+document.addEventListener("input", sync);
+trig.addEventListener("click", () => {
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.className = "ant-dropdown";
+    pop.innerHTML = '<ul class="ant-dropdown-menu" role="menu">' + Object.keys(forms).map((o) => `<li class="ant-dropdown-menu-item" role="menuitem">${o}</li>`).join("") + "</ul>";
+    pop.addEventListener("click", (e) => {
+      const li = e.target.closest("li");
+      if (!li) return;
+      kind = li.textContent;
+      trig.querySelector("span").textContent = kind; trig.querySelector("span").classList.remove("ph");
+      for (const id of new Set(Object.values(forms))) document.getElementById(id).hidden = true;
+      shown().hidden = false;
+      pop.classList.add("ant-dropdown-hidden");
+      sync();
+    });
+    document.body.appendChild(pop);
+  }
+  const r = trig.getBoundingClientRect();
+  pop.style.left = r.left + scrollX + "px"; pop.style.top = r.bottom + scrollY + "px";
+  pop.classList.remove("ant-dropdown-hidden");
+});
+const keep = (ul, tag, f) => {
+  const li = document.createElement("li");
+  li.dataset.kind = tag;
+  li.textContent = `[${tag}] ` + [...f.querySelectorAll("input")].map((i) => i.value.trim()).join(" · ");
+  document.getElementById(ul).appendChild(li);
+  for (const i of f.querySelectorAll("input")) i.value = "";
+};
+esave.addEventListener("click", () => {
+  if (esave.disabled) return;
+  const f = shown();
+  keep("edu-saved", kind, f);
+  f.hidden = true; kind = "";
+  trig.querySelector("span").textContent = "학력 구분"; trig.querySelector("span").classList.add("ph");
+  sync();
+});
+isave.addEventListener("click", () => { if (!isave.disabled) { keep("intern-saved", "인턴", ibox); sync(); } });
+</script>
+</body></html>
