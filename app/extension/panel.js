@@ -210,6 +210,8 @@ async function wait_map() {
   while (Date.now() < until) {
     await new Promise((ok) => setTimeout(ok, 5000));
     if (st.filling || st.reading) continue;
+    // 동생이 이미 「차례대로 하기」를 시작했으면 보던 단계를 바꾸지 않는다(지도는 앱이 기억해 두어 다음 「이 화면 읽기」부터 쓴다)
+    if (st.now >= 0) continue;
     const j = await scan_plan().catch(() => null);
     if (!j) return;
     if (j.mapping) continue;
