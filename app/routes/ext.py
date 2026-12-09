@@ -18,7 +18,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.db.settings import get_setting, set_setting
-from app.services.apply import web
+from app.services.apply import formmap, web
 from app.services.postings import store
 
 EXT_ID = "heoofcichbdcangodhfcebppbjegoinh"     # manifest.json 의 key 에서 나온 ID
@@ -99,7 +99,9 @@ def _public(r: dict) -> dict:
             "section": f["section"], "row_no": f["row_no"], "required": f["required"],
             "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
             "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or "",
-            "combo": bool(f.get("combo")), "picker": bool(f.get("picker")), "hint": r.get("hint") or [], "choices": len(f.get("options") or [])}
+            "combo": bool(f.get("combo")), "picker": bool(f.get("picker")), "hint": r.get("hint") or [], "choices": len(f.get("options") or []),
+            # 줄 적기 덩어리의 구분 칸: 장부 줄마다 {sec, n, words, name}, 덩어리 안 저장 단추 표시
+            "lines": r.get("entry") or [], "line_btn": r.get("entry_btn") or ""}
 
 
 @router.post("/plan")
@@ -112,7 +114,9 @@ async def plan(request: Request):
     fields = web.fields_from(body.get("fields") or [])
     if not fields:
         return {"ok": True, "rows": [], "msg": "이 화면에서 입력 칸을 찾지 못했어요. 지원서 쓰는 화면으로 가서 다시 읽어 주세요."}
-    rows = web.plan(conn, pid, fields)
+    # AI 화면 지도: 패널이 보낸 화면 개요(값 없음)를 AI 가 한 번 읽는다. 같은 모양이면 기억한 답. 없거나 실패하면 규칙만
+    fmap = formmap.build(conn, body.get("outline") or [], fields) if body.get("outline") else None
+    rows = web.plan(conn, pid, fields, fmap=fmap)
     web.store_scan(pid, url, fields, rows)
     if host := _host(url):
         hosts = get_setting(conn, HOSTS) or {}
@@ -133,8 +137,22 @@ async def plan(request: Request):
     if added:
         msg += f" 자소서 문항 {added}개를 앱에 가져왔어요."
     return {"ok": True, "msg": msg, "rows": [_public(r) for r in rows], "summary": c, "entry": entry,
-            "essays": sum(f.kind == "essay" for f in fields), "essays_added": added, "more": web.more_rows(conn, rows),
+            "essays": sum(f.kind == "essay" for f in fields), "essays_added": added, "more": web.more_rows(conn, rows, fmap),
+            "mapped": fmap is not None,
             "open": f"/postings/{pid}" if added else None}
+
+
+@router.post("/line")
+async def line(request: Request):
+    """줄 적기 덩어리 한 줄: 구분을 고른 뒤 그 덩어리 안에서 다시 읽은 칸을 장부 그 묶음 n 번째 줄 값으로."""
+    conn = request.app.state.db
+    body = await request.json()
+    pid, e = body.get("pid"), body.get("line") or {}
+    if not isinstance(pid, int) or store.detail(conn, pid) is None or not isinstance(e, dict):
+        return JSONResponse({"ok": False, "msg": "어느 공고에 지원하는지 먼저 골라 주세요."}, status_code=400)
+    fields = web.fields_from(body.get("fields") or [])
+    rows = web.plan(conn, pid, fields, entry={"sec": e.get("sec"), "n": e.get("n"), "gate": body.get("gate")})
+    return {"ok": True, "rows": [_public(r) for r in rows]}
 
 
 @router.post("/typed")

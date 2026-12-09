@@ -55,13 +55,44 @@ def _scan(page) -> tuple[list[dict], dict]:
     return fields, where
 
 
+def _outline(page) -> list[dict]:
+    return [o for fr in page.frames if (o := fr.evaluate("() => window.__sjh ? window.__sjh.outline() : null"))]
+
+
+def _lines(client, fr, r: dict) -> int:
+    """패널 fill_lines 와 같은 차례: 줄 적기 덩어리에서 장부 줄마다 구분 고르기 → 덩어리만 다시 읽기 → 앱이 값 → 채우기 → 저장 단추."""
+    box = fr.evaluate("([g, b]) => window.__sjh.lineBox(g, b)", [r["sjh"], r["line_btn"]])
+    assert box, "줄 적기 덩어리를 못 찾았어요"
+    n = lambda x: "".join(ch for ch in (x or "") if ch not in " -.()·,/").lower()
+    done = 0
+    for e in r["lines"]:
+        if e["name"] and len(n(e["name"])) >= 2 and n(e["name"]) in n(fr.evaluate("(b) => window.__sjh.boxText(b)", box)):
+            continue
+        assert fr.evaluate("([b, w]) => window.__sjh.gate(b, w)", [box, e["words"]]) == "ok", e
+        fs = fr.evaluate("(b) => window.__sjh.scan('f', b)", box)
+        gate = next((f["sjh"] for f in fs if f.get("gate")), "")
+        j = client.post("/ext/line", json={"pid": 1, "fields": fs, "line": e, "gate": gate}, headers=H).json()
+        ready = [x for x in j["rows"] if x["status"] == "ready" and x["sjh"] != gate]
+        if not ready:
+            break
+        res = fr.evaluate("(items) => window.__sjh.fillSteps(items, false, {})",
+                          [{"sjh": x["sjh"], "value": x["value"], "hint": x.get("hint")} for x in ready])
+        if any(res.get(x["sjh"]) != "ok" for x in ready):
+            break
+        if fr.evaluate("([b, x]) => window.__sjh.pressRow(b, x)", [r["line_btn"], box]) != "ok":
+            break
+        done += 1
+    return done
+
+
 def _run(client, page, site: Path) -> list[dict]:
     page.add_init_script(DLG)
     page.goto(site.as_uri())
     seen: dict[tuple, dict] = {}   # 칸마다 앱이 정한 것(이미 적힌 뒤의 「filled」 말고)
     for turn in range(4):   # 패널처럼: 읽기 → (줄 더하기) → 넣기 → 다시 읽어 새로 켜진 칸 넣기
         fields, where = _scan(page)
-        j = client.post("/ext/plan", json={"pid": 1, "url": "https://apply.example.test/form", "fields": fields}, headers=H).json()
+        j = client.post("/ext/plan", json={"pid": 1, "url": "https://apply.example.test/form", "fields": fields,
+                                           "outline": _outline(page)}, headers=H).json()
         assert j["ok"], j
         rows = j["rows"]
         for r in rows:   # 칸 표시(sjh)는 읽을 때마다 새로 붙어서 이름표·묶음·순번으로 센다
@@ -70,16 +101,22 @@ def _run(client, page, site: Path) -> list[dict]:
                 seen[k] = r
         if j.get("more") and turn == 0:   # 패널도 처음 읽을 때 한 번만 줄을 더 만든다
             for m in j["more"]:
-                where[m["sjh"]].evaluate("([s, n, p]) => window.__sjh.addRows(s, n, p)", [m["sjh"], m["add"], m["prefix"]])
+                if m.get("btn"):
+                    where[m["sjh"]].evaluate("([b, n]) => window.__sjh.rowBtn(b, n)", [m["btn"], m["add"]])
+                else:
+                    where[m["sjh"]].evaluate("([s, n, p]) => window.__sjh.addRows(s, n, p)", [m["sjh"], m["add"], m["prefix"]])
             continue
-        ready = [r for r in rows if r["status"] == "ready"]
-        if not ready:
+        lines = [r for r in rows if r["status"] == "ready" and r.get("lines") and r.get("line_btn")]
+        ready = [r for r in rows if r["status"] == "ready" and r not in lines]
+        if not ready and not lines:
             break
         done = 0
         for fr in {id(where[r["sjh"]]): where[r["sjh"]] for r in ready}.values():
             items = [{"sjh": r["sjh"], "value": r["value"], "hint": r.get("hint")} for r in ready if where[r["sjh"]] is fr]
             res = fr.evaluate("(items) => window.__sjh.fillSteps(items, true, {})", items)
             done += sum(v == "ok" for v in res.values())
+        for r in lines:   # 패널처럼 다른 칸을 다 넣은 뒤에
+            done += _lines(client, where[r["sjh"]], r)
         if not done:
             break
     return list(seen.values())
@@ -97,8 +134,70 @@ def _expected(page) -> list[tuple[str, str, str]]:
     return [(n, want.format(**PERSON), got) for n, want, got in out]
 
 
+class FakeMapLLM:
+    """가짜 화면 지도 AI. 개요 글을 읽고 「성명」 칸, 「자격증/수상」 줄 적기 덩어리(구분 펼침 목록 + 「입력사항 저장」),
+    제출·임시 저장 단추만 짚는다. 나머지는 모른다고(지도에 없음) 해서 규칙이 맡는지 본다."""
+    name, model = "fake", "fake-map"
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def available(self):
+        return True, None
+
+    def run(self, prompt: str):
+        import json
+        import re
+        from app.services.llm.providers import Reply
+        self.prompts.append(prompt)
+        out = {"fields": {}, "groups": [], "never": []}
+        if "화면 개요:" in prompt:
+            lines = prompt.split("화면 개요:", 1)[1].splitlines()
+            stack: list[tuple[int, str]] = []
+            group = None
+            for ln in lines:
+                ind = len(ln) - len(ln.lstrip())
+                t = ln.strip()
+                while stack and stack[-1][0] >= ind and t.startswith("[G"):
+                    stack.pop()
+                if m := re.match(r"\[(G\d+)\]", t):
+                    stack.append((ind, m[1]))
+                    if group and ind <= group["ind"]:
+                        group = None if group.get("done") else group
+                    continue
+                if m := re.match(r"(F\d+) · ", t):
+                    if "「성명」" in t:
+                        out["fields"][m[1]] = "name"
+                    if group and ind > group["ind"] and "펼침목록" in t and "gate" not in group:
+                        group["gate"] = m[1]
+                if m := re.match(r"(B\d+) 단추 「(.*?)」", t):
+                    if re.search(r"제출|임시", m[2]):
+                        out["never"].append(m[1])
+                    if group and ind > group["ind"] and "저장" in m[2] and "임시" not in m[2]:
+                        group["button"] = m[1]
+                if t == "글: 자격증/수상" and stack:
+                    box_ind, box = next(((i, g) for i, g in reversed(stack) if i < ind), stack[-1])
+                    # 이름표 글은 이름표 덩어리 안에 있다: 칸·단추가 같이 든 덩어리는 한 단계 바깥일 수 있어 맨 바깥에서 가장 가까운 것부터 본다
+                    group = {"box": box, "ind": box_ind}
+            if group and group.get("gate") and group.get("button"):
+                out["groups"].append({"box": group["box"], "ledger": ["자격증", "수상"], "repeat": "entry_save",
+                                      "button": group["button"], "gate": group["gate"], "gate_words": {"자격증": "자격증", "수상": "수상"}})
+        return Reply(text=json.dumps(out, ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
+
+
+@pytest.fixture(params=["rules", "map"])
+def mode(request, monkeypatch):
+    """AI 없이 규칙만(rules) / 가짜 화면 지도 AI 와 함께(map). 연습 지원서는 둘 다에서 맞아야 한다."""
+    if request.param == "map":
+        from app.services.apply import formmap
+        fake = FakeMapLLM()
+        monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+        return fake
+    return None
+
+
 @pytest.mark.parametrize("site", SITES, ids=lambda p: p.stem)
-def test_practice_application_forms(client, page, site):
+def test_practice_application_forms(client, page, site, mode):
     seed(client.app.state.db)
     rows = _run(client, page, site)
     wrong = [(n, want, got) for n, want, got in _expected(page) if want != got]
@@ -186,3 +285,45 @@ def test_calendar_fields_pick_by_clicking_and_fall_back(client, page):
     assert res[birth["sjh"]] == "nomatch"
     assert page.evaluate("() => document.querySelector('[data-mode=date] input').value") == ""
     assert not page.evaluate("() => [...document.querySelectorAll('.ant-picker-dropdown')].some((p) => !p.className.includes('hidden'))")
+
+
+def test_entry_rows_follow_the_form_map(client, page, monkeypatch):
+    """화면 지도가 「자격증/수상」을 구분 → 칸 → 「입력사항 저장」 덩어리로 짚으면, 장부 자격증·수상 줄마다 구분을 고르고 칸을 채워
+    저장 단추를 눌러 한 줄씩 쌓는다. 이미 쌓인 줄(정보처리기사)은 건너뛰고, 임시 저장·제출은 누르지 않는다. AI 에는 값이 가지 않는다."""
+    from app.services.apply import formmap
+    from app.services.profile import resume
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    db = client.app.state.db
+    seed(db)
+    rows = _run(client, page, Path(__file__).parent / "sites" / "entry_rows.html")
+    gate = next(r for r in rows if r.get("lines"))
+    assert "자격증" in gate["why"] and "수상" in gate["why"] and "개" in gate["why"]
+    items = resume.items(db)
+    certs = [r["자격증명"] for r in resume.rows_of(items, "자격증")]
+    awards = [r["상훈명"] for r in resume.rows_of(items, "수상")]
+    saved = page.evaluate("() => [...document.querySelectorAll('#saved li')].map((l) => [l.dataset.kind, l.textContent])")
+    got_c = [t for k, t in saved if k == "자격증"]
+    got_a = [t for k, t in saved if k == "수상"]
+    assert len(got_c) == len(certs) and all(any(c in t for t in got_c) for c in certs), saved
+    assert len(got_a) == len(awards) and all(any(a in t for t in got_a) for a in awards), saved
+    assert sum("정보처리기사" in t for t in got_c) == 1, "이미 쌓인 줄을 또 넣었어요"
+    assert not page.evaluate("() => !!window.__submitted"), "임시 저장·제출을 눌렀어요"
+    sent = "\n".join(fake.prompts)
+    for v in ["투자자산운용사", "금융투자협회", "가나 투자 공모전 대상", FAKE_NAME, FAKE_EMAIL, FAKE_PHONE]:
+        assert v not in sent, f"AI 에 값 {v} 이 갔어요"
+
+
+def test_honest_reasons_when_the_app_does_not_know(client):
+    """모르는 칸은 「자료에 없어요」가 아니라 「앱이 이 칸이 무엇을 묻는지 못 알아봤어요」, 알아봤는데 값이 비면 「내 이력의 … 비어 있어요」."""
+    from app.services.apply import web
+    db = client.app.state.db
+    seed(db)
+    fields = web.fields_from([
+        {"sjh": "a", "label": "좋아하는 색깔", "type": "text"},
+        {"sjh": "b", "label": "봉사활동명", "type": "text", "section": "봉사활동"},
+    ])
+    rows = {r["f"]["sjh"]: r for r in web.plan(db, 1, fields, use_ai=False)}
+    assert rows["a"]["why"].startswith("앱이 이 칸이 무엇을 묻는지 못 알아봤어요")
+    assert "내 자료에 없어요" not in rows["a"]["why"]
+    assert rows["b"]["status"] in ("ask", "none")

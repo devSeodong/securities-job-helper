@@ -337,7 +337,16 @@ def shared_labels(fields: list) -> frozenset:
 ASKED: dict[int, frozenset] = {}   # 공고 → 마지막으로 읽은 지원서가 따로 묻는 묶음(지원서에 적은 값을 같은 줄에 넣을 때 씀)
 
 
-def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True) -> list[dict]:
+def _have(res_items, secs) -> str:
+    """「자격증 6개·수상 3개」: 장부(지원서 칸이 읽는 줄, rows_of)에 있는 줄 수."""
+    from app.services.profile import resume
+    return "·".join(f"{s} {len(resume.rows_of(res_items, s))}개" for s in secs)
+
+
+def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True,
+         fmap=None, entry: dict | None = None) -> list[dict]:
+    """칸마다 값과 상태. fmap: AI 화면 지도(formmap.FormMap)가 있으면 그게 먼저, 규칙은 지도가 모르는 칸에만.
+    entry: 줄 적기 덩어리 한 줄({"sec", "n"}): 구분을 고른 뒤 나온 칸을 장부 그 묶음 n 번째 줄에 맞춘다."""
     from app.services.profile import resume
     from app.services.postings import rules
     marks = rules.marks_of(conn, pid)   # 자소서 규칙의 「가운뎃점(·) 쓰지 않기」 같은 기호는 이력서 값에서도 뺀다
@@ -347,6 +356,41 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     # 2) 이력서 항목 칸 name(career[0].company …)
     known.update({f.sjh: k for f in fields if f.kind != "skip" and f.sjh not in known and (k := resume.key_by_name(f.name))})
     by_name = set(known)
+    # 1.5) AI 화면 지도: 칸 → 기본 정보 키, 또는 이력 묶음.칸(몇 번째 줄인지는 화면 순서로 센다. 연·월·일 조각 목록은 한 줄)
+    if fmap is not None:
+        nth: dict[tuple[str, str], int] = {}
+        last = None
+        for f in fields:
+            v = fmap.fields.get(f.sjh)
+            if f.kind == "skip" or f.sjh in by_name or not v:
+                continue
+            if isinstance(v, tuple):
+                if not (v == last and date_part(f.options) in ("M", "D")):
+                    nth[v] = nth.get(v, 0) + 1
+                last = v
+                known[f.sjh] = f"r.{v[0]}.{nth[v]}.{v[1]}"
+            else:
+                known[f.sjh] = v
+        by_name = set(known)
+    # 1.6) 줄 적기 덩어리 한 줄: 나온 칸을 그 묶음 n 번째 줄로(규칙 → 못 맞춘 칸만 AI 1번)
+    if entry:
+        sec, n = str(entry.get("sec") or ""), int(entry.get("n") or 1)
+        if sec in resume.SECTIONS:
+            todo = []
+            for f in fields:
+                if f.kind == "skip" or f.sjh == entry.get("gate"):
+                    continue
+                k = resume.key_by_label(f.label, sec, n) or (resume.key_by_label(f.ph, sec, n) if f.ph else None)
+                if k and k.startswith(f"r.{sec}."):
+                    known[f.sjh] = k
+                else:
+                    todo.append(f)
+            if todo and use_ai:
+                from app.services.apply import formmap
+                got = formmap.entry_columns(conn, sec, [x.label or x.ph for x in todo], provider)
+                for i, col in got.items():
+                    known[todo[i].sjh] = f"r.{sec}.{n}.{col}"
+            by_name = set(known)
     # 3) 양식 채우기 규칙(이름·연락처·학교 …) → 자소서 문항
     known.update({k: v for k, v in mapping.rule_map(conn, pid, [x for x in ff if x.id not in known]).items()})
     # 4) 남은 칸은 이력서 표준표의 「묶음 제목 + 이름표」로. 같은 제목에 같은 이름표가 또 나오면 다음 줄
@@ -364,8 +408,8 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         free = f.sjh not in known or (f.sjh not in by_name and known[f.sjh].startswith("r."))
         if free and (rk := resume.key_by_label(f.label, f.section, seen[k])):
             known[f.sjh] = rk
-    if use_ai:
-        known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 이미 맞춘 칸은 빼고 보낸다
+    if use_ai and fmap is None and not entry:
+        known.update(mapping.ai_map(conn, pid, ff, known, provider))   # 지도가 없을 때만: 이미 맞춘 칸은 빼고 보낸다
     # 학점 한 칸 바로 뒤에 만점 칸이 따로 있으면(「[3.95] / [4.5▼]」) 앞 칸엔 점수만
     live = [f for f in fields if f.kind != "skip"]
     for a, b in zip(live, live[1:]):
@@ -384,8 +428,35 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     labels = dict(mapping.catalog(conn, pid)) | {"gpa.score": "학점", "gpa.max": "학점 만점"}
     labels |= {k: resume.key_label(k) for k in known.values() if k.startswith("r.")}
     rows = []
+    # 줄 적기 덩어리(entry_save): 구분 칸 하나가 장부 줄 수만큼 「구분 고르기 → 칸 채우기 → 저장 단추」를 맡는다
+    gates: dict[str, dict] = {}
+    quiet: set[str] = set()
+    for g in (fmap.groups if fmap is not None and not entry else []):
+        if g.repeat != "entry_save":
+            continue
+        todo = []
+        for sec in g.ledger:
+            name = resume._name_col(sec)
+            for i, r in enumerate(resume.rows_of(res_items, sec), 1):
+                todo.append({"sec": sec, "n": i, "words": g.gate_words.get(sec) or [sec], "name": str(r.get(name) or "") if name else ""})
+        gates[g.gate] = {"entry": todo[:30], "btn": g.button, "have": _have(res_items, g.ledger), "secs": g.ledger}
+        if todo:
+            quiet |= {s for s in g.fields if s != g.gate}
     for f in fields:
         row = {"f": f.to_dict(), "key": None, "key_label": "", "value": "", "status": "skip", "why": f.skip}
+        if f.sjh in gates:
+            gi = gates[f.sjh]
+            if gi["entry"]:
+                row.update(status="ready", value=gi["entry"][0]["words"][0], entry=gi["entry"], entry_btn=gi["btn"],
+                           why=f"장부에 {gi['have']}가 있어요. 구분을 골라 한 줄씩 넣고 저장 단추를 눌러요")
+            else:
+                row.update(status="none", why=f"내 이력에 {'·'.join(gi['secs'])} 줄이 없어요")
+            rows.append(row)
+            continue
+        if f.sjh in quiet:
+            row.update(status="none", why="구분을 고르면 앱이 한 줄씩 넣어요")
+            rows.append(row)
+            continue
         if f.kind == "skip":
             rows.append(row)
             continue
@@ -434,9 +505,14 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             if f.kind == "essay":
                 why = "이 문항 답을 아직 안 썼어요" if key else "맞는 자소서 문항이 없어요"
             elif key and key.startswith("r."):
-                why = f"이력서 항목에 「{labels[key]}」이 없어요. 적어 주면 기억해 둘게요"
+                why = f"내 이력의 {attach(labels[key], '이')} 비어 있어요. 적어 주면 기억해 둘게요"
+            elif key:
+                why = f"내 기본 정보의 {attach(labels.get(key, key), '이')} 비어 있어요. 적어 주면 기억해 둘게요"
             else:
-                why = "내 자료에 없어요. 적어 주면 기억해 둘게요"
+                # 칸이 무엇을 묻는지 앱이 못 알아봄(자료가 없다는 뜻이 아님). 지도가 이 칸을 장부 묶음 덩어리 안에 두었으면 그 줄 수도
+                g = fmap.group_of(f.sjh) if fmap is not None else None
+                why = "앱이 이 칸이 무엇을 묻는지 못 알아봤어요" + (f" (장부에 {_have(res_items, g.ledger)})" if g else "") \
+                    + ". 적어 주면 기억해 둘게요"
             row.update(status="ask", why=why)
         if f.search and row["status"] == "ready":
             row["why"] = f"「{f.search}」 창에서 찾아 골라요"
@@ -609,11 +685,32 @@ def choose_options(conn: sqlite3.Connection, rows: list[dict], res_items: dict, 
 ROW_NAME_RE = re.compile(r"^([A-Za-z]\w*)\[(\d+)\]\.")
 
 
-def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
-    """장부 줄이 화면 줄보다 많은 반복 묶음(license[0]… 1줄인데 자격증 3개). 확장이 「+」를 그만큼 눌러 줄을 만든다."""
+def more_rows(conn: sqlite3.Connection, rows: list[dict], fmap=None) -> list[dict]:
+    """장부 줄이 화면 줄보다 많은 반복 묶음(license[0]… 1줄인데 자격증 3개). 확장이 「+」를 그만큼 눌러 줄을 만든다.
+    AI 화면 지도가 「+를 누르고 채우는 덩어리(add_button)」와 그 단추를 짚었으면 그 단추로(btn), 아니면 확장이 단추를 찾는다."""
     from app.services.profile import resume
     res_items = resume.items(conn)
     res_items.asked = resume.asked_of(r.get("key") for r in rows)
+    mapped = []
+    for g in (fmap.groups if fmap is not None else []):
+        if g.repeat != "add_button" or not g.button:
+            continue
+        inside = set(g.fields)
+        have = 0
+        for r in rows:
+            k = r.get("key") or ""
+            rk = k if k.startswith("r.") else resume.r_key(k) if k else None
+            if r["f"]["sjh"] in inside and rk:
+                try:
+                    sec, n, _ = resume._split_key(rk)
+                except (ValueError, KeyError):
+                    continue
+                if sec in g.ledger:
+                    have = max(have, n)
+        want = min(sum(len(resume.rows_of(res_items, s)) for s in g.ledger), 10)
+        if want > have and inside:
+            mapped.append({"prefix": "", "sjh": next(iter(inside)), "add": want - have, "section": g.ledger[0],
+                           "btn": g.button, "secs": g.ledger})
     groups: dict[str, dict] = {}
     for r in rows:
         f, key = r["f"], r.get("key") or ""
@@ -633,9 +730,9 @@ def more_rows(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
     out = []
     for g in groups.values():
         want = min(len(resume.rows_of(res_items, g["sec"])), 10)
-        if want > g["have"]:
+        if want > g["have"] and not any(g["sec"] in m["secs"] for m in mapped):
             out.append({"prefix": g["prefix"], "sjh": g["sjh"], "add": want - g["have"], "section": g["sec"]})
-    return out
+    return mapped + out
 
 
 def _not_in_history(res_items: dict, key: str | None) -> str:
