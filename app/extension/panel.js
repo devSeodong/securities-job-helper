@@ -96,7 +96,11 @@ async function follow(tab) {
   if (moved) { reset(); hello(); }
 }
 
+let mapRun = 0;   // 지도 기다리기 차례(다시 읽거나 탭을 옮기면 늘려 앞 기다리기를 멈춤)
+const unlock = () => { if (st.unlock) { st.unlock(); st.unlock = null; } };
+
 function reset(text) {
+  mapRun++; unlock();   // 다른 탭·화면: 지도 기다리기를 멈추고 단추를 돌려놓는다
   st.rows = []; st.steps = []; st.now = -1; st.frames = {}; st.fields = [];
   $("result").hidden = true;
   say(text || "지원서 화면에서 「이 화면 읽기」를 누르면 칸을 내 자료와 맞춰 볼게요.");
@@ -194,8 +198,8 @@ async function read() {
       }
     }
     build();
-    say(j.mapping ? "규칙으로 먼저 맞췄어요. AI 가 이 화면 지도를 만드는 중이라(처음 한 번, 20~40초) 다 되면 저절로 다시 맞춰요. " + (j.msg || "") : j.msg);
-    if (j.mapping) wait_map();
+    say(j.msg);
+    wait_map(j.mapping);
     st.watch = true;
     st.open = j.open || null;
     $("essays").hidden = !j.essays_added;
@@ -204,21 +208,30 @@ async function read() {
   } finally { stop(); setTimeout(() => { st.reading = false; }, 1500); }   // 읽는 동안 붙인 표시로 생긴 변화는 무시
 }
 
-// 처음 보는 화면: 앱이 AI 화면 지도를 뒤에서 만든다. 다 되면 한 번 더 읽어 지도대로 다시 맞춘다(채우는 중이면 건드리지 않음)
-async function wait_map() {
-  const until = Date.now() + 120000;
+// 처음 보는 화면: 목록은 규칙으로 바로 보여 주고, 앱이 AI 화면 지도를 뒤에서 만드는 동안 「차례대로 하기」·「앱 칸 한 번에 채우기」를
+// 「AI가 화면을 보는 중 · N초」로 잠가 둔다. 지도가 오면 한 번 다시 맞추고 켠다. 지도를 못 만들거나 너무 오래 걸리면 규칙대로 켠다
+// (기억한 지도가 있거나 AI 가 연결 안 됐으면 mapping 이 false 라 기다리지 않는다)
+async function wait_map(mapping) {
+  const me = ++mapRun;
+  unlock();
+  if (!mapping) return;
+  const stopGo = busy($("go"), "AI가 화면을 보는 중"), stopAll = busy($("all"), "잠깐만요");
+  st.unlock = () => { stopGo(); stopAll(); };
+  const tab = st.tabId, until = Date.now() + 90000;
+  let j = null;
   while (Date.now() < until) {
-    await new Promise((ok) => setTimeout(ok, 5000));
-    if (st.filling || st.reading) continue;
-    // 동생이 이미 「차례대로 하기」를 시작했으면 보던 단계를 바꾸지 않는다(지도는 앱이 기억해 두어 다음 「이 화면 읽기」부터 쓴다)
-    if (st.now >= 0) continue;
-    const j = await scan_plan().catch(() => null);
-    if (!j) return;
-    if (j.mapping) continue;
-    build();
-    say(j.mapped ? "AI 화면 지도가 왔어요. 지도대로 다시 맞췄어요. " + (j.msg || "") : (j.msg || ""));
-    return;
+    await new Promise((ok) => setTimeout(ok, 3000));
+    if (me !== mapRun || st.tabId !== tab) return;   // 다시 읽었거나 다른 탭: 그쪽이 맡는다
+    if (st.reading) continue;
+    j = await scan_plan().catch(() => null);
+    if (me !== mapRun) return;
+    if (!j || !j.mapping) break;
   }
+  if (me !== mapRun) return;
+  if (j) build();   // 다시 읽으면 칸 표시(data-sjh)가 새로 붙으므로 단계도 새 표시로
+  if (j && j.mapped) say(j.msg);
+  else say("AI 화면 지도를 못 만들어서 규칙으로 맞춘 대로 할게요. " + ((j && j.msg) || ""));
+  unlock();
 }
 
 const label = (r) => (r.row_no ? `${(r.section || "").split(" > ").pop()} ${r.row_no} · ` : "") + (r.label || "(이름표 없음)");
