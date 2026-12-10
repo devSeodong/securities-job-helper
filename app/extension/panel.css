@@ -78,6 +78,9 @@ select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 
 /* 도는 동안: 버튼 안 작은 고리 + 「…하는 중 · N초」 */
 .btn.is-busy { display: flex; align-items: center; justify-content: center; gap: 8px; cursor: progress; }
+/* 좁은 단추(두 개 나란히)에서 「… · 12초」가 두 줄로 꺾이지 않게 */
+.btn.is-busy { min-width: 0; overflow: hidden; }
+.btn.is-busy > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .btn.is-busy:disabled { opacity: .8; }
 .spin { flex: none; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sjh-spin .7s linear infinite; }
 @keyframes sjh-spin { to { transform: rotate(360deg); } }
@@ -109,3 +112,6 @@ select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
 .pick.is-on::before { content: "✓"; position: absolute; left: 11px; }
 .pick.is-empty { color: var(--g500); cursor: default; padding-left: 10px; }
 .pick.is-empty:hover { background: none; }
+
+/* 나란한 두 단추는 좁은 패널(320px)에서도 한 줄: 글이 길면 조금 작게 */
+.row > .btn { white-space: nowrap; min-width: 0; padding-left: 8px; padding-right: 8px; font-size: clamp(12px, 3.9vw, 14px); }

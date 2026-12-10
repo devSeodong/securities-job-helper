@@ -66,7 +66,7 @@ def _lines(client, fr, r: dict) -> int:
     n = lambda x: "".join(ch for ch in (x or "") if ch not in " -.()·,/").lower()
     done = 0
     for e in r["lines"]:
-        if e["name"] and len(n(e["name"])) >= 2 and n(e["name"]) in n(fr.evaluate("(b) => window.__sjh.boxText(b)", box)):
+        if fr.evaluate("([b, e]) => window.__sjh.listed(b, e)", [box, e]):
             continue
         if r.get("line_gated", True):
             g = fr.evaluate("([b, w]) => window.__sjh.gate(b, w)", [box, e["words"]])
@@ -178,6 +178,8 @@ class FakeMapLLM:
                 if m := re.match(r"(F\d+) · ", t):
                     if "「성명」" in t:
                         out["fields"][m[1]] = "name"
+                    elif "수료생" in t:   # 회사만 묻는 질문: 진짜 AI 처럼 「내 자료에 없음」(null)
+                        out["fields"][m[1]] = None
                     if g and g["gated"] and "펼침목록" in t and "gate" not in g:
                         g["gate"] = m[1]
                 if m := re.match(r"(B\d+) 단추 「(.*?)」", t):
@@ -316,7 +318,9 @@ def test_entry_rows_follow_the_form_map(client, page, monkeypatch):
     saved = page.evaluate("() => [...document.querySelectorAll('#saved li')].map((l) => [l.dataset.kind, l.textContent])")
     got_c = [t for k, t in saved if k == "자격증"]
     got_a = [t for k, t in saved if k == "수상"]
-    assert len(got_c) == len(certs) and all(any(c in t for t in got_c) for c in certs), saved
+    alias = {"SQLD": "SQL 개발자"}   # 화면에 다른 이름으로 이미 쌓인 줄
+    assert len(got_c) == len(certs) and all(any(c in t or alias.get(c, "\0") in t for t in got_c) for c in certs), saved
+    assert not any("SQLD" in t for t in got_c), "이름만 다른 이미 쌓인 줄(SQL 개발자)을 또 넣었어요"
     assert len(got_a) == len(awards) and all(any(a in t for t in got_a) for a in awards), saved
     assert sum("정보처리기사" in t for t in got_c) == 1, "이미 쌓인 줄을 또 넣었어요"
     assert not page.evaluate("() => !!window.__submitted"), "임시 저장·제출을 눌렀어요"
@@ -378,9 +382,10 @@ def test_plan_answers_at_once_and_maps_in_the_background(client, monkeypatch):
     monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
     monkeypatch.setattr(jobs, "SYNC", False)
     seed(client.app.state.db)
-    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"}]
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"},
+              {"sjh": "a9", "label": "좋아하는 색깔", "type": "text", "tag": "input"}]   # 규칙이 모르는 칸이 있어야 AI 를 부른다
     outline = [{"url": "https://apply.example.test/form", "boxes": [{"id": "x1", "parent": ""}],
-                "items": [{"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"}]}]
+                "items": [{"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"}, {"t": "f", "sjh": "a9", "box": "x1"}]}]
     body = {"pid": 1, "url": "https://apply.example.test/form", "fields": fields, "outline": outline}
     j = client.post("/ext/plan", json=body, headers=H).json()
     assert j["mapping"] is True and j["mapped"] is False
@@ -400,11 +405,13 @@ def test_same_form_on_another_company_site_reuses_the_map(client, monkeypatch):
     fake = FakeMapLLM()
     monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
     seed(client.app.state.db)
-    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"}]
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"},
+              {"sjh": "a9", "label": "좋아하는 색깔", "type": "text", "tag": "input"}]   # 규칙이 모르는 칸이 있어야 AI 를 부른다
 
     def plan(url, company, extra=False):
         fs = fields + ([{"sjh": "a2", "label": "취미", "type": "text", "tag": "input"}] if extra else [])
-        items = [{"t": "x", "text": f"{company} 2026 신입 채용", "box": "x1"}, {"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"}]
+        items = [{"t": "x", "text": f"{company} 2026 신입 채용", "box": "x1"}, {"t": "x", "text": "성명", "box": "x1"}, {"t": "f", "sjh": "a1", "box": "x1"},
+                 {"t": "f", "sjh": "a9", "box": "x1"}]
         items += [{"t": "f", "sjh": "a2", "box": "x1"}] if extra else []
         outline = [{"url": url, "boxes": [{"id": "x1", "parent": ""}], "items": items}]
         return client.post("/ext/plan", json={"pid": 1, "url": url, "fields": fs, "outline": outline}, headers=H).json()
@@ -414,3 +421,92 @@ def test_same_form_on_another_company_site_reuses_the_map(client, monkeypatch):
     assert len([p for p in fake.prompts if "화면 개요:" in p]) == 1
     assert plan("https://c-corp.recruiter.example.test/apply", "마바 회사", extra=True)["mapped"]
     assert len([p for p in fake.prompts if "화면 개요:" in p]) == 2
+
+
+def _company_form(company: str, labels: list[str], host: str):
+    """같은 이력서 솔루션 꼴: 「기본 정보」 덩어리에 칸들, 회사 이름 글은 화면마다 다르다."""
+    fields = [{"sjh": f"s{i}", "label": lab, "type": "text", "tag": "input"} for i, lab in enumerate(labels)]
+    items = [{"t": "x", "text": f"{company} 2026 신입 채용", "box": "top"}, {"t": "x", "text": "기본 정보", "box": "basic"}]
+    items += [{"t": "f", "sjh": f"s{i}", "box": "basic"} for i in range(len(labels))]
+    items += [{"t": "b", "id": "bx1", "text": "제출하기", "box": "top"}]
+    url = f"https://{host}/apply"
+    outline = [{"url": url, "boxes": [{"id": "top", "parent": ""}, {"id": "basic", "parent": "top"}], "items": items}]
+    return {"pid": 1, "url": url, "fields": fields, "outline": outline}
+
+
+BASE = ["성명", "영문 성명", "생년월일", "휴대폰", "이메일", "주소", "상세 주소", "병역", "보훈 대상", "장애 여부"]
+
+
+def test_similar_form_reuses_the_map_and_asks_only_new_fields(client, monkeypatch):
+    """같은 솔루션 다른 회사: 칸 하나 이름이 바뀌고 하나가 더 있으면 옛 지도를 옮기고 그 두 칸이 든 덩어리만 작게 묻는다.
+    칸이 똑같으면 묻지 않고(버튼도 기다리지 않음), 아주 다르면 처음부터 다 묻는다."""
+    from app.services.apply import formmap
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    seed(client.app.state.db)
+    maps = lambda: [p.split("화면 개요:", 1)[1] for p in fake.prompts if "화면 개요:" in p]
+
+    j = client.post("/ext/plan", json=_company_form("가나", BASE, "a.recruiter.example.test"), headers=H).json()
+    assert j["mapped"] and len(maps()) == 1
+
+    j = client.post("/ext/plan", json=_company_form("다라", BASE, "b.recruiter.example.test"), headers=H).json()
+    assert j["mapped"] and not j["mapping"] and len(maps()) == 1, "칸이 같은데 또 물었어요"
+
+    near = BASE[:7] + ["병역 사항"] + BASE[8:] + ["취미"]   # 이름 바뀐 칸 하나 + 새 칸 하나
+    j = client.post("/ext/plan", json=_company_form("마바", near, "c.recruiter.example.test"), headers=H).json()
+    assert j["mapped"] and len(maps()) == 2
+    small = maps()[-1]
+    assert "「병역 사항」" in small and "「취미」" in small
+    assert "「성명」" not in small and "「휴대폰」" not in small, "옛 지도에 있던 칸까지 다시 보냈어요"
+    row = next(r for r in j["rows"] if r["label"] == "성명")
+    assert row["status"] == "ready"
+
+    far = ["좋아하는 책", "존경하는 인물", "인생 좌우명", "특기", "취미", "봉사 시간", "희망 연봉", "입사 가능일", "추천인", "지원 경로"]
+    j = client.post("/ext/plan", json=_company_form("사아", far, "d.other.example.test"), headers=H).json()
+    assert len(maps()) == 3 and all(f"「{x}」" in maps()[-1] for x in far)
+
+
+def _form(fields: list[dict]):
+    items = [{"t": "x", "text": "지원서", "box": "top"}] + [{"t": "f", "sjh": f["sjh"], "box": "top"} for f in fields]
+    url = "https://careers.example.test/apply"
+    return {"pid": 1, "url": url, "fields": fields, "outline": [{"url": url, "boxes": [{"id": "top", "parent": ""}], "items": items}]}
+
+
+def test_company_only_question_says_so_honestly(client, monkeypatch):
+    """AI 지도가 보고 「내 자료에 없음」이라 한 칸(사내 아카데미 수료 여부)은 「못 알아봤어요」가 아니라 「이 회사만 묻는 질문」."""
+    from app.services.apply import formmap
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    seed(client.app.state.db)
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input"},
+              {"sjh": "a2", "label": "가나 Academy 우수 수료생 여부", "type": "radio", "tag": "input", "options": ["예", "아니오"]}]
+    j = client.post("/ext/plan", json=_form(fields), headers=H).json()
+    row = next(r for r in j["rows"] if "수료생" in r["label"])
+    assert j["mapped"] and row["why"].startswith("이 회사만 묻는 질문이라 내 자료에 없어요. 골라 주면"), row["why"]
+
+
+def test_no_ai_wait_when_only_consents_are_left(client, monkeypatch):
+    """처음 보는 화면이라도 이미 다 적혔고 남은 게 동의 체크뿐이면 AI 를 부르지 않고 기다리게 하지 않는다."""
+    from app.services.apply import formmap
+    fake = FakeMapLLM()
+    monkeypatch.setattr(formmap, "pick_provider", lambda conn, purpose: fake)
+    seed(client.app.state.db)
+    fields = [{"sjh": "a1", "label": "성명", "type": "text", "tag": "input", "value": "가짜"},
+              {"sjh": "a2", "label": "지원경로", "type": "text", "tag": "input", "value": "공식 채용 홈페이지"},
+              {"sjh": "a3", "label": "개인정보 수집 및 이용에 동의합니다.", "type": "checkbox", "tag": "input"}]
+    j = client.post("/ext/plan", json=_form(fields), headers=H).json()
+    assert not j["mapping"] and not fake.prompts
+
+
+def test_stale_marks_do_not_hide_fields_from_the_map(page):
+    """사이트가 같은 요소를 다른 모양으로 다시 그려, 앞서 읽을 때 칸 표시를 붙인 요소가 이제 칸들을 감싸는 덩어리가 되어도
+    다시 읽으면 화면 개요에 칸이 다 들어간다(옛 표시 안의 칸이 빠져 지도에 칸 10개만 갔던 우리FIS 마지막 화면)."""
+    page.goto((Path(__file__).parent / "sites" / "entry_rows.html").as_uri())
+    page.add_script_tag(path=str(CONTENT))
+    first = page.evaluate("() => window.__sjh.scan('f').length")
+    page.evaluate("() => document.getElementById('lines').setAttribute('data-sjh', 'fold_s9')")   # 옛 표시가 덩어리에 남음
+    fs = page.evaluate("() => window.__sjh.scan('f')")
+    o = page.evaluate("() => window.__sjh.outline()")
+    got = {i["sjh"] for i in o["items"] if i["t"] == "f"}
+    assert len(fs) == first and {f["sjh"] for f in fs} <= got, (len(fs), len(got))
+    assert not page.evaluate("() => document.getElementById('lines').hasAttribute('data-sjh')")

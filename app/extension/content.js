@@ -52,6 +52,10 @@ S.scan = (base, within) => {
   // within: 지도에서 받은 줄 적기 묶음(그 묶음 안 단추·칸 하나의 data-sjh)만 다시 읽는다. 다른 칸의 표시(data-sjh)는 그대로 둔다
   const inside = within ? boxOfMark(within) : null;
   if (within && !inside) return [];
+  // 앞서 읽을 때 붙인 표시를 먼저 다 뗀다(다시 읽는 범위 안만). 안 떼면 이번에 칸이 아니게 된 요소(사이트가 같은 div 를 다른
+  // 모양으로 다시 그림)에 옛 표시가 남아, 그 안의 진짜 칸들이 「표시 안의 표시」로 화면 개요에서 빠졌다(우리FIS 마지막 화면)
+  for (const e of deep("[data-sjh]")) if (!inside || inside.contains(e)) e.removeAttribute("data-sjh");
+  if (!inside || !S.marks) S.marks = new Set();
 
   const txt = (s) => (s || "").replace(/\s+/g, " ").trim();
   // 「답변을 선택하세요.」「- 선택 -」 같은 안내 글은 이름표가 아니다(목록 단추·첫 보기 글)
@@ -349,6 +353,7 @@ S.scan = (base, within) => {
     }
     out.push(f);
   }
+  for (const f of out) S.marks.add(f.sjh);
   return out;
 
 };
@@ -1076,6 +1081,9 @@ const ROW_BTN_RE = /^\s*(?:[+＋]\s*)?(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가|등�
 const NEVER_BTN_RE = /제출|지원\s*하기|다음|임시|최종|완료|확인|취소|삭제|이전|로그|submit|next|save\s*draft/i;
 S.outline = () => {
   const T = (x) => (x || "").replace(/\s+/g, " ").trim();
+  const marks = S.marks || new Set();
+  const live = (e) => e.hasAttribute && e.hasAttribute("data-sjh") && (!marks.size || marks.has(e.getAttribute("data-sjh")));
+  function* ancestors(e) { for (let a = e; a && a !== document.documentElement; a = a.parentElement) yield a; }
   const items = [];
   let nbtn = 0;
   const skip = (e) => e.closest("script,style,noscript,template,option,[data-sjh-layer],svg") || !visible(e);
@@ -1092,7 +1100,8 @@ S.outline = () => {
       if (t.length <= 120 && !(n.parentElement.closest("[data-sjh],button,[role=button]"))) items.push({ el: n.parentElement, t: "x", text: t });
       continue;
     }
-    if (n.hasAttribute("data-sjh") && !n.closest("[data-sjh] [data-sjh]")) {
+    // 이번에 읽은 칸 표시만(옛 표시는 칸이 아니다). 칸 안의 칸(펼침 목록 단추 안 글칸 …)은 바깥 것 하나로
+    if (n.hasAttribute("data-sjh") && live(n) && !(n.parentElement && [...ancestors(n.parentElement)].some(live))) {
       const s = n.getAttribute("data-sjh");
       if (!items.some((i) => i.sjh === s)) items.push({ el: n, t: "f", sjh: s });
       continue;
@@ -1206,6 +1215,17 @@ S.gate = async (boxMark, words) => {
     if (m) return m;
   }
   return many() || "nomatch";
+};
+// 장부 줄 e 가 이 덩어리에 이미 쌓였나: 이름이 보이거나, 이름이 달라도(장부 SQLD ↔ 화면 SQL 개발자) 기관과 연월이 가까이 같이 보이면
+S.listed = (mark, e) => {
+  const n = (x) => (x || "").replace(/[\s\-.()·,\/년월]/g, "").toLowerCase();
+  const t = n(S.boxText(mark));
+  if (e.name && n(e.name).length >= 2 && t.includes(n(e.name))) return true;
+  const org = n(e.org), ym = e.ym || "";
+  if (org.length < 2 || ym.length !== 6) return false;
+  for (let i = t.indexOf(ym); i >= 0; i = t.indexOf(ym, i + 1))
+    if (t.slice(Math.max(0, i - 80), i + 80).includes(org)) return true;
+  return false;
 };
 // 덩어리 글(이미 쌓인 줄을 알아보는 데 씀, 이 PC 앱에만 보냄)
 // 덩어리 글: 줄 적기 덩어리에서 위로, 다른 칸(그 덩어리 밖 data-sjh)이 들지 않는 가장 큰 조상까지(쌓인 줄 목록은 칸 옆에 따로 있다)

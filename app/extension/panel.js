@@ -209,14 +209,21 @@ async function read() {
 }
 
 // 처음 보는 화면: 목록은 규칙으로 바로 보여 주고, 앱이 AI 화면 지도를 뒤에서 만드는 동안 「차례대로 하기」·「앱 칸 한 번에 채우기」를
-// 「AI가 화면을 보는 중 · N초」로 잠가 둔다. 지도가 오면 한 번 다시 맞추고 켠다. 지도를 못 만들거나 너무 오래 걸리면 규칙대로 켠다
+// 「AI 확인 중」으로 잠가 둔다(몇 초째인지는 위 안내 한 줄). 지도가 오면 한 번 다시 맞추고 켠다. 지도를 못 만들거나 너무 오래 걸리면 규칙대로 켠다
 // (기억한 지도가 있거나 AI 가 연결 안 됐으면 mapping 이 false 라 기다리지 않는다)
 async function wait_map(mapping) {
   const me = ++mapRun;
   unlock();
   if (!mapping) return;
-  const stopGo = busy($("go"), "AI가 화면을 보는 중"), stopAll = busy($("all"), "잠깐만요");
-  st.unlock = () => { stopGo(); stopAll(); };
+  // 좁은 패널에서 단추 둘이 나란히라 단추 안 글은 짧게(초는 안 붙임), 몇 초째인지는 위 안내 한 줄에
+  const go = $("go"), all = $("all"), wasGo = go.textContent, t0 = Date.now();
+  go.disabled = all.disabled = true; go.classList.add("is-busy"); go.setAttribute("aria-busy", "true");
+  go.innerHTML = '<span class="spin" aria-hidden="true"></span><span>AI 확인 중</span>';
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000);
+    say(`AI가 이 화면을 보는 중이에요${s >= 3 ? ` · ${s}초` : ""}. 처음 한 번만 20~40초 걸리고, 다 되면 단추가 켜져요.`); };
+  tick();
+  const iv = setInterval(tick, 1000);
+  st.unlock = () => { clearInterval(iv); go.textContent = wasGo; go.classList.remove("is-busy"); go.removeAttribute("aria-busy"); go.disabled = all.disabled = false; };
   const tab = st.tabId, until = Date.now() + 90000;
   let j = null;
   while (Date.now() < until) {
@@ -368,8 +375,7 @@ async function fill_lines(r, tips) {
   let done = 0;
   for (const e of r.lines) {
     const what = e.name || e.sec;
-    const shown = n(await call(fid, "boxText", box).catch(() => ""));
-    if (e.name && n(e.name).length >= 2 && shown.includes(n(e.name))) continue;   // 이미 쌓인 줄
+    if (await call(fid, "listed", box, e).catch(() => false)) continue;   // 이미 쌓인 줄(이름, 또는 기관+연월)
     if (r.line_gated !== false) {
       let g = await call(fid, "gate", box, e.words).catch(() => "none");
       if (g && g.many) {   // 보기 여럿(대학교(2,3년)·(4년)): 앱이 그 줄에 맞는 하나를 정한다

@@ -235,9 +235,54 @@ class Prep:
     parent: dict[str, str]
     by: dict
     shape: str     # 화면 모양 열쇠: 칸·단추·덩어리 줄만(화면 글·쌓인 줄·적은 값은 빼서, 채운 뒤 다시 읽어도 같다)
+    suffix: str = ""                                    # 사이트 뒷주소(recruiter.co.kr): 비슷한 지도를 고를 때 같은 솔루션을 먼저
+    sigs: list = field(default_factory=list)            # 화면 순서 칸마다 (F번호, 모양): 칸 줄 + 덩어리 제목
+    bsigs: list = field(default_factory=list)           # 단추마다 (B번호, 모양)
+    members: dict = field(default_factory=dict)         # G번호 → 그 안(아래 덩어리 포함)의 F번호들
+    spans: dict = field(default_factory=dict)           # G번호 → (첫 줄, 끝 줄) 개요 글 줄 번호
+    owner: dict = field(default_factory=dict)           # F번호 → 바로 감싼 G번호
 
 
 SHAPES = "apply.formmap."   # 설정: 모양 열쇠 → AI 지도 답(같은 모양이면 다시 안 부름)
+INDEX = "apply.formmap_index"   # 설정: 기억한 모양 열쇠 목록(최근 것 뒤, 비슷한 화면 지도 찾기용)
+REUSE_MIN = 0.7                 # 새 화면 칸의 이만큼이 옛 지도 칸과 같으면 옛 지도를 이어 쓰고 나머지만 묻는다
+KEEP = 60
+
+
+def _suffix(host: str) -> str:
+    parts = [p for p in (host or "").lower().split(".") if p]
+    n = 3 if len(parts) >= 3 and parts[-2] in ("co", "or", "go", "ac", "ne", "re", "com") else 2
+    return ".".join(parts[-n:])
+
+
+def _anatomy(text: str):
+    """개요 글 → 칸·단추 모양, 덩어리 구성원, 덩어리 줄 범위. 모양 = 칸 줄(번호·꺼짐 뺌) + 가장 가까운 덩어리 제목(짧은 첫 글)."""
+    import re
+    lines = text.splitlines()
+    stack: list[list] = []   # [들여쓰기, G번호, 제목]
+    sigs, bsigs, members, spans, owner = [], [], {}, {}, {}
+    for i, ln in enumerate(lines):
+        ind, t = len(ln) - len(ln.lstrip()), ln.strip()
+        while stack and stack[-1][0] >= ind:
+            g = stack.pop()
+            spans[g[1]] = (spans[g[1]][0], i - 1)
+        head = next((b[2] for b in reversed(stack) if b[2]), "")
+        if m := re.match(r"\[(G\d+)\]$", t):
+            stack.append([ind, m[1], ""])
+            spans[m[1]] = (i, len(lines) - 1)
+            members.setdefault(m[1], [])
+        elif t.startswith("글: "):
+            if stack and not stack[-1][2] and len(t) <= 44:
+                stack[-1][2] = t[3:]
+        elif m := re.match(r"(F\d+) · (.*)$", t):
+            sigs.append((m[1], m[2].replace(" · 꺼짐", "") + " | " + head))
+            for b in stack:
+                members[b[1]].append(m[1])
+            if stack:
+                owner[m[1]] = stack[-1][1]
+        elif m := re.match(r"(B\d+) 단추 「(.*?)」", t):
+            bsigs.append((m[1], m[2] + " | " + head))
+    return sigs, bsigs, members, spans, owner
 
 
 def prepare(conn: sqlite3.Connection, frames: list[dict], fields: list, host: str = "") -> Prep | None:
@@ -253,7 +298,8 @@ def prepare(conn: sqlite3.Connection, frames: list[dict], fields: list, host: st
     # 사이트 주소는 열쇠에 넣지 않는다: AI 는 개요만 보고 지도를 그리므로, 같은 이력서 솔루션을 쓰는 다른 회사라도
     # 칸·단추·덩어리가 똑같으면 지도도 같다(host 는 예전 호출 모양을 위해 받기만 한다)
     shape = hashlib.sha256((FORMMAP_VERSION + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()[:24]
-    return Prep(text, fmap, bmap, box_of, parent, by, shape)
+    sigs, bsigs, members, spans, owner = _anatomy(text)
+    return Prep(text, fmap, bmap, box_of, parent, by, shape, _suffix(host), sigs, bsigs, members, spans, owner)
 
 
 def cached(conn: sqlite3.Connection, prep: Prep) -> dict | None:
@@ -262,21 +308,135 @@ def cached(conn: sqlite3.Connection, prep: Prep) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def ask(conn: sqlite3.Connection, prep: Prep, provider=None) -> dict | None:
-    """AI 에 지도를 한 번 묻고 모양 열쇠로 기억한다. AI 가 없거나 실패하면 None."""
-    from app.db.settings import set_setting
-    singles, sections, _, _ = catalog(conn)
-    try:
-        provider = provider or pick_provider(conn, "forms")
-        data = complete_json(conn, provider, "apply_formmap", FORMMAP_VERSION,
-                             PROMPT.format(singles=singles, sections=sections, outline=prep.text))
-    except LLMError:
-        return None
-    if not isinstance(data, dict):
-        return None
+def save(conn: sqlite3.Connection, prep: Prep, data: dict) -> dict:
+    """지도를 모양 열쇠로 기억한다. 칸·단추 모양과 덩어리 구성원도 같이 두어 다음에 비슷한 화면이 오면 이어 쓴다."""
+    from app.db.settings import get_setting, set_setting
+    data = {k: v for k, v in data.items() if k != "_reuse"}
+    data["_reuse"] = {"suffix": prep.suffix, "sigs": prep.sigs, "bsigs": prep.bsigs,
+                      "members": {g: fs for g, fs in prep.members.items() if fs}}
     set_setting(conn, SHAPES + prep.shape, data)
+    idx = [k for k in (get_setting(conn, INDEX) or []) if isinstance(k, str) and k != prep.shape]
+    set_setting(conn, INDEX, (idx + [prep.shape])[-KEEP:])
     conn.commit()
     return data
+
+
+def _pair(old: list, new: list) -> dict[str, str]:
+    """같은 모양끼리 화면 순서대로 짝(옛 번호 → 새 번호)."""
+    from collections import defaultdict
+    pool: dict[str, list] = defaultdict(list)
+    for n, sig in new:
+        pool[sig].append(n)
+    out = {}
+    for o, sig in old:
+        if pool.get(sig):
+            out[o] = pool[sig].pop(0)
+    return out
+
+
+def reuse(conn: sqlite3.Connection, prep: Prep) -> dict | None:
+    """기억한 지도 중 이 화면과 칸이 가장 많이 같은 것을 이어 쓴다(같은 솔루션을 쓰는 다른 회사, 문항 몇 개만 다름).
+    돌려줌: {"data": 새 번호로 옮긴 지도, "todo": 옛 지도에 없는 F번호들} 또는 None(비슷한 게 없음)."""
+    from app.db.settings import get_setting
+    total = len(prep.sigs)
+    if not total:
+        return None
+    best = None
+    for key in reversed(get_setting(conn, INDEX) or []):
+        old = get_setting(conn, SHAPES + str(key))
+        info = old.get("_reuse") if isinstance(old, dict) else None
+        if not isinstance(info, dict):
+            continue
+        fpair = _pair([tuple(x) for x in info.get("sigs") or []], prep.sigs)
+        score = (len(fpair) / total, info.get("suffix") == prep.suffix and bool(prep.suffix))
+        if score[0] >= REUSE_MIN and (best is None or score > best[0]):
+            best = (score, old, info, fpair)
+    if best is None:
+        return None
+    _, old, info, fpair = best
+    bpair = _pair([tuple(x) for x in info.get("bsigs") or []], prep.bsigs)
+    fields = {fpair[o]: v for o, v in (old.get("fields") or {}).items() if o in fpair} if isinstance(old.get("fields"), dict) else {}
+    groups = []
+    for g in old.get("groups") or []:
+        if not isinstance(g, dict):
+            continue
+        moved = [fpair[f] for f in (info.get("members") or {}).get(str(g.get("box")), []) if f in fpair]
+        # 옛 덩어리 칸들이 옮겨 간 곳을 모두 품는 가장 작은 새 덩어리
+        homes = [b for b, fs in prep.members.items() if moved and set(moved) <= set(fs)]
+        if not homes:
+            continue
+        box = min(homes, key=lambda b: len(prep.members[b]))
+        btn = bpair.get(str(g.get("button") or "")) if g.get("button") else None
+        if g.get("button") and not btn:
+            continue
+        gate = fpair.get(str(g.get("gate") or "")) if g.get("gate") else None
+        groups.append({**g, "box": box, "button": btn, "gate": gate})
+    never = [bpair[b] for b in old.get("never") or [] if isinstance(b, str) and b in bpair]
+    todo = [n for n, _ in prep.sigs if n not in set(fpair.values())]
+    return {"data": {"fields": fields, "groups": groups, "never": never}, "todo": todo}
+
+
+def _part(prep: Prep, todo: list[str]) -> str:
+    """옛 지도에 없는 칸만 AI 에 보여 줄 작은 개요: 그 칸을 바로 감싼 덩어리(제목·단추 포함)와 바깥 덩어리 머리 줄."""
+    lines = prep.text.splitlines()
+    todo = set(todo)
+    keep: set[int] = set()
+    for f in todo:
+        g = prep.owner.get(f)
+        if not g:
+            keep |= {i for i, ln in enumerate(lines) if ln.strip().startswith(f + " · ")}
+            continue
+        a, b = prep.spans[g]
+        keep |= set(range(a, b + 1))
+        cur = prep.parent.get(g)
+        while cur:   # 바깥 덩어리 머리 줄과 그 바로 아래 글(제목)
+            a2 = prep.spans[cur][0]
+            keep.add(a2)
+            if a2 + 1 < len(lines) and lines[a2 + 1].strip().startswith("글: "):
+                keep.add(a2 + 1)
+            cur = prep.parent.get(cur)
+    # 그 덩어리 안에서도 옛 지도가 이미 아는 칸 줄은 뺀다(덩어리 제목·글·단추와 새 칸만)
+    import re
+    known = lambda ln: (m := re.match(r"\s*(F\d+) · ", ln)) and m[1] not in todo
+    return "\n".join(lines[i] for i in sorted(keep) if not known(lines[i]))
+
+
+def quick(conn: sqlite3.Connection, prep: Prep) -> dict | None:
+    """AI 없이 되는 지도: 기억한 같은 모양, 또는 비슷한 지도를 옮겼더니 남은 칸이 없을 때."""
+    data = cached(conn, prep)
+    if data is not None:
+        return data
+    r = reuse(conn, prep)
+    return save(conn, prep, r["data"]) if r and not r["todo"] else None
+
+
+def ask(conn: sqlite3.Connection, prep: Prep, provider=None) -> dict | None:
+    """AI 에 지도를 묻고 모양 열쇠로 기억한다. 비슷한 화면 지도가 있으면 그것을 옮기고 새 칸 덩어리만 작게 묻는다.
+    AI 가 없거나 실패하면: 옮긴 지도가 있으면 그것(기억은 안 함), 없으면 None."""
+    data = quick(conn, prep)
+    if data is not None:
+        return data
+    r = reuse(conn, prep)
+    singles, sections, _, _ = catalog(conn)
+    outline = _part(prep, r["todo"]) if r else prep.text
+    try:
+        provider = provider or pick_provider(conn, "forms")
+        got = complete_json(conn, provider, "apply_formmap", FORMMAP_VERSION,
+                            PROMPT.format(singles=singles, sections=sections, outline=outline))
+    except LLMError:
+        return r["data"] if r else None
+    if not isinstance(got, dict):
+        return r["data"] if r else None
+    if r:   # 옮긴 지도가 먼저, AI 는 새 칸·새 덩어리만 더한다
+        base = r["data"]
+        todo = set(r["todo"])
+        if isinstance(got.get("fields"), dict):
+            base["fields"].update({k: v for k, v in got["fields"].items() if k in todo})
+        have = {g["box"] for g in base["groups"]}
+        base["groups"] += [g for g in got.get("groups") or [] if isinstance(g, dict) and g.get("box") not in have]
+        base["never"] = sorted(set(base["never"]) | {b for b in got.get("never") or [] if isinstance(b, str)})
+        got = base
+    return save(conn, prep, got)
 
 
 def can_ask(conn: sqlite3.Connection) -> bool:
@@ -292,7 +452,7 @@ def build(conn: sqlite3.Connection, frames: list[dict], fields: list, provider=N
     prep = prepare(conn, frames, fields)
     if prep is None:
         return None
-    data = cached(conn, prep) or ask(conn, prep, provider)
+    data = quick(conn, prep) or ask(conn, prep, provider)
     return interpret(conn, prep, data) if data else None
 
 
