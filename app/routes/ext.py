@@ -120,8 +120,9 @@ async def plan(request: Request):
     fmap, mapping = None, False
     prep = formmap.prepare(conn, body.get("outline") or [], fields, _host(url)) if body.get("outline") else None
     if prep is not None:
-        data = formmap.cached(conn, prep)
-        if data is None and formmap.can_ask(conn):
+        data = formmap.quick(conn, prep)   # 같은 모양, 또는 비슷한 화면 지도를 옮겨 남은 칸이 없으면 기다리지 않는다
+        # 처음 보는 모양이어도 규칙만으로 다 됐거나(이미 다 적힘) 남은 게 동의 체크·파일뿐이면 AI 를 부르지도 기다리게 하지도 않는다
+        if data is None and formmap.can_ask(conn) and web.ai_could_help(web.plan(conn, pid, fields, use_ai=False)):
             key = f"formmap:{prep.shape}"
             jobs.start(key, "AI 가 지원서 화면 지도 만들기", request.app.state.paths.db_path, lambda c: formmap.ask(c, prep) and None)
             data = formmap.cached(conn, prep)   # 테스트(SYNC)는 그 자리에서 끝난다

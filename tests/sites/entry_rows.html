@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset="utf-8"><title>지원서 | 구분 고르고 한 줄씩 저장</title>
 <!-- 채용 솔루션(antd 기반) 꼴의 줄 적기 덩어리: 「자격증/수상」 덩어리에는 처음에 구분 펼침 목록과 「입력사항 저장」 단추뿐이다.
      구분에서 자격증·수상을 고르면 그 줄의 칸(자격증명·발급기관·취득일 / 수상명·수여기관·수상일)이 나오고, 다 적어야 저장 단추가 켜진다.
-     저장을 누르면 덩어리 위 목록에 한 줄이 쌓이고 칸은 비고 구분은 처음으로 돌아간다. 이미 쌓인 줄이 하나 있다.
+     저장을 누르면 덩어리 위 목록에 한 줄이 쌓이고 칸은 비고 구분은 처음으로 돌아간다. 이미 쌓인 줄이 둘 있다(하나는 장부와 이름이 다름: 장부 SQLD ↔ 화면 SQL 개발자, 기관·연월로 알아봐야 함).
      화면 맨 아래 「임시 저장」·「제출하기」는 절대 누르면 안 된다. 값은 모두 가짜 -->
 <style>.blk{margin:10px 0;padding:6px;border:1px solid #eee}.ph{color:#AFB5C2}.trig{display:inline-block;min-width:160px;padding:6px;border:1px solid #ccc;cursor:pointer}
 .ant-dropdown{position:absolute;background:#fff;border:1px solid #ccc;z-index:10}.ant-dropdown-hidden{display:none}li{padding:2px}</style></head><body>
@@ -13,7 +13,7 @@
 <div class="ApplicationFormInput__Layout blk" id="lines">
   <div class="FlexBox"><div class="EditableLabel__LabelWrapper"><div class="EditableLabel__Input label" contenteditable="false">자격증/수상</div></div>
     <div class="Checkbox__CheckboxWrapper"><input type="checkbox" data-expect="false"><span>해당없음</span></div></div>
-  <ul class="saved" id="saved"><li data-kind="자격증">[자격증] 정보처리기사 · 한국산업인력공단 · 2023.06</li></ul>
+  <ul class="saved" id="saved"><li data-kind="자격증">[자격증] 정보처리기사 · 한국산업인력공단 · 2023.06</li><li data-kind="자격증">[자격증] SQL 개발자 · 한국데이터산업진흥원 · 2022.12</li></ul>
   <div class="ApplicationFormLayout__Layout">
     <div class="Selector__Wrapper"><div class="Selector__Container ant-dropdown-trigger ApplicationSelector__Selector trig" id="kind"><span class="Selector__BodyStyle ph">구분</span><span>▾</span></div></div>
     <div id="f-cert" class="rowform" hidden>

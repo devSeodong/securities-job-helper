@@ -438,7 +438,8 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         for sec in g.ledger:
             name = resume._name_col(sec)
             for i, r in enumerate(resume.rows_of(res_items, sec), 1):
-                todo.append({"sec": sec, "n": i, "words": g.gate_words.get(sec) or [sec], "name": str(r.get(name) or "") if name else ""})
+                todo.append({"sec": sec, "n": i, "words": g.gate_words.get(sec) or [sec], "name": str(r.get(name) or "") if name else "",
+                             **_line_marks(r)})
         # 구분 칸이 없으면(칸이 다 보이고 「채우고 저장」을 되풀이하는 경력사항 꼴) 덩어리 첫 칸이 줄 적기를 맡는다
         live = {x.sjh for x in fields if x.kind != "skip"}
         carrier = g.gate or next((x for x in g.fields if x in live), None)
@@ -519,8 +520,14 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             else:
                 # 칸이 무엇을 묻는지 앱이 못 알아봄(자료가 없다는 뜻이 아님). 지도가 이 칸을 장부 묶음 덩어리 안에 두었으면 그 줄 수도
                 g = fmap.group_of(f.sjh) if fmap is not None else None
-                why = "앱이 이 칸이 무엇을 묻는지 못 알아봤어요" + (f" (장부에 {_have(res_items, g.ledger)})" if g else "") \
-                    + ". 적어 주면 기억해 둘게요"
+                do = "골라 주면" if (f.options or f.combo or f.tag == "select" or f.type == "radio") else "적어 주면"
+                if g:
+                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요 (장부에 {_have(res_items, g.ledger)}). {do} 기억해 둘게요"
+                elif fmap is not None and f.sjh in fmap.fields:
+                    # AI 지도가 이 칸을 보고 내 자료(기본 정보·이력 묶음) 어디에도 없다고 했다: 회사만 묻는 질문(사내 교육 수료 여부 …)
+                    why = f"이 회사만 묻는 질문이라 내 자료에 없어요. {do} 기억해 둘게요"
+                else:
+                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요. {do} 기억해 둘게요"
             row.update(status="ask", why=why)
         if f.search and row["status"] == "ready":
             row["why"] = f"「{f.search}」 창에서 찾아 골라요"
@@ -861,3 +868,30 @@ def import_essays(conn, pid: int, fields: list[WebField]) -> int:
 def store_scan(pid: int, url: str, fields: list[WebField], rows: list[dict]) -> dict:
     SCANS[pid] = {"url": url, "fields": fields, "rows": rows, "at": datetime.now().strftime("%H:%M")}
     return SCANS[pid]
+
+
+
+def ai_could_help(rows: list[dict]) -> bool:
+    """AI 화면 지도가 더 채울 수 있는 칸이 남았나. 다 적혔거나 남은 게 동의 체크·파일·비밀번호뿐이면 AI 를 기다리게 하지 않는다."""
+    for r in rows:
+        f = r.get("f") or {}
+        if r.get("status") in ("filled", "skip") or f.get("type") in ("checkbox", "file", "password"):
+            continue
+        if r.get("status") == "ready" and not r.get("entry"):
+            continue
+        return True
+    return False
+
+
+
+def _line_marks(row: dict) -> dict:
+    """이미 화면에 쌓인 줄인지 알아보는 표시: 기관과 연월. 장부엔 「SQLD」, 화면엔 「SQL 개발자」처럼 이름이 달라도
+    기관과 연월이 한 줄에 같이 있으면 같은 줄이다(패널 fill_lines)."""
+    org = next((str(v) for c, v in row.items() if not c.startswith("_") and isinstance(v, str) and v.strip()
+                and re.search(r"기관|주최|주관|수여|회사명|학교명", c)), "")
+    ym = ""
+    for c, v in row.items():
+        if not c.startswith("_") and isinstance(v, str) and (m := re.search(r"((?:19|20)\d{2})\D{0,3}(\d{1,2})", v)) and re.search(r"일|월|기간|날짜", c):
+            ym = m[1] + m[2].zfill(2)
+            break
+    return {"org": org.strip()[:40], "ym": ym}
