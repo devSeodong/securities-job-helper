@@ -127,6 +127,63 @@ def complete_json(conn: sqlite3.Connection, provider: Provider, purpose: str, ve
     return data
 
 
+def complete_json_many(conn: sqlite3.Connection, provider: Provider, purpose: str, version: str, prompts: list[str],
+                       workers: int = 4) -> list:
+    """여러 프롬프트를 동시에(많아야 workers 개) 부른다. 답은 프롬프트 순서대로: JSON 이나, 실패한 것은 그 LLMError.
+    캐시·기록·JSON 다시 부탁은 complete_json 과 같고, DB 는 이 스레드에서만 만진다(AI 를 기다리는 동안 잠금 없음)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services.llm import usage
+    out: list = [None] * len(prompts)
+    keys = [cache_key(provider, version, p) for p in prompts]
+    todo = []
+    for i, key in enumerate(keys):
+        row = conn.execute("SELECT response_json FROM llm_cache WHERE cache_key = ?", (key,)).fetchone() if usage.reuse(conn) else None
+        if row:
+            out[i] = json.loads(row[0])
+        else:
+            todo.append(i)
+    if not todo:
+        return out
+    try:
+        usage.check(conn, len(todo))
+    except LLMError as e:
+        for i in todo:
+            out[i] = e
+        return out
+    if conn.in_transaction:
+        conn.commit()
+
+    def call(i: int):
+        try:
+            return _run(provider, prompts[i])
+        except LLMError as e:
+            return e
+
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as pool:
+        replies = list(pool.map(call, todo))
+    for i, got in zip(todo, replies):
+        if isinstance(got, LLMError):
+            out[i] = got
+            continue
+        used, reply = got
+        _record(conn, purpose, used, reply, keys[i])
+        try:
+            data = extract_json(reply.text)
+        except ValueError:
+            try:   # 깨진 JSON 은 그 하나만 다시 부탁한다
+                used, reply = _run(provider, prompts[i] + "\n\n앞의 답이 JSON 형식이 아니었어요. 설명 없이 JSON 하나만 다시 보내 주세요.")
+                _record(conn, purpose, used, reply, keys[i])
+                data = extract_json(reply.text)
+            except (ValueError, LLMError) as e:
+                out[i] = e if isinstance(e, LLMError) else LLMError("AI 답을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+                continue
+        conn.execute("INSERT OR REPLACE INTO llm_cache(cache_key, response_json) VALUES (?, ?)",
+                     (keys[i], json.dumps(data, ensure_ascii=False)))
+        conn.commit()
+        out[i] = data
+    return out
+
+
 def _run(provider: Provider, prompt: str) -> tuple[Provider, Reply]:
     """가벼운 모델이 답하지 못하면(그 CLI·요금제에 없는 모델 등) 기본 모델로 한 번 더."""
     try:

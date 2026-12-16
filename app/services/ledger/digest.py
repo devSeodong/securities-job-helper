@@ -14,7 +14,7 @@ import re
 import sqlite3
 
 from app.services.clock import local
-from app.services.llm.client import complete_json, pick_provider
+from app.services.llm.client import complete_json_many, pick_provider
 
 VERSION = "digest-v1"
 PER_CALL = 8          # AI 한 번에 보낼 카드 수
@@ -99,9 +99,12 @@ def make(conn: sqlite3.Connection, ids: list[int] | None = None, provider=None) 
     rows = {r["id"]: r for r in conn.execute(
         f"SELECT * FROM experiences WHERE id IN ({','.join('?' * len(todo))})", todo)}
     n = 0
-    for i in range(0, len(todo), PER_CALL):
-        chunk = [(eid, card_text(rows[eid])) for eid in todo[i:i + PER_CALL]]
-        data = complete_json(conn, provider, "exp_digest", VERSION, build_prompt(chunk))
+    chunks = [[(eid, card_text(rows[eid])) for eid in todo[i:i + PER_CALL]] for i in range(0, len(todo), PER_CALL)]
+    # 묶음끼리는 서로 상관없어서 동시에 부른다(차례로 부르면 경험 40개에 4분)
+    answers = complete_json_many(conn, provider, "exp_digest", VERSION, [build_prompt(c) for c in chunks])
+    for chunk, data in zip(chunks, answers):
+        if isinstance(data, Exception):
+            raise data
         for eid, _ in chunk:
             d = _clean(data.get(f"E{eid}") if isinstance(data, dict) else None)
             if not d:

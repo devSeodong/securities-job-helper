@@ -36,7 +36,7 @@ def test_old_structure_waits_for_the_button(db, tmp_path):
     db.execute("INSERT INTO para_verdicts (text_hash, verdict) VALUES (?, 'none')", (h,))
     set_setting(db, "ledger.version", "old")
     db.commit()
-    assert resume.needs_rebuild(db) and resume.calls(db) >= 2
+    assert resume.needs_rebuild(db) and resume.calls(db) >= 1
     w = FolderWatcher.__new__(FolderWatcher)
     w.ledger_provider, w._ledger_due, w.ledger_status = FakeLLM(), 0.0, "waiting"
     w._ledger(db)

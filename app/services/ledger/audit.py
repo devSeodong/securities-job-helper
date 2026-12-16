@@ -14,7 +14,7 @@ import sqlite3
 
 from app.db.settings import get_setting, set_setting
 from app.services.ledger import items as ledger_items
-from app.services.llm.client import complete_json, pick_provider
+from app.services.llm.client import complete_json, complete_json_many, pick_provider
 
 VERSION = "audit-v2"
 CARDS_PER_CALL = 40
@@ -92,11 +92,16 @@ def run(conn: sqlite3.Connection, provider=None, force: bool = False) -> dict:
     provider = provider or pick_provider(conn, "ledger")
     pairs: list[tuple[int, int]] = []
     titles = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM experiences WHERE status != 'removed'")}
-    for chunk in _chunks(conn):
+    chunks = _chunks(conn)
+    rows_text = _rows_text(conn)
+    prompts = [PROMPT.format(catalog=catalog_text(), cards="\n".join(c["line"] for c in chunk), rows=rows_text,
+                             others="\n".join(f"E{i} {t}" for i, t in titles.items() if i not in {c["id"] for c in chunk})
+                             or "(없음)") for chunk in chunks]
+    answers = complete_json_many(conn, provider, "ledger_audit", VERSION, prompts)   # 카드 묶음끼리 동시에
+    for chunk, data in zip(chunks, answers):
+        if isinstance(data, Exception):
+            raise data
         ids = {c["id"] for c in chunk}
-        others = "\n".join(f"E{i} {t}" for i, t in titles.items() if i not in ids) or "(없음)"
-        data = complete_json(conn, provider, "ledger_audit", VERSION, PROMPT.format(
-            catalog=catalog_text(), cards="\n".join(c["line"] for c in chunk), others=others, rows=_rows_text(conn)))
         if not isinstance(data, dict):
             continue
         for r in data.get("rows") or []:
@@ -293,8 +298,9 @@ def _eid(v, ids: set[int]) -> int | None:
     return int(s[1:]) if s[:1] == "E" and s[1:].isdigit() and int(s[1:]) in ids else None
 
 
-def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
-    """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다."""
+def merge(conn: sqlite3.Connection, keep: int, drop: int, check: bool = True) -> bool:
+    """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다.
+    check 면 제목 조각이 안 겹치는 두 카드는 합치지 않는다(AI 가 엉뚱한 쌍을 골라도)."""
     from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _grams, _rebuild_card
     if keep == drop:
         return False
@@ -303,7 +309,7 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
     if a is None or b is None:
         return False
     ga, gb = _grams(a["title"] or ""), _grams(b["title"] or "")
-    if not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN:
+    if check and (not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN):
         return False
     sets = {}
     for k in CARD_FIELDS:

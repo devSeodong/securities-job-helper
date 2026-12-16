@@ -451,19 +451,18 @@ def calls(conn: sqlite3.Connection) -> int:
     from app.services.ledger import audit
     from app.services.ledger import update as ledger
     if not needs_rebuild(conn):
-        return (2 * len(ledger.batches(ledger._pending(conn, "rows"))) + len(ledger.batches(ledger._pending(conn, "story")))
-                + audit.pending_calls(conn))
+        return len(ledger.batches(ledger.make_blocks(ledger._pending(conn)))) + audit.pending_calls(conn)
     total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
                          "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
-    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0   # 이력서 정리·경험 정리 두 번 읽는다
+    return max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
 
 
 def rebuild_calls(conn: sqlite3.Connection) -> int:
-    """「처음부터 다시 읽기」가 부를 AI 횟수 어림: 모든 문단을 이력서 정리·경험 정리 두 번 읽는다."""
+    """「처음부터 다시 읽기」가 부를 AI 횟수 어림: 모든 자료를 한 번 읽는다."""
     from app.services.ledger import update as ledger
     total = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM (SELECT DISTINCT c.text_hash, c.tokens FROM chunks c "
                          "JOIN source_files f ON f.id = c.file_id WHERE f.dup_of_id IS NULL AND f.skip = 0)").fetchone()[0]
-    return 2 * max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
+    return max(1, -(-total // ledger.BATCH_TOKENS)) if total else 0
 
 
 def run(conn: sqlite3.Connection, provider=None):
