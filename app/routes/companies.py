@@ -258,8 +258,12 @@ def story_page(request: Request, sid: int):
     page["headline"] = s["title"] or "합격 수기"
     sw = swot.find(conn, s["company"]) if s["company"] else None
     names = [c["company"] for c in swot.all_companies(conn)]
+    from app.services import storyref
+    row = conn.execute("SELECT body, parsed_json, parsed_hash FROM success_stories WHERE id = ?", (sid,)).fetchone()
     return templates.TemplateResponse(request, "story.html", {
-        "nav": NAV, "page": page, "s": s, "sw": sw, "names": names, "message": _flash(request)})
+        "parsed": storyref.parsed(row), "parse_busy": bg.running("stories") or bg.running(f"story:{sid}"),
+        "nav": NAV, "page": page, "s": s, "parts": stories.sections(conn, s), "sw": sw, "names": names,
+        "message": _flash(request)})
 
 
 @router.post("/stories/{sid}/company")
@@ -267,6 +271,21 @@ def story_company(request: Request, sid: int, company: str = Form("")):
     stories.set_company(request.app.state.db, sid, company)
     request.app.state.flash = f"「{company}」 수기로 묶었어요." if company.strip() else "회사 묶음을 풀었어요."
     return RedirectResponse(f"/stories/{sid}", status_code=303)
+
+
+@router.post("/stories/parse")
+def story_parse(request: Request, ids: str = Form(""), next: str = Form(BACK)):
+    """수기들의 자소서 문항·구성을 정리한다(수기마다 AI 1번, 본문이 그대로면 다시 안 부름)."""
+    from app.services import storyref
+    todo = [int(x) for x in ids.split(",") if x.strip().isdigit()] or storyref.unparsed(request.app.state.db)
+
+    def work(conn) -> str:
+        n = sum(len(storyref.parse(conn, sid)["items"]) for sid in todo)
+        return f"합격 수기 {len(todo)}개에서 자소서 문항 {n}개를 찾았어요."
+
+    bg.start_for(request, "stories", "AI가 합격 수기의 자소서 문항을 정리하고 있어요", work,
+                 hint="수기 하나에 보통 20~40초", short="수기 정리 중")
+    return RedirectResponse(next if next.startswith("/") else BACK, status_code=303)
 
 
 @router.post("/stories/{sid}/delete")

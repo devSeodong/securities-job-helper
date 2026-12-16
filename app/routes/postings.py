@@ -283,6 +283,16 @@ def essay_report(request: Request, pid: int, qid: int, on: str = Form("")):
     return RedirectResponse(f"/postings/{pid}/essays/{qid}#report", status_code=303)
 
 
+@router.post("/postings/{pid}/essays/{qid}/stories")
+def essay_stories(request: Request, pid: int, qid: int, on: str = Form("")):
+    """이 문항 초안·검토에 합격 수기의 구성·강조점을 넣을지."""
+    conn = request.app.state.db
+    conn.execute("UPDATE essay_questions SET use_stories = ? WHERE id = ? AND posting_id = ?", (1 if on else 0, qid, pid))
+    conn.commit()
+    request.app.state.flash = "이 문항은 합격 수기 구성을 참고해서 써요." if on else "이 문항은 합격 수기 없이 써요."
+    return RedirectResponse(f"/postings/{pid}/essays/{qid}#stories", status_code=303)
+
+
 @router.post("/postings/{pid}/essays/{qid}/feedback")
 def essay_feedback(request: Request, pid: int, qid: int, quote: str = Form(""), note: str = Form(""),
                    text: str | None = Form(None)):
