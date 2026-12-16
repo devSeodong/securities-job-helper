@@ -251,6 +251,8 @@ class ClaudeCli:
     name = "claude"
     web = False   # True 면 웹 검색·읽기 도구만 켠다(회사 분석 심층 웹 서치)
     timeout: int | None = None   # 기다리는 시간(초). 없으면 TIMEOUT. 장부 정리처럼 답이 긴 일은 늘린다
+    # 생각하는 양(low·medium·high …). 비우면 CLI 기본값. 자료를 옮겨 적는 일(장부)은 길게 생각할 필요가 없어서 줄인다
+    effort: str = ""
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -271,7 +273,10 @@ class ClaudeCli:
             cmd += ["--allowedTools", tools]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
+        proc = _run_cli(cmd + (["--effort", self.effort] if self.effort else []), prompt,
+                        WEB_TIMEOUT if self.web else self.timeout)
+        if self.effort and proc.returncode != 0 and "effort" in (proc.stderr or ""):   # 옛 CLI 는 --effort 를 모른다
+            proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         if proc.returncode != 0 or data.get("is_error"):
             msg = data.get("result") or proc.stderr.strip() or "알 수 없는 오류"
@@ -321,7 +326,10 @@ class GeminiCli:
         cmd = [exe, "--output-format", "json"]
         if self._model_flag:
             cmd += ["--model", self._model_flag]
-        proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
+        proc = _run_cli(cmd + (["--effort", self.effort] if self.effort else []), prompt,
+                        WEB_TIMEOUT if self.web else self.timeout)
+        if self.effort and proc.returncode != 0 and "effort" in (proc.stderr or ""):   # 옛 CLI 는 --effort 를 모른다
+            proc = _run_cli(cmd, prompt, WEB_TIMEOUT if self.web else self.timeout)
         data = _json_tail(proc.stdout) if proc.stdout.strip() else {}
         err = data.get("error")
         if proc.returncode != 0 or err:
@@ -358,6 +366,7 @@ class CodexCli:
     name = "gpt"
     web = False   # True 면 실시간 웹 검색(-c web_search="live")
     timeout: int | None = None   # 기다리는 시간(초). 없으면 TIMEOUT. 장부 정리처럼 답이 긴 일은 늘린다
+    effort: str = ""             # 생각하는 양(low·medium·high). 비우면 CLI 기본값
 
     def __init__(self, model: str = ""):
         self.model = model or "default"
@@ -378,6 +387,8 @@ class CodexCli:
             cmd += ["--model", self._model_flag]
         if self.web:
             cmd += ["-c", 'web_search="live"']
+        if self.effort in ("low", "medium", "high"):
+            cmd += ["-c", f'model_reasoning_effort="{self.effort}"']
         return cmd + ["-"]
 
     def run(self, prompt: str) -> Reply:

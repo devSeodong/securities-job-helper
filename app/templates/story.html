@@ -15,7 +15,13 @@
 {% if message %}<p class="toast" data-flash>{{ message }}</p>{% endif %}
 
 <div class="swgrid">
-  <section class="card"><div class="story__body">{{ s.body }}</div></section>
+  <section class="card story">
+    {% for p in parts %}
+    {% if p.kind == "image" %}<div class="story__cap"><span class="story__label">이미지에서 읽은 글</span>{{ p.text }}</div>
+    {% elif p.kind == "file" %}<div class="story__file"><span class="story__label">첨부 · {{ p.title }}</span><div class="story__body">{{ p.text }}</div></div>
+    {% else %}<div class="story__body">{{ p.text }}</div>{% endif %}
+    {% endfor %}
+  </section>
   <aside class="swside">
     <section class="lsection">
       <h2 class="lsection__head">어느 회사 수기인가요</h2>
@@ -24,6 +30,20 @@
         <datalist id="company-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
         <button class="btn btn--weak btn--sm" type="submit">저장</button>
       </form>
+    </section>
+    <section class="lsection" id="parsed">
+      <h2 class="lsection__head">자소서 문항 {{ tip("이 수기에 나온 자소서 문항과, 답이 어떤 구성으로 무엇을 강조했는지예요. 자소서 편집기 「합격 수기 참고」를 켜면 비슷한 문항의 구성만 AI 초안·검토에 넣어요(문장은 옮기지 않아요).") }}</h2>
+      {% if parsed %}
+        {% if parsed["items"] %}<ol class="srefs srefs--story">{% for it in parsed["items"] %}
+          <li><b>{{ it.q }}</b>{% if it.limit %} <small class="muted">{{ it.limit }}자</small>{% endif %}
+            <small class="muted">{{ it.kind }}{% if it.shape %} · {{ it.shape }}{% endif %}</small>
+            {% if it.points %}<span>{% for k in it.points %}<span class="kw">{{ k }}</span>{% endfor %}</span>{% endif %}
+            {% if it.exp %}<small>쓴 경험: {{ it.exp }}</small>{% endif %}</li>
+        {% endfor %}</ol>{% else %}<p class="muted small">이 수기엔 자소서 문항이 없어요.</p>{% endif %}
+        {% if parsed.tips %}<ul class="swlist">{% for t in parsed.tips %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+      {% elif parse_busy %}<p class="muted small" data-while="stories story:{{ s.id }}">AI가 문항을 정리하고 있어요.</p>
+      {% else %}<form method="post" action="/stories/parse" data-nobusy><input type="hidden" name="ids" value="{{ s.id }}"><input type="hidden" name="next" value="/stories/{{ s.id }}#parsed">
+        <button class="btn btn--weak btn--sm" type="submit">문항·구성 정리하기 · AI 1번</button></form>{% endif %}
     </section>
     {% if s.files %}
     <section class="lsection">

@@ -34,7 +34,8 @@ def test_every_paragraph_gets_a_verdict(db, tmp_path):
     s = update_ledger(db, FakeLLM())
     assert s.error is None and s.new_experiences == 2
     view = ledger_view(db)
-    assert view["evidence"] == 2 and view["none"] == 1 and view["pending"] == 0 and view["unclassified"] == 0
+    # 파일을 덩어리로 보내서 연락처 줄도 같은 덩어리의 근거가 된다(빠지는 문단 없음)
+    assert view["evidence"] == 3 and view["none"] == 0 and view["pending"] == 0 and view["unclassified"] == 0
     titles = [e["title"] for e in view["experiences"]]
     assert titles == ["투자동아리 기업분석", "카페 아르바이트 재고 관리"]
 
@@ -62,24 +63,28 @@ def test_same_experience_across_files_is_merged(db, tmp_path):
     read_folder(db, folder)
     s = update_ledger(db, llm)
     assert s.new_experiences == 0 and s.evidence == 1
-    assert len(llm.prompts) == first_calls + 2          # 새 문단만, 이력서 정리·경험 정리 한 번씩
-    assert all("동아리 발표에서 1위" in p for p in llm.prompts[-2:])
-    assert not any("카페 아르바이트에서" in p for p in llm.prompts[-2:])  # 이미 판정한 문단은 다시 안 보냄
+    assert len(llm.prompts) == first_calls + 1          # 새 문단만, 한 번 읽기
+    assert "동아리 발표에서 1위" in llm.prompts[-1]
+    assert "카페 아르바이트에서" not in llm.prompts[-1]  # 이미 판정한 문단은 다시 안 보냄
     club = ledger_view(db)["experiences"][0]
-    assert club["sources"] == 2
+    assert club["sources"] == 3          # 메모1 덩어리의 동아리 문단·연락처 줄 + 자소서
     files = {s["file"] for s in experience_detail(db, club["id"])["sources"]}
     assert files == {"메모1.txt", "자소서.txt"}
 
 
-def test_omitted_paragraph_is_resent_then_flagged(db, tmp_path):
-    read_folder(db, setup_folder(tmp_path))
+def test_omitted_block_is_resent_then_flagged(db, tmp_path):
+    """답에서 빠진 덩어리(제목 하나 아래 문단들)는 다시 보내고, 두 번 빠지면 「분류 못 함」."""
+    folder = tmp_path / "f"
+    folder.mkdir()
+    write(folder, "메모.md", "# 동아리\n\n투자동아리에서 2차전지 기업분석을 맡았어요.\n\n# 알바\n\n카페 아르바이트에서 발주표를 엑셀로 바꿨어요.")
+    read_folder(db, folder)
     llm = FakeLLM(drop={"아르바이트"})
     s = update_ledger(db, llm)
-    assert s.unclassified == 1
-    assert len(llm.prompts) == 1 + MAX_TRIES - 1 + 1 or len(llm.prompts) >= 2  # 처음 + 다시 보냄
+    assert s.unclassified == 2 and s.new_experiences == 1          # 「# 알바」 제목 + 그 문단
     assert sum("카페 아르바이트에서" in p for p in llm.prompts) == MAX_TRIES
+    assert sum("투자동아리에서" in p for p in llm.prompts) == 1      # 답한 덩어리는 다시 안 보냄
     view = ledger_view(db)
-    assert view["unclassified"] == 1 and view["pending"] == 0
+    assert view["unclassified"] == 2 and view["pending"] == 0
 
 
 def test_user_excluded_paragraph_not_sent_but_boilerplate_is(db, tmp_path):
@@ -107,8 +112,8 @@ def test_cache_means_no_second_call(db, tmp_path):
     db.execute("DELETE FROM item_sources")
     db.commit()
     update_ledger(db, llm)
-    assert len(llm.prompts) == 2                       # 이력서 정리·경험 정리 한 번씩, 두 번째는 캐시
-    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 2
+    assert len(llm.prompts) == 1                       # 두 번째는 캐시
+    assert db.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 1
 
 
 def test_new_fact_is_added_and_single_value_conflict_is_asked(db, tmp_path):
@@ -221,9 +226,9 @@ def test_watcher_runs_ledger_after_quiet(db, paths, tmp_path):
             time.sleep(0.05)
         assert db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0] == 2
         time.sleep(0.5)
-        ledger_calls = [x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]
-        assert len(ledger_calls) == 2                                 # 이력서 정리·경험 정리 한 번씩. 분류·자격을 따로 부르지 않는다
-        assert len(llm.prompts) <= 5                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄)·한눈에 요약 한 번씩
+        ledger_calls = [x for x in llm.prompts if x.startswith("너는 취업 준비생이 모아 둔 자료를")]
+        assert len(ledger_calls) == 1                                 # 한 번 읽기. 분류·자격을 따로 부르지 않는다
+        assert len(llm.prompts) <= 4                                  # + 다 읽은 뒤 점검(이력 아님 다시 보기·빠진 줄)·한눈에 요약 한 번씩
         cats = {r[0] for r in db.execute("SELECT category FROM experiences")}
         assert cats == {"동아리·대외활동", "아르바이트"}                 # 분류는 장부 줄의 묶음에서
         secs = {r[0] for r in db.execute("SELECT section FROM resume_items WHERE exp_id IS NOT NULL")}
@@ -277,7 +282,7 @@ def test_ledger_writes_info_rows_into_resume_table(db, tmp_path):
     assert len([r for r in resume.items(db)["고등학교"] if r["_source"] != "hidden"]) == 1
     assert db.execute("SELECT COUNT(*) FROM item_sources WHERE item_id = ?", (hs[0]["_id"],)).fetchone()[0] == 2
     p = resume.paragraphs(db)
-    assert p["evidence"] == 2 and p["profile"] == 3 and p["other"] == 1 and p["pending"] == 0
+    assert p["evidence"] == 3 and p["profile"] == 3 and p["other"] == 0 and p["pending"] == 0
 
 
 def test_every_story_card_has_a_resume_row(db, tmp_path):
@@ -327,8 +332,7 @@ def test_two_ledger_runs_do_not_send_same_paragraphs(db, paths, tmp_path):
     update_ledger(db, llm)
     t.join()
     other.close()
-    assert sum("카페 아르바이트에서" in p for p in llm.prompts if "「이력서 장부」" in p[:60]) == 1
-    assert sum("카페 아르바이트에서" in p for p in llm.prompts if "「경험」을 정리" in p[:80]) == 1
+    assert sum("카페 아르바이트에서" in p for p in llm.prompts if p.startswith("너는 취업 준비생이 모아 둔")) == 1
 
 
 # ---------------------------------------------------------------- 장부 점검: 누락 0
@@ -513,12 +517,13 @@ def test_slow_answer_shrinks_batch_and_keeps_going(db, tmp_path, monkeypatch):
 
         def run(self, prompt):
             self.waits.append(self.timeout)
-            if "# 문단 (1개)" not in prompt:             # 문단 둘 이상이면 늦는다
+            if prompt.count("\n[b") > 1 or "\n\n" in prompt.split("\n[b1]", 1)[-1].split("\n", 1)[-1]:   # 문단 둘 이상이면 늦는다
                 self.prompts.append(prompt)
                 raise LLMTimeout("AI 답이 12분 넘게 오지 않았어요.")
             return super().run(prompt)
 
     monkeypatch.setattr(update, "MIN_BATCH", 1)
+    monkeypatch.setattr(update, "MIN_BLOCK", 1)
     read_folder(db, setup_folder(tmp_path))
     llm = Slow()
     s = update_ledger(db, llm)
@@ -542,3 +547,17 @@ def test_slow_answer_at_smallest_batch_stops_without_blaming_connection(client, 
     w.ledger_error, w.ledger_no_ai = s.error, s.no_ai
     page = client.get("/materials").text
     assert "중간에 멈췄어요" in page and "AI 연결이 필요해요" not in page
+
+
+def test_parallel_twins_merge_by_project_name(db):
+    """동시에 보낸 묶음이 같은 프로젝트를 따로 만든 경험은 첫 낱말(프로젝트 이름)로 합친다. 같은 회사의 여러 일은 그대로."""
+    from app.services.ledger.update import LedgerSummary, _merge_twins
+    for t, p in (("가나땃쥐 AI 게임", "2026-04 ~ 2026-05"), ("가나땃쥐 프로젝트 우수상 (2등)", "2026-05"),
+                 ("다라구청 통계 고도화", "2026-07 ~ 2026-10"), ("다라구청 개인정보 파기", "2026-10 ~"),
+                 ("다라구청 제안서 작성", "2026-10"), ("마바 앱", "2020-01"), ("마바 서비스", "2024-03")):
+        db.execute("INSERT INTO experiences(title, period, status) VALUES (?, ?, 'ok')", (t, p))
+    _merge_twins(db, LedgerSummary())
+    left = {r[0] for r in db.execute("SELECT title FROM experiences")}
+    assert "가나땃쥐 프로젝트 우수상 (2등)" not in left and "가나땃쥐 AI 게임" in left
+    assert {"다라구청 통계 고도화", "다라구청 개인정보 파기", "다라구청 제안서 작성"} <= left   # 셋이면 안 합침
+    assert {"마바 앱", "마바 서비스"} <= left                                                  # 기간이 안 겹치면 안 합침

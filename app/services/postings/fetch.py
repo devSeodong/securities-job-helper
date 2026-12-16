@@ -133,9 +133,17 @@ def _parse(html: str):
 
 def ocr_images(client: httpx.Client, urls: list[str], ocr) -> list[str]:
     """본문 이미지(작은 아이콘·로고는 뺌)를 내려받아 글자 인식. 문단 목록."""
+    return [p for ps in ocr_each(client, urls, ocr) for p in ps]
+
+
+def ocr_each(client: httpx.Client, urls: list[str], ocr) -> list[list[str]]:
+    """이미지마다 글자 인식 문단 목록(주소 순서 그대로, 못 읽은 이미지는 빈 목록)."""
     from app.services.ingest.ocr import lines_to_paragraphs
-    parts: list[str] = []
-    for u in urls[:MAX_IMAGES]:
+    out: list[list[str]] = []
+    for i, u in enumerate(urls):
+        out.append([])
+        if i >= MAX_IMAGES or not u:
+            continue
         try:
             ir = client.get(u)
         except httpx.HTTPError:
@@ -147,8 +155,8 @@ def ocr_images(client: httpx.Client, urls: list[str], ocr) -> list[str]:
         except Exception:   # 읽을 수 없는 그림 형식 등
             continue
         if lines:
-            parts += [p for p, _ in lines_to_paragraphs(lines)]
-    return parts
+            out[-1] = [p for p, _ in lines_to_paragraphs(lines)]
+    return out
 
 
 def fetch(url: str, ocr=None, transport: httpx.BaseTransport | None = None, render="default") -> Fetched:

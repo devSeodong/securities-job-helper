@@ -74,6 +74,12 @@ def test_glued_school_merges_with_clean_one(tmp_path):
     refresh_statuses(conn)
     rows = conn.execute("SELECT DISTINCT value, status FROM profile_fields WHERE key='school'").fetchall()
     assert [tuple(r) for r in rows] == [("가나다대학교", "ok")]
+    # 「가나 여자대학교」를 띄어 읽어 생긴 「여자대학교」는 이름 조각이라 긴 쪽으로 합친다
+    conn.execute("DELETE FROM profile_fields")
+    save_fields(conn, [Field("school", "여자대학교", 0), Field("school", "가나여자대학교", 1)], dict(enumerate(ids)))
+    refresh_statuses(conn)
+    rows = conn.execute("SELECT DISTINCT value, status FROM profile_fields WHERE key='school'").fetchall()
+    assert [tuple(r) for r in rows] == [("가나여자대학교", "ok")]
 
 
 def test_word_glued_before_email_merges(tmp_path):
@@ -114,3 +120,11 @@ def test_edit_and_unconfirm_profile_value(client, tmp_path):
     assert "gpa" not in {x["key"] for x in store.profile_view(db)["fields"]}
     client.post("/profile/military/edit", data={"value": "x"})
     assert not db.execute("SELECT 1 FROM profile_fields WHERE key = 'military'").fetchone()
+
+
+def test_school_dates_from_table_not_from_activity():
+    v = _vals("1. 2019.05.01 ~ 2020.04.30 가나여자대학교 공연학회 학회장")
+    assert "admission" not in v and "graduation" not in v
+    v = _vals("| 고등학교 | 다라 고등학교인문 계열 | 2015년 03월 입학2018년 02월 졸업 | | / "
+              "| 대학교 | 가나여자대학교예체능 계열 | 2018년 03월 입학2022년 02월 졸업 | 미디어학과 |")
+    assert v["admission"] == "2018-03" and v["graduation"] == "2022-02"

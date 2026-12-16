@@ -327,8 +327,12 @@ def progress(request: Request) -> dict:
     def eta(p: dict) -> int | None:
         if p["done"] < 1 or not p.get("started"):
             return None
+        left = max(0, p["total"] - p["done"])
+        if p.get("parallel") and p.get("waves"):   # 장부는 여러 번을 동시에 부른다: 한 차례 시간 × 남은 차례 수
+            per = (time.time() - p["started"]) / p["waves"]
+            return round(per * -(-left // p["parallel"]))
         per = (time.time() - p["started"]) / p["done"]
-        return round(per * max(0, p["total"] - p["done"]))
+        return round(per * left)
 
     if watch["status"] == "reading" and READ["total"]:
         jobs.append({"kind": "read", "short": "자료 읽는 중", "label": "폴더의 자료를 읽고 있어요", "done": READ["done"], "total": READ["total"],

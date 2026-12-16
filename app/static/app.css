@@ -1433,6 +1433,10 @@ body:has(.jobchip:not([hidden])) .totop, body:has(.done-toast) .totop { bottom: 
 .dartkey summary { cursor: pointer; font-size: 14px; }
 .md blockquote { margin: 6px 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--t-line2); color: var(--t-gray700); }
 .story__body { white-space: pre-wrap; line-height: 1.8; font-size: 15px; word-break: keep-all; overflow-wrap: anywhere; }
+.story > * + * { margin-top: 16px; }
+.story__cap { white-space: pre-wrap; font-size: 13px; line-height: 1.7; color: var(--t-gray600); border-left: 2px solid var(--t-line); padding: 2px 0 2px 12px; word-break: keep-all; overflow-wrap: anywhere; }
+.story__file { border-top: 1px solid var(--t-line); padding-top: 14px; }
+.story__label { display: block; font-size: 12px; font-weight: 600; color: var(--t-gray500); margin-bottom: 4px; white-space: normal; }
 
 /* ---------------------------------------------------------------- 한눈에(T-00) */
 .home-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 0 48px; }
@@ -1714,3 +1718,10 @@ tr[data-href] { cursor: pointer; }
 .files-modal .card__head { margin: 0; }
 .files-modal .find { width: 100%; }
 .files-modal__list { overflow-y: auto; min-height: 120px; max-height: 64vh; margin: 0 -4px; padding: 0 4px; }
+
+/* 합격 수기 참고: 비슷한 수기 문항(자소서 편집기)·수기에서 찾은 문항(수기 화면) */
+.srefs .item__body small { display: block; margin-top: 2px; }
+.srefs .kw { margin-top: 4px; font-size: 13px; }
+.srefs--story { margin: 0; padding-left: 18px; display: grid; gap: 12px; }
+.srefs--story li { line-height: 1.5; }
+.srefs--story small { display: block; }

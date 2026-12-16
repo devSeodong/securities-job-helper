@@ -104,9 +104,9 @@
     {% endif %}
     {% set flagged = v.current.notes.sentences|selectattr("flags")|list if v.current and v.current.notes else [] %}
     {% if flagged %}
-    <h3 class="card__sub">근거가 약한 문장</h3>
+    <h3 class="card__sub">다시 볼 문장</h3>
     <ul class="rows">{% for st in flagged %}
-      <li class="item"><span class="item__body"><span class="wrap">{{ st.text }}</span><small>{{ st.flags|join(" · ") }}. 구체적인 행동이나 숫자로 바꾸거나 지워 주세요.</small></span></li>
+      <li class="item"><span class="item__body"><span class="wrap">{{ st.text }}</span><small>{{ st.flags|join(" · ") }}. {{ "합격 수기 문장과 겹쳐요. 내 말로 바꿔 주세요." if "합격 수기와 비슷함" in st.flags else "구체적인 행동이나 숫자로 바꾸거나 지워 주세요." }}</small></span></li>
     {% endfor %}</ul>
     {% endif %}
   </section>
@@ -158,6 +158,26 @@
     {% if sv.has %}<p class="muted small">{{ sv.company }} 분석{% if sv.auto %} · 문항을 보고 {{ "켰어요" if sv.on else "껐어요" }}{% endif %} · <a href="/companies/{{ sv.sid }}">분석 보기·고치기</a></p>
     {% else %}<p class="muted small">{{ sv.company }} 분석이 아직 없어요.</p>
     <button class="btn btn--weak btn--sm" type="submit" form="swotmk">SWOT 만들기 · AI 1번</button>{% endif %}
+  </section>
+  {% endif %}
+  {% set st = v.stories %}{% if st.all %}
+  <section class="card swopt" id="stories">
+    <div class="card__head"><h2 class="card__title">합격 수기 참고 {{ tip("켜면 이 문항과 비슷한 합격 수기 문항이 어떤 구성으로 무엇을 강조했는지를 AI 초안·빠른 검토에 넣어요. 다른 사람 이야기라 사실로 쓰지 않고 문장도 옮기지 않아요. 초안 문장이 수기와 길게 겹치면 「합격 수기와 비슷함」으로 짚어요. 처음엔 같은 회사 수기에 비슷한 문항이 있을 때만 켜져 있어요.") }}</h2>
+      {% if st.matches %}<button class="switch{% if st.on %} is-on{% endif %}" type="submit" form="storiesf" role="switch" aria-checked="{{ 'true' if st.on else 'false' }}"><i></i>{{ "켜짐" if st.on else "꺼짐" }}</button>{% endif %}</div>
+    {% if st.matches %}
+    <p class="muted small">이 문항은 「{{ st.kind }}」 문항이에요{% if st.auto %} · 수기를 보고 {{ "켰어요" if st.on else "껐어요" }}{% endif %}</p>
+    <ul class="rows srefs">{% for m in st.matches %}
+      <li><a class="item" href="/stories/{{ m.sid }}"><span class="item__body"><span class="wrap">{{ m.q }}</span>
+        <small>{{ m.company or "회사 모름" }}{% if m.year %} · {{ m.year }}{% endif %}{% if m.shape %} · {{ m.shape }}{% endif %}</small>
+        {% if m.points %}<span>{% for k in m.points %}<span class="kw">{{ k }}</span>{% endfor %}</span>{% endif %}</span><span class="item__chev">›</span></a></li>
+    {% endfor %}</ul>
+    {% elif st.company and st.mine and not st.todo %}<p class="muted small">{{ st.company }} 수기 {{ st.mine }}개에 이 문항과 비슷한 문항이 없어요.</p>
+    {% else %}<p class="muted small">이 문항과 비슷한 합격 수기 문항을 아직 못 찾았어요.</p>{% endif %}
+    {% if st.todo %}<form method="post" action="/stories/parse" data-nobusy><input type="hidden" name="ids" value="{{ st.todo|join(',') }}"><input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#stories">
+      <button class="btn btn--weak btn--sm" type="submit">{{ st.company }} 수기 {{ st.todo|length }}개 문항 정리하기 · AI {{ st.todo|length }}번</button></form>
+    {% elif st.rest and not st.matches %}<form method="post" action="/stories/parse" data-nobusy><input type="hidden" name="ids" value="{{ st.rest|join(',') }}"><input type="hidden" name="next" value="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}#stories">
+      <button class="btn btn--weak btn--sm" type="submit">아직 정리 안 한 수기 {{ st.rest|length }}개 문항 정리하기 · AI {{ st.rest|length }}번</button></form>
+    {% endif %}
   </section>
   {% endif %}
   <section class="card">
@@ -219,6 +239,7 @@
   {% endif %}
   </div>
 </form>
+{% if v.stories.matches %}<form id="storiesf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/stories" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.stories.on else '1' }}"></form>{% endif %}
 {% if v.report.company %}<form id="reportf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/report" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.report.on else '1' }}"></form>{% endif %}
 {% if v.swot.company %}<form id="swotf" method="post" action="/postings/{{ v.posting.id }}/essays/{{ v.q.id }}/swot" data-nobusy hidden><input type="hidden" name="on" value="{{ '' if v.swot.on else '1' }}"></form>
 <form id="swotmk" method="post" action="/companies/open" hidden><input type="hidden" name="company" value="{{ v.swot.company }}"><input type="hidden" name="refresh" value="1"></form>{% endif %}

@@ -79,87 +79,66 @@ class FakeLLM:
             return Reply(text=json.dumps(self._describe(prompt), ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
         if prompt.startswith("아래는 취업 준비생 자료 중"):
             return Reply(text=json.dumps(self._recheck(prompt), ensure_ascii=False), input_tokens=len(prompt) // 2, output_tokens=20)
-        if "「경험」을 정리하는 담당" in prompt[:80]:
-            return self._stories(prompt)
-        return self._rows(prompt)
+        return self._blocks(prompt)
 
     @staticmethod
-    def _paras(prompt: str) -> list[tuple[str, str, list[str]]]:
-        """(p번호, 글, 문단 옆 [R…])"""
-        out = []
-        for ref, head, text in re.findall(r"^\[(p\d+)\] \(([^\n]*)\n(.*?)(?=\n\n\[p\d+\]|\Z)", prompt, re.M | re.S):
-            m = re.search(r"\[((?:R\d+(?:, )?)+)\]$", head)
-            out.append((ref, text, m.group(1).split(", ") if m else []))
-        return out
+    def _block_list(prompt: str) -> list[tuple[str, str]]:
+        """(b번호, 글)"""
+        body = prompt.split("\n# 자료 (", 1)[-1]
+        return re.findall(r"^\[(b\d+)\][^\n]*\n(.*?)(?=\n\n\[b\d+\]|\n\n## 파일: |\Z)", body, re.M | re.S)
 
-    def _rows(self, prompt: str) -> Reply:
-        """첫 번째 읽기(이력서 정리): 문단 → 표준표 줄."""
+    def _blocks(self, prompt: str) -> Reply:
+        """한 번 읽기: 덩어리 → 이력서 줄 + 경험."""
         hidden = self.hide
         self.hide = set()   # 한 번만 잘못 판정(다시 읽을 땐 제대로)
-        rows = re.findall(r"^R(\d+) \[([^\]]+)\] (.*)$", prompt, re.M)
-        out = {"paragraphs": [], "new": [], "updates": []}
+        rows = re.findall(r"^(?:★ )?R(\d+) \[([^\]]+)\] (.*)$", prompt, re.M)
+        exps = {t.strip(): f"E{i}" for i, t in re.findall(r"^E(\d+) (.+?)(?: \||$| \(줄)", prompt, re.M)}
+        out = {"blocks": [], "row_new": [], "row_updates": [], "exp_new": [], "exp_updates": []}
         made: dict[str, str] = {}
+        made_exp: dict[str, dict] = {}
 
         def row(sec: str, fields: dict) -> str:
             name = next(iter(fields.values()))
             r = next((f"R{i}" for i, s_, d in rows if s_ == sec and name in d), None) or made.get(f"{sec}:{name}")
             if not r:
                 r = made[f"{sec}:{name}"] = f"N{len(made) + 1}"
-                out["new"].append({"ref": r, "section": sec, "fields": fields})
+                out["row_new"].append({"ref": r, "section": sec, "fields": fields})
             return r
 
-        for ref, text, _ in self._paras(prompt):
+        for ref, text in self._block_list(prompt):
             if any(w in text for w in self.drop):
                 continue
             if any(w in text for w in hidden):
-                out["paragraphs"].append({"p": ref, "to": None, "why": "회사 소개"})
+                out["blocks"].append({"b": ref, "rows": [], "exps": [], "why": "회사 소개"})
                 continue
-            card = next((c for w, c in RULES if w in text), None)
-            if card:
+            b_rows, b_exps = [], []
+            for w, card in RULES:
+                if w not in text:
+                    continue
                 t = card["title"]
                 sec, fields = SECTION[t]
-                main = row(sec, fields)
-                also = []
+                mine = [row(sec, fields)]
                 if self.rows and "최우수상" in (card.get("result") or ""):
-                    also.append(row("수상", {"상훈명": f"{t} 최우수상", "대회명": t, "수상등급": "최우수상"}))
-                out["paragraphs"].append({"p": ref, "to": main, "also": also})
-                continue
-            info = next((v for w, v in INFO if w in text), None)
-            if info:
-                out["paragraphs"].append({"p": ref, "to": row(*info)})
-                continue
-            out["paragraphs"].append({"p": ref, "to": None, "why": "기본 정보"})
-        return Reply(text="```json\n" + json.dumps(out, ensure_ascii=False) + "\n```", input_tokens=len(prompt) // 2,
-                     output_tokens=50)
-
-    def _stories(self, prompt: str) -> Reply:
-        """두 번째 읽기(경험 정리): 문단 → 경험 이야기, 문단 옆 줄을 그 경험에 묶는다."""
-        ledger = dict(re.findall(r"^E(\d+) (.+?)(?: \||$| \(줄)", prompt, re.M))
-        title_to_e = {t.strip(): f"E{i}" for i, t in ledger.items()}
-        out = {"paragraphs": [], "new": [], "updates": []}
-        made: dict[str, dict] = {}
-        for ref, text, rows in self._paras(prompt):
-            if any(w in text for w in self.drop):
-                continue
-            card = next((c for w, c in RULES if w in text), None)
-            if not card:
-                out["paragraphs"].append({"p": ref, "to": None})
-                continue
-            t = card["title"]
-            exp = title_to_e.get(t)
-            if exp:
-                if t in self.extra:
-                    out["updates"].append({"to": exp, **self.extra[t], "rows": rows, "conflicts": [
-                        dict(c, p=ref) for c in self.extra[t].get("conflicts", [])]})
-                elif rows:
-                    out["updates"].append({"to": exp, "rows": rows})
-            elif t in made:
-                exp = made[t]["ref"]
-                made[t]["rows"] += [r for r in rows if r not in made[t]["rows"]]
+                    mine.append(row("수상", {"상훈명": f"{t} 최우수상", "대회명": t, "수상등급": "최우수상"}))
+                b_rows += mine
+                if t in exps:
+                    exp = exps[t]
+                    out["exp_updates"].append({"to": exp, "rows": mine, **self.extra.get(t, {}), "conflicts": [
+                        dict(c, b=ref) for c in self.extra.get(t, {}).get("conflicts", [])]})
+                elif t in made_exp:
+                    exp = made_exp[t]["ref"]
+                    made_exp[t]["rows"] += [r for r in mine if r not in made_exp[t]["rows"]]
+                else:
+                    exp = f"X{len(made_exp) + 1}"
+                    made_exp[t] = {"ref": exp, "rows": list(mine), "story": dict(card, tags=["테스트"])}
+                    out["exp_new"].append(made_exp[t])
+                b_exps.append(exp)
+            for w, info in INFO:
+                if w in text:
+                    b_rows.append(row(*info))
+            if b_rows or b_exps:
+                out["blocks"].append({"b": ref, "rows": b_rows, "exps": b_exps})
             else:
-                exp = f"N{len(made) + 1}"
-                made[t] = {"ref": exp, "rows": list(rows), "story": dict(card, tags=["테스트"])}
-                out["new"].append(made[t])
-            out["paragraphs"].append({"p": ref, "to": exp})
+                out["blocks"].append({"b": ref, "rows": [], "exps": [], "why": "기본 정보"})
         return Reply(text="```json\n" + json.dumps(out, ensure_ascii=False) + "\n```", input_tokens=len(prompt) // 2,
                      output_tokens=50)

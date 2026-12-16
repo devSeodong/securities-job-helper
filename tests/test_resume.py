@@ -29,24 +29,22 @@ class LedgerLLM:
     def run(self, prompt):
         import re
         self.prompts.append(prompt)
-        out = {"paragraphs": [], "new": [], "updates": []}
-        paras = re.findall(r"^\[(p\d+)\] \([^)]*\)[^\n]*\n(.*?)(?=\n\n\[p\d+\]|\Z)", prompt, re.M | re.S)
-        if "「경험」을 정리" in prompt[:80]:   # 두 번째 읽기(경험 정리): 엑셀 문단은 인턴 경험(E1)
-            for ref, text in paras:
-                out["paragraphs"].append({"p": ref, "to": "E1" if "엑셀" in text else None})
-            return Reply(text=json.dumps(out, ensure_ascii=False))
-        job = next((f"R{i}" for i in re.findall(r"^R(\d+) \[직장경력\]", prompt, re.M)), None)
-        for ref, text in paras:
-            rule = next((r for w, r in self.RULES if w in text), None)
-            if rule:
-                n = f"N{len(out['new']) + 1}"
-                out["new"].append({"ref": n, **rule})
-                out["paragraphs"].append({"p": ref, "to": n})
-            elif "엑셀" in text and job:
-                out["paragraphs"].append({"p": ref, "to": job})
-                out["updates"].append({"to": job, "fields": {"회사명": "가나데이터", "부서": "분석팀"}})
-            else:
-                out["paragraphs"].append({"p": ref, "to": None, "why": "안내문"})
+        out = {"blocks": [], "row_new": [], "row_updates": [], "exp_new": [], "exp_updates": []}
+        body = prompt.split("\n# 자료 (", 1)[-1]
+        blocks = re.findall(r"^\[(b\d+)\][^\n]*\n(.*?)(?=\n\n\[b\d+\]|\n\n## 파일: |\Z)", body, re.M | re.S)
+        job = next((f"R{i}" for i in re.findall(r"^(?:★ )?R(\d+) \[직장경력\]", prompt, re.M)), None)
+        for ref, text in blocks:
+            rows, exps = [], []
+            for w, rule in self.RULES:
+                if w in text:
+                    n = f"N{len(out['row_new']) + 1}"
+                    out["row_new"].append({"ref": n, **rule})
+                    rows.append(n)
+            if "엑셀" in text and job:   # 엑셀 문단은 인턴 경험(E1)의 직장경력 줄
+                rows.append(job)
+                exps.append("E1")
+                out["row_updates"].append({"to": job, "fields": {"회사명": "가나데이터", "부서": "분석팀"}})
+            out["blocks"].append({"b": ref, "rows": rows, "exps": exps, "why": "" if rows else "안내문"})
         return Reply(text=json.dumps(out, ensure_ascii=False))
 
 
@@ -251,12 +249,12 @@ def test_build_fills_school_details_from_source_paragraphs(db):
                        "고객 데이터를 엑셀로 정리했어요", "지원서 작성 안내"])
     llm = LedgerLLM()
     resume.build(db, llm)
-    # 이력서 정리·경험 정리 한 번씩(문단을 묶음으로 한 번에). 메뉴마다 AI 를 따로 안 부른다
-    assert len([x for x in llm.prompts if x.startswith("너는 취업 준비생의 자료를 읽고")]) == 2
+    # 파일 하나를 한 번에 읽는다. 메뉴마다 AI 를 따로 안 부른다
+    assert len([x for x in llm.prompts if x.startswith("너는 취업 준비생이 모아 둔 자료를")]) == 1
     p = llm.prompts[0]
     assert "상경계열 주간" in p and "지원서 작성 안내" in p and "엑셀로 정리" in p
     assert "- 연락처:" not in p and "- 주소:" not in p               # 연락처 칸은 묻지도 않는다
-    assert resume.paragraphs(db) == {"total": 5, "evidence": 1, "profile": 3, "other": 1, "pending": 0}
+    assert resume.paragraphs(db) == {"total": 5, "evidence": 2, "profile": 3, "other": 0, "pending": 0}
     it = resume.items(db)
     assert len(it["고등학교"]) == 1 and it["고등학교"][0]["계열"] == "인문계" and it["고등학교"][0]["_source"] == "auto"
     assert it["대학교"][0]["계열"] == "상경계열" and it["대학교"][0]["주야구분"] == "주간"

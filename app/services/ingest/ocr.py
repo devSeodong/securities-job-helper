@@ -60,6 +60,21 @@ def line_uncertain(text: str) -> bool:
     return ok / len(chars) < 0.85
 
 
+# 한글 사이에 영문·기호가 끼어 낱말이 깨진 조각(「접털시l무뎥02602」「카페에서•은행치|용•」). 「1위」「IBK」「2025년」은 아님
+_BROKEN_RE = re.compile(r"[가-힣][A-Za-z|•^`{}\\]+[가-힣0-9]|[가-힣][|•^`{}\\]|[|•^`{}\\][가-힣]|[가-힣][0-9]{4,}[^0-9\s년월일원명개회위차%,.)]")
+
+
+def garbled(text: str) -> bool:
+    """문단이 글자 인식에서 엉망으로 읽혔는가(배너·장식 글씨). 낱말 넷 중 하나 넘게 깨졌으면 그렇다고 본다."""
+    words = text.split()
+    if not words:
+        return False
+    if line_uncertain(text):
+        return True
+    broken = sum(1 for w in words if _BROKEN_RE.search(w))
+    return broken >= 2 and broken / len(words) > 0.25
+
+
 def lines_to_paragraphs(lines: list[OcrLine]) -> list[tuple[str, bool]]:
     """위에서 아래로 줄을 이어 문단으로 묶는다. 줄 간격이 크게 벌어지면 새 문단.
 
@@ -85,6 +100,116 @@ def lines_to_paragraphs(lines: list[OcrLine]) -> list[tuple[str, bool]]:
     return [(" ".join(t), u) for t, u in paras]
 
 
+# 빈 구간 다시 읽기 ------------------------------------------------------
+
+GAPS_VERSION = "gaps1"
+GAP_LINES = 0.8      # 줄 사이가 보통 줄 간격 + 줄 높이의 이만큼보다 벌어지면(줄이 빠졌을 수 있음) 다시 읽어 본다
+MAX_GAPS = 8         # 이미지 하나에 다시 읽는 구간은 많아야
+
+
+PAD = 24
+PREP_MAX = 2600      # 키운 조각이 이보다 크면 덜 키운다(Windows 글자 인식이 큰 그림은 줄여서 읽음)
+
+
+def _prep(img):
+    """색 바탕·형광펜·옅은 글씨도 글씨만 남게: 흑백 → 명암 늘림 → 키움 → 검은 글씨/흰 바탕 둘로 나눔 → 흰 테두리.
+    (다듬은 그림, 키운 배율)."""
+    from PIL import ImageOps
+    g = ImageOps.autocontrast(img.convert("L"), cutoff=1)
+    hist = g.histogram()
+    if sum(hist[:128]) > sum(hist[128:]):      # 어두운 바탕에 밝은 글씨면 뒤집는다
+        g = ImageOps.invert(g)
+    k = max(1.0, min(2.0, PREP_MAX / max(g.width, g.height)))
+    g = g.resize((round(g.width * k), round(g.height * k)))
+    hist = g.histogram()
+    total, acc, cut, best = sum(hist), 0, 128, -1.0
+    mean = sum(i * n for i, n in enumerate(hist)) / max(total, 1)
+    for t in range(1, 255):                    # 오츠 방식 문턱: 글씨(어두움)와 바탕(밝음)이 가장 잘 갈리는 밝기
+        acc += hist[t - 1]
+        if acc == 0 or acc == total:
+            continue
+        m0 = sum(i * hist[i] for i in range(t)) / acc
+        m1 = (mean * total - m0 * acc) / (total - acc)
+        var = acc * (total - acc) * (m0 - m1) ** 2
+        if var > best:
+            best, cut = var, t
+    g = g.point(lambda v: 255 if v >= cut else 0)
+    return ImageOps.expand(g, border=PAD, fill=255), k
+
+
+def _ink(img) -> float:
+    """다듬은(흑백 둘) 조각에서 검은 점의 몫. 빈 바탕이면 0 에 가깝다."""
+    hist = img.histogram()
+    return hist[0] / max(1, sum(hist))
+
+
+def _holes(got: list[OcrLine], width: int, height: int) -> list[tuple[tuple[int, int, int, int], OcrLine | None]]:
+    """다시 읽어 볼 구간: (자를 상자, 그 상자가 앞에 붙는 줄). 붙는 줄이 없으면 세로 구간.
+    ① 줄 사이가 보통 간격보다 크게 벌어진 곳 ② 줄이 글 칸 왼쪽 끝보다 한참 오른쪽에서 시작하는 곳(줄 앞부분만 못 읽음)."""
+    h = statistics.median(ln.h for ln in got)
+    left = statistics.median(ln.x for ln in got)
+    pairs = [(a.y + a.h, b.y) for a, b in zip(got, got[1:])]
+    usual = statistics.median(max(0.0, b - t) for t, b in pairs)
+    out = []
+    for t, b in pairs:
+        if b - t > usual + GAP_LINES * h:
+            y0, y1 = int(t + h * 0.2), int(b - h * 0.2)
+            if y1 - y0 >= h:
+                out.append(((0, max(0, y0), width, min(height, y1)), None))
+    for ln in got:
+        if ln.x - left > 3 * h:
+            box = (max(0, int(left - h)), max(0, int(ln.y - h * 0.3)), int(ln.x - h * 0.2), min(height, int(ln.y + ln.h * 1.3)))
+            out.append((box, ln))
+    return out
+
+
+def fill_gaps(engine: OcrEngine, data: bytes, lines: list[OcrLine]) -> list[OcrLine]:
+    """글자 인식이 줄이나 줄 앞부분을 통째로 건너뛰는 일이 있다(색 바탕·형광펜·굵은 강조 글씨).
+    읽은 줄 사이가 크게 벌어진 곳, 줄이 글 칸 왼쪽 끝보다 한참 뒤에서 시작하는 곳만 잘라, 그 조각에 글씨가 있으면
+    글씨만 남게 다듬어 다시 읽고 새로 읽힌 줄을 그 자리에 끼운다(줄 앞부분은 그 줄과 같은 높이로 붙임).
+    이미 읽은 줄은 건드리지 않는다. 이미지를 못 열거나 줄이 둘보다 적으면 그대로."""
+    got = sorted((ln for ln in lines if ln.text.strip() and ln.h > 0), key=lambda ln: ln.y)
+    if len(got) < 2:
+        return lines
+    try:
+        import io
+        from PIL import Image
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception:
+        return lines
+    h = statistics.median(ln.h for ln in got)
+    added: list[OcrLine] = []
+    tries = 0
+    for (x0, y0, x1, y1), anchor in _holes(got, img.width, img.height):
+        if x1 - x0 < h or y1 - y0 < h * 0.8:
+            continue
+        crop, k = _prep(img.crop((x0, y0, x1, y1)))
+        if _ink(crop) < 0.004:      # 빈 바탕(문단 사이·가운데 맞춘 제목 앞)은 다시 읽지 않는다
+            continue
+        tries += 1
+        if tries > MAX_GAPS:
+            break
+        buf = io.BytesIO()
+        crop.save(buf, format="PNG")
+        try:
+            new = engine.recognize(buf.getvalue())
+        except Exception:
+            continue
+        piece = []
+        for ln in sorted(new, key=lambda ln: (ln.y, ln.x)):
+            # 다듬은 조각(k 배 + 테두리) → 원래 이미지 자리로. 옆 줄이 잘려 걸친 조각·엉망인 줄은 버린다
+            back = OcrLine(text=ln.text.strip(), x=x0 + (ln.x - PAD) / k, y=y0 + (ln.y - PAD) / k,
+                           w=ln.w / k, h=ln.h / k, conf=ln.conf)
+            if back.text and back.h >= h * 0.6 and not line_uncertain(back.text):
+                piece.append(back)
+        if anchor is not None and piece:   # 줄 앞부분: 한 줄로 합쳐 그 줄과 같은 높이에(위→아래·왼→오 순서가 맞게)
+            piece = [OcrLine(text=" ".join(p.text for p in piece), x=piece[0].x, y=anchor.y,
+                             w=anchor.x - piece[0].x, h=anchor.h, conf=None)]
+        added += piece
+    return lines + added if added else lines
+
+
 # 캐시 ------------------------------------------------------------------
 
 class CachedOcr:
@@ -92,7 +217,7 @@ class CachedOcr:
 
     def __init__(self, engine: OcrEngine, conn: sqlite3.Connection):
         self.engine = engine
-        self.name = engine.name
+        self.name = f"{engine.name}+{GAPS_VERSION}"   # 빈 구간 다시 읽기 전 결과는 다시 읽는다
         self.conn = conn
 
     def recognize(self, data: bytes) -> list[OcrLine]:
@@ -102,7 +227,7 @@ class CachedOcr:
         ).fetchone()
         if row:
             return [OcrLine(**d) for d in json.loads(row[0])]
-        lines = self.engine.recognize(data)
+        lines = fill_gaps(self.engine, data, self.engine.recognize(data))
         self.conn.execute(
             "INSERT OR REPLACE INTO ocr_cache(sha256, engine, lines_json) VALUES (?, ?, ?)",
             (sha, self.name, json.dumps([asdict(ln) for ln in lines], ensure_ascii=False)),
@@ -172,10 +297,12 @@ class WindowsOcr:
         width, height = decoder.oriented_pixel_width, decoder.oriented_pixel_height
         transform = BitmapTransform()
         limit = self._Win.max_image_dimension
+        back = 1.0
         if max(width, height) > limit:
             scale = limit / max(width, height)
             transform.scaled_width = int(width * scale)
             transform.scaled_height = int(height * scale)
+            back = scale
         bitmap = await decoder.get_software_bitmap_transformed_async(
             BitmapPixelFormat.BGRA8,
             BitmapAlphaMode.PREMULTIPLIED,
@@ -194,7 +321,8 @@ class WindowsOcr:
                 y1 = max(r.y + r.height for r in rects)
             else:
                 x0 = y0 = x1 = y1 = 0.0
-            out.append(OcrLine(text=_join_korean(line.text), x=x0, y=y0, w=x1 - x0, h=y1 - y0))
+            # 줄여 읽었으면 원래 그림의 자리로 되돌린다(빈 구간을 원래 그림에서 잘라 다시 읽으려고)
+            out.append(OcrLine(text=_join_korean(line.text), x=x0 / back, y=y0 / back, w=(x1 - x0) / back, h=(y1 - y0) / back))
         return out
 
 
@@ -232,6 +360,12 @@ class MacVisionOcr:
         ok, err = handler.performRequests_error_([req], None)
         if not ok:
             raise OcrUnavailable("이 사진은 맥에서 열지 못했어요. JPG나 PNG로 저장해서 넣어 주세요.")
+        try:   # 그림 픽셀 자리로(빈 구간을 잘라 다시 읽으려고). 못 열면 0~1000
+            import io
+            from PIL import Image
+            W, H = Image.open(io.BytesIO(data)).size
+        except Exception:
+            W = H = 1000
         out: list[OcrLine] = []
         for obs in req.results() or []:
             cands = obs.topCandidates_(1)
@@ -239,10 +373,10 @@ class MacVisionOcr:
                 continue
             best = cands[0]
             box = obs.boundingBox()  # 0~1, 왼쪽 아래가 원점
-            h = box.size.height * 1000
-            y = (1 - box.origin.y - box.size.height) * 1000
-            out.append(OcrLine(text=_join_korean(str(best.string())), x=box.origin.x * 1000, y=y,
-                               w=box.size.width * 1000, h=h, conf=float(best.confidence())))
+            h = box.size.height * H
+            y = (1 - box.origin.y - box.size.height) * H
+            out.append(OcrLine(text=_join_korean(str(best.string())), x=box.origin.x * W, y=y,
+                               w=box.size.width * W, h=h, conf=float(best.confidence())))
         return out
 
 

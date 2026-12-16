@@ -19,7 +19,7 @@ from app.services.postings import essays
 
 PLAN_VERSION = "essay-plan-v5"   # v5: 문항마다 꼭 보여 줄 것(focus), v4: 회사 분석이 꼭 필요한 문항(swot), v3: 이미 답에 쓴 경험은 고정, 같은 일을 다룬 카드도 한 문항에만
 MAX_CURRENT = 3000   # 지금 글은 이 길이까지만 보낸다
-DRAFT_VERSION = "essay-draft-v10"   # v10: 기업 분석(R), v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
+DRAFT_VERSION = "essay-draft-v11"   # v11: 합격 수기 구성(참고만, 베끼지 않음), v10: 기업 분석(R), v9: 체크를 푼 경험은 지금 글에서 뺀다, v8: 지원자 피드백, v7: 지금 글이 있으면 그 글을 바탕으로, v6: 쓸 경험은 모두 글에(빠지면 한 번 더), v5: 회사 분석(SWOT) 몇 줄, v2: 마크다운 금지, v3: 소제목·문단·지원자 규칙 우선, v4: 답 한 줄 먼저·경험 1~2개 깊게·나열 금지
 CARD_CHARS = 600
 CARD_FIELDS = ("period", "situation", "role", "action", "result", "metrics", "extra")
 FIELD_LABEL = {"period": "기간", "situation": "상황", "role": "역할", "action": "한 일", "result": "결과",
@@ -47,6 +47,13 @@ def _swot(conn, p, q) -> list[str]:
     """켠 문항이면 회사 분석(SWOT, C)과 기업 분석(R)."""
     from app.services.company import report, swot
     return swot.essay_lines(conn, p["company"], q) + report.essay_lines(conn, p["company"], q)
+
+
+def _stories(conn, p, q) -> list[str]:
+    """켠 문항이면 닮은 합격 수기 문항의 구성·강조점(근거 아님)."""
+    from app.services import storyref
+    lines = storyref.prompt_lines(conn, p["company"], q)
+    return [*lines, ""] if lines else []
 
 
 def _posting_block(p, card: dict) -> str:
@@ -264,6 +271,7 @@ def _draft_prompt(conn, p, card, q, exp_ids: list[int], notes: list[dict], misse
     from app.services.postings import rules
     return "\n".join([
         DRAFT_INSTRUCTIONS, *rules.writer_block(rules.get_rules(conn, p["id"])), "", "공고 (P):", _posting_block(p, card), *_swot(conn, p, q), "",
+        *_stories(conn, p, q),
         f"문항: {q['text']}", f"글자 수: {lim}", "", "쓸 경험:", *(exp_lines or ["(없음)"]), "",
         "동생 답:", *(note_lines or ["(없음)"]),
         *(["", "지금 글 (T, 이 글을 바탕으로 고쳐 써):", current[:MAX_CURRENT]] if current else []),
@@ -315,6 +323,13 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
             pl = plan_for(conn, qid) or {"experience_ids": [], "reason": ""}
         tk = taken(conn, pid, qid)
         exp_ids = [i for i in pl["experience_ids"] if i not in tk]
+    from app.services import storyref
+    if q["use_stories"] != 0 and p["company"]:   # 끄지 않았으면 아직 안 읽은 같은 회사 수기부터 정리(수기마다 AI 1번, 한 번만)
+        for sid in storyref.unparsed(conn, p["company"])[:3]:
+            try:
+                storyref.parse(conn, sid, provider)
+            except LLMError:
+                break
     notes = _notes(conn, qid)
     vs = essays.versions(conn, qid)
     current = (vs[0]["text"] or "").strip() if vs else ""      # 다시 쓰기는 지금 글을 바탕으로
@@ -379,6 +394,8 @@ def write_draft(conn: sqlite3.Connection, pid: int, qid: int, provider=None, exp
         if s.get("br") and paras[-1]:
             paras.append([])
         paras[-1].append(text)
+    for n in storyref.copied(conn, [x["text"] for x in sentences]):   # 수기 문장을 옮긴 것은 앱이 짚는다
+        sentences[n]["flags"].append("합격 수기와 비슷함")
     body = "\n\n".join(" ".join(pa) for pa in paras if pa).strip()
     title = " ".join(essays.plain(str(data.get("title") or "")).split())
     if body and title:

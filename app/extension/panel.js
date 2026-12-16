@@ -766,12 +766,16 @@ async function story() {
           // 카페·블로그 본문 칸이 있으면 그것만(메뉴·댓글 빼고), 없으면 화면 전체
           const pick = document.querySelector(".se-main-container, .article_viewer, .ContentRenderer, #postViewArea, .post-view, #tbody, article");
           const root = pick || document.body;
-          const imgs = [...(root ? root.querySelectorAll("img") : [])].filter((i) => i.naturalWidth >= 400 && i.naturalHeight >= 150)
-            .map((i) => i.currentSrc || i.src);
+          const big = [...(root ? root.querySelectorAll("img") : [])].filter((i) => i.naturalWidth >= 400 && i.naturalHeight >= 150);
+          const imgs = big.map((i) => i.currentSrc || i.src);
+          // 이미지 자리에 잠깐 ⟦IMG:k⟧ 표시를 넣고 글을 읽은 뒤 바로 뺀다(앱이 그 자리에 이미지 글자를 넣게)
+          const marks = big.map((el, k) => { const t = document.createTextNode(`\n⟦IMG:${k}⟧\n`); el.parentNode.insertBefore(t, el); return t; });
+          let text = "";
+          try { text = root ? root.innerText : ""; } finally { for (const t of marks) t.remove(); }
           const att = [...document.querySelectorAll("a[href]")].filter((a) => /^https?:/.test(a.href)
             && (RE.test(a.href) || WORD.test((a.textContent || "") + " " + a.className + " " + a.href)))
             .map((a) => ({ url: a.href, name: (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80) || decodeURIComponent(a.href.split("/").pop().split("?")[0]) }));
-          return { title: document.title || "", text: root ? root.innerText : "", picked: !!pick, imgs, att };
+          return { title: document.title || "", text, picked: !!pick, imgs, att };
         },
         args: [ATT_RE.source, ATT_WORD.source] });
     } catch (e) { res = null; }
@@ -783,16 +787,18 @@ async function story() {
       const j = await api("/ext/story", { append: true, files: [{ name, data }] });
       return done(out, j);
     }
-    let title = "", text = "", images = [], att = [], best = -1;
+    let title = "", text = "", images = [], att = [], best = -1, bestImgs = [];
     for (const fr of res) {
       const r = fr.result;
       if (!r) continue;
       if (fr.frameId === 0) title = r.title;
       const score = (r.picked ? 1e6 : 0) + (r.text || "").length;   // 본문 칸을 찾은 프레임 > 글이 가장 긴 프레임
-      if (score > best) { best = score; text = (r.text || "").trim(); if (r.picked && r.title) title = title || r.title; }
+      if (score > best) { best = score; text = (r.text || "").trim(); bestImgs = r.imgs || []; if (r.picked && r.title) title = title || r.title; }
       for (const u of r.imgs || []) if (!images.includes(u)) images.push(u);
       for (const a of r.att || []) if (!att.some((x) => x.url === a.url)) att.push({ ...a, frameId: fr.frameId });
     }
+    // 그 프레임의 이미지 번호 → 보내는 이미지 목록 번호(못 보내는 이미지 자리는 지움)
+    text = text.replace(/⟦IMG:(\d+)⟧/g, (m, k) => { const g = images.indexOf(bestImgs[+k]); return g >= 0 && g < 12 ? `⟦IMG:${g}⟧` : ""; });
     const files = [];
     let failed = 0;
     for (const a of att.slice(0, MAX_ATT)) {

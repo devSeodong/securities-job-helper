@@ -252,18 +252,24 @@ async def essays(request: Request):
 TRANSPORT = None   # 테스트에서 가짜 이미지 서버를 꽂는다
 
 
-def _ocr_page_images(conn, url: str, images: list) -> list[str]:
-    """보고 있는 화면의 큰 이미지(공고 본문이 이미지인 채용 사이트가 많다)를 글자 인식."""
+def _ocr_page_images(conn, url: str, images: list, each: bool = False) -> list:
+    """보고 있는 화면의 큰 이미지(공고 본문이 이미지인 채용 사이트가 많다)를 글자 인식.
+    each 면 이미지마다 문단 목록(보낸 순서 그대로, 글 속 이미지 자리에 넣으려고)."""
     import httpx
     from app.routes.postings import _ocr
     from app.services.postings import fetch as fetch_mod
-    urls = [str(u) for u in images or [] if str(u).startswith(("http://", "https://"))]
-    ocr = _ocr(conn) if urls else None
+    if each:
+        urls = [str(u) if str(u).startswith(("http://", "https://")) else "" for u in images or []]
+    else:
+        urls = list(dict.fromkeys(str(u) for u in images or [] if str(u).startswith(("http://", "https://"))))
+    ocr = _ocr(conn) if any(urls) else None
     if not ocr:
-        return []
+        return [[] for _ in urls] if each else []
     with httpx.Client(timeout=20, follow_redirects=True, transport=TRANSPORT,
                       headers={"User-Agent": fetch_mod.UA, "Referer": url}) as c:
-        return fetch_mod.ocr_images(c, list(dict.fromkeys(urls)), ocr)
+        if each:
+            return [ps for ps in fetch_mod.ocr_each(c, urls, ocr)]
+        return fetch_mod.ocr_images(c, urls, ocr)
 
 
 def _norm(s: str) -> str:
@@ -435,6 +441,14 @@ async def skeleton(request: Request):
             "msg": f"화면 구조 {len(names)}개를 저장했어요. 칸 값과 내 정보는 빼고, 데이터 폴더 outputs/화면구조 에 두었어요."}
 
 
+def _parse_later(request: Request, sid: int) -> None:
+    """저장한 수기의 자소서 문항·구성을 뒤에서 한 번 정리해 둔다(AI 1번, 본문이 그대로면 안 부름)."""
+    from app.services import jobs, storyref
+    jobs.start(f"story:{sid}", "AI가 합격 수기의 자소서 문항을 정리하고 있어요", request.app.state.paths.db_path,
+               lambda c: f"합격 수기에서 자소서 문항 {len(storyref.parse(c, sid)['items'])}개를 찾았어요.",
+               hint="보통 20~40초", short="수기 정리 중")
+
+
 @router.post("/story")
 async def story(request: Request):
     """F-30 보고 있는 합격 수기 글 한 건 저장. 카페를 앱이 돌아다니지 않고, 동생이 연 글을 동생이 누를 때만.
@@ -462,17 +476,20 @@ async def story(request: Request):
         except KeyError:
             return JSONResponse({"ok": False, "msg": "그 수기를 찾지 못했어요."}, status_code=400)
         conn.commit()
+        if added:
+            _parse_later(request, sid)
         title = stories.get(conn, sid)["title"]
         msg = (f"「{title[:30]}」 수기에 첨부를 붙였어요." if added else
                "첨부는 저장했지만 글자를 읽지 못했어요." if unread else "이미 붙인 첨부예요.")
         return {"ok": True, "sid": sid, "msg": msg, "open": f"/stories/{sid}"}
     if not url.startswith(("http://", "https://")):
         return JSONResponse({"ok": False, "msg": "수기 글이 열린 탭에서 눌러 주세요."}, status_code=400)
-    parts = await run_in_threadpool(_ocr_page_images, conn, url, body.get("images") or [])
+    parts = await run_in_threadpool(_ocr_page_images, conn, url, body.get("images") or [], True)
     try:
         sid, msg = await run_in_threadpool(stories.save, conn, data_dir, url, title, text, parts, files, _ocr(conn))
     except ValueError as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=400)
+    _parse_later(request, sid)
     if body.get("failed"):
         msg += f" 받지 못한 첨부 {int(body['failed'])}개는 첨부를 크롬에서 열고(PDF 탭) 이 버튼을 한 번 더 누르면 붙여요."
     return {"ok": True, "sid": sid, "msg": msg, "open": f"/stories/{sid}"}

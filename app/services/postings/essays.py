@@ -154,7 +154,9 @@ def editor(conn: sqlite3.Connection, pid: int, qid: int) -> dict:
     report_view = {"company": p["company"] or "", "sid": sw["id"] if sw else None, "has": bool(rd), "on": report_mod.wanted(q),
                    "auto": q.get("use_report") is None, "d": rd}
     from app.services.postings.draft import open_feedback
-    return {"posting": dict(p), "q": q, "keywords": keywords, "swot": swot_view, "report": report_view, "feedback": open_feedback(conn, qid), "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
+    from app.services import storyref
+    return {"posting": dict(p), "q": q, "keywords": keywords, "swot": swot_view, "report": report_view,
+            "stories": storyref.view(conn, p["company"], q), "feedback": open_feedback(conn, qid), "current": current, "versions": vs, "last_draft": last_draft, "plan": plan,
             "focus": json.loads(q.get("focus_json") or "null"),
             "gaps": gaps, "gaps_done": gaps_done, "gap_status": gap_status(conn, qid),
             "experiences": exps, "counts": counts(current["text"] if current else ""), "others": others,
