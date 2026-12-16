@@ -50,17 +50,33 @@ def refresh_statuses(conn: sqlite3.Connection) -> None:
 GLUE_KEYS = {"school": 5, "high_school": 6, "major": 4, "email": 8}
 
 
+def _junk(prefix: str) -> bool:
+    """값 앞에 더 붙은 글자가 칸 이름·지역 이름 찌꺼기인가(「교」「학교명」「졸업」「서울」). 「성신」 같은 이름 조각은 아니다."""
+    from app.services.profile.extract import LABEL_WORDS, REGIONS, _PREFIX_RE
+    while prefix:
+        if any(w.endswith(prefix) for w in LABEL_WORDS + REGIONS):   # 앞 칸 이름의 끝 글자(「학교」의 「교」)
+            return True
+        m = _PREFIX_RE.match(prefix)
+        if not m:
+            return False
+        prefix = prefix[m.end():]
+    return True
+
+
 def _merge_glued(conn: sqlite3.Connection) -> None:
-    """「교성신여자대학교」처럼 앞에 글자가 붙은 값이 다른 파일의 「성신여자대학교」로 끝나면 짧은 쪽으로 합친다."""
+    """한 값이 다른 값 끝과 같으면 하나로 합친다. 더 붙은 앞 글자가 칸 이름 찌꺼기면 짧은 쪽으로
+    (「교성신여자대학교」 → 「성신여자대학교」), 이름 조각이면 긴 쪽으로(「성신 여자대학교」를 띄어 읽어 생긴
+    「여자대학교」 → 「성신여자대학교」)."""
     for key, least in GLUE_KEYS.items():
         values = {r[0] for r in conn.execute(
             "SELECT DISTINCT value FROM profile_fields WHERE key = ? AND confirmed_value IS NULL", (key,))}
-        for v in values:
-            best = min((o for o in values if o != v and v.endswith(o) and len(o) >= least),
-                       key=len, default=None)
-            if best:
+        for v in sorted(values, key=len, reverse=True):
+            for o in sorted((o for o in values if o != v and v.endswith(o) and len(o) >= least), key=len):
+                # 메일 앞에 붙은 낱말(「Portfolio」)은 늘 찌꺼기
+                old, new = (v, o) if key == "email" or _junk(v[: len(v) - len(o)]) else (o, v)
                 conn.execute("UPDATE profile_fields SET value = ? WHERE key = ? AND value = ? AND confirmed_value IS NULL",
-                             (best, key, v))
+                             (new, key, old))
+                break
 
 
 def confirm(conn: sqlite3.Connection, field_id: int) -> None:
