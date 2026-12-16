@@ -76,19 +76,57 @@ def guess_company(conn, title: str, body: str) -> str:
     return cnt.most_common(1)[0][0] if cnt else ""
 
 
+# 본문 안 이미지 글자 덩어리. 확장이 이미지 자리에 ⟦IMG:k⟧ 를 남기면 그 자리에 넣는다
+IMG_MARK = re.compile(r"⟦IMG:(\d+)⟧")
+IMG_OPEN, IMG_CLOSE = "[이미지 글자]", "[/이미지 글자]"
+OLD_IMG = "[글 속 이미지 글자]"   # 예전 저장 모양: 본문 맨 뒤 한 덩어리
+_INVISIBLE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def tidy(text: str) -> str:
+    """보이지 않는 글자·줄 끝 공백을 지우고, 빈 줄이 여럿 이어지면 하나로(카페 편집기는 줄마다 빈 문단을 둔다)."""
+    text = _INVISIBLE.sub("", (text or "").replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n"))
+    text = "\n".join(ln.rstrip() for ln in text.split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _img_block(paras: list[str]) -> str:
+    """이미지 하나의 글자 덩어리. 엉망으로 읽힌 문단(배너 장식 글씨 등)은 뺀다."""
+    from app.services.ingest.ocr import garbled
+    paras = [p.strip() for p in paras if p and p.strip() and not garbled(p)]
+    return f"{IMG_OPEN}\n" + "\n\n".join(paras) + f"\n{IMG_CLOSE}" if paras else ""
+
+
+def _with_images(text: str, image_texts: list) -> tuple[str, bool]:
+    """⟦IMG:k⟧ 자리에 그 이미지 글자를 넣고, 자리를 모르는 이미지 글자는 맨 뒤에. (본문, 이미지 글자가 들어갔는지)"""
+    imgs = [[x] if isinstance(x, str) else list(x or []) for x in image_texts or []]
+    blocks = [_img_block(ps) for ps in imgs]
+    used: set[int] = set()
+
+    def put(m: re.Match) -> str:
+        k = int(m.group(1))
+        if k >= len(blocks) or k in used or not blocks[k]:
+            return ""
+        used.add(k)
+        return f"\n\n{blocks[k]}\n\n"
+
+    body = IMG_MARK.sub(put, text or "")
+    rest = [b for k, b in enumerate(blocks) if b and k not in used]
+    body = tidy("\n\n".join([body, *rest]))
+    return body, bool(used or rest)
+
+
 def save(conn: sqlite3.Connection, data_dir: Path, url: str, title: str, text: str,
-         image_texts: list[str] | None = None, files: list[tuple[str, bytes]] | None = None, ocr=None) -> tuple[int, str]:
-    """(id, 알림 글). 같은 주소면 그 수기에 더한다."""
+         image_texts: list | None = None, files: list[tuple[str, bytes]] | None = None, ocr=None) -> tuple[int, str]:
+    """(id, 알림 글). 같은 주소면 그 수기에 더한다. image_texts 는 이미지마다 문단 목록(⟦IMG:k⟧ 의 k 번째)."""
     title = re.sub(r"\s*[:|\-]\s*네이버\s*카페\s*$", "", (title or "").strip())[:200]
-    text = (text or "").strip()
-    parts = [p for p in (image_texts or []) if p.strip()]
     row = conn.execute("SELECT * FROM success_stories WHERE url = ?", (url,)).fetchone()
-    body = text + ("\n\n[글 속 이미지 글자]\n" + "\n\n".join(parts) if parts else "")
+    body, has_img = _with_images(text, image_texts or [])
     if row is None:
         if len(body) < 30 and not files:
             raise ValueError("읽을 글이 거의 없어요. 수기 글이 열린 화면에서 눌러 주세요.")
         sid = conn.execute("INSERT INTO success_stories(url, title, body, ocr_used, updated_at) VALUES (?, ?, ?, ?, ?)",
-                           (url, title, body, int(bool(parts)), _now())).lastrowid
+                           (url, title, body, int(has_img), _now())).lastrowid
         msg = "합격 수기를 저장했어요."
     else:
         sid = row["id"]
@@ -134,13 +172,74 @@ def add_files(conn, data_dir: Path, sid: int, files: list[tuple[str, bytes]], oc
         txt = read_file(name, data, ocr)
         have.append({"name": path.name, "orig": name, "size": len(data), "chars": len(txt)})
         if txt:
-            body += f"\n\n[첨부: {path.name}]\n{txt}"
+            body += f"\n\n[첨부: {path.name}]\n{tidy(txt)}"
             added += 1
         else:
             unread += 1
     conn.execute("UPDATE success_stories SET body = ?, files_json = ?, updated_at = ? WHERE id = ?",
                  (body, json.dumps(have, ensure_ascii=False), _now(), sid))
     return added, unread
+
+
+_SPLIT = re.compile(r"^(\[이미지 글자\]|\[/이미지 글자\]|\[글 속 이미지 글자\]|\[첨부: [^\]\n]*\])$", re.M)
+
+
+def _parts(body: str) -> list[dict]:
+    """본문을 글·이미지 글자·첨부 덩어리로 나눈다(예전 모양 「[글 속 이미지 글자]」는 첨부 전까지가 이미지 글자)."""
+    out: list[dict] = []
+    kind, title, pos = "text", "", 0
+    for m in _SPLIT.finditer(body or ""):
+        out.append({"kind": kind, "title": title, "text": body[pos:m.start()]})
+        tag, pos = m.group(1), m.end()
+        if tag == IMG_CLOSE:
+            kind, title = "text", ""
+        elif tag in (IMG_OPEN, OLD_IMG):
+            kind, title = "image", ""
+        else:
+            kind, title = "file", tag[len("[첨부: "):-1]
+    out.append({"kind": kind, "title": title, "text": (body or "")[pos:]})
+    return out
+
+
+def _paras(text: str) -> list[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def _key(p: str) -> str:
+    return re.sub(r"\s+", "", p)
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+    return (urlsplit(url or "").hostname or "").removeprefix("www.").removeprefix("m.")
+
+
+def banners(conn, sid: int, url: str) -> set[str]:
+    """같은 사이트의 다른 수기 이미지 글자에도 똑같이 나온 문단(카페 배너). 띄어쓰기는 무시하고 견준다."""
+    host, mine, seen = _host(url), set(), set()
+    if not host:
+        return set()
+    for r in conn.execute("SELECT id, url, body FROM success_stories"):
+        if _host(r["url"]) != host:
+            continue
+        keys = {_key(p) for part in _parts(r["body"]) if part["kind"] == "image" for p in _paras(part["text"])}
+        (mine if r["id"] == sid else seen).update(keys)
+    return mine & seen
+
+
+def sections(conn, story: dict) -> list[dict]:
+    """화면에 그릴 덩어리. 빈 줄을 정리하고, 이미지 글자에선 엉망으로 읽힌 문단·다른 수기에도 나온 배너 문단을 뺀다."""
+    from app.services.ingest.ocr import garbled
+    skip = banners(conn, story["id"], story.get("url") or "")
+    out = []
+    for part in _parts(story.get("body") or ""):
+        if part["kind"] == "image":
+            text = "\n\n".join(p for p in _paras(part["text"]) if _key(p) not in skip and not garbled(p))
+        else:
+            text = tidy(part["text"])
+        if text or part["kind"] == "file":
+            out.append({**part, "text": text})
+    return out
 
 
 def all_stories(conn, company: str | None = None) -> list[dict]:

@@ -200,3 +200,74 @@ def test_windows_ocr_reads_english_text():
     text = " ".join(ln.text for ln in lines)
     assert "HELLO" in text and "2026" in text
     assert lines[0].h > 0
+
+
+def test_fill_gaps_rereads_skipped_lines():
+    """글자 인식이 형광펜 줄을 통째로 건너뛰면, 크게 벌어진 구간만 다듬어 다시 읽어 그 자리에 끼운다."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (400, 300), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 120, 400, 160), fill=(255, 235, 80))   # 노란 형광펜 바탕
+    draw.rectangle((20, 132, 300, 148), fill=(30, 30, 30))      # 그 위 글씨(자리만)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    full = buf.getvalue()
+    seen = []
+
+    class Skipper:
+        name = "skip"
+
+        def recognize(self, data):
+            im = Image.open(io.BytesIO(data))
+            seen.append(im)
+            if im.size == (400, 300):
+                return [OcrLine("첫째 줄입니다", 10, 10, 200, 20), OcrLine("둘째 줄입니다", 10, 40, 200, 20),
+                        OcrLine("넷째 줄입니다", 10, 250, 200, 20)]
+            # 잘린 조각: 2배 + 테두리 24 의 자리로 한 줄
+            return [OcrLine("형광펜 줄입니다", 24 + 20, 24 + 2 * (130 - 64), 400, 40)]
+
+    lines = ocr.fill_gaps(Skipper(), full, Skipper().recognize(full))
+    assert [p for p, _ in lines_to_paragraphs(lines)][0].startswith("첫째 줄입니다 둘째 줄입니다")
+    texts = [ln.text for ln in sorted(lines, key=lambda ln: ln.y)]
+    assert texts == ["첫째 줄입니다", "둘째 줄입니다", "형광펜 줄입니다", "넷째 줄입니다"]
+    crop = seen[-1]
+    assert set(crop.convert("L").getdata()) <= {0, 255}          # 흑백 둘로 나눔: 노란 바탕은 흰색
+    # 줄이 고르게 붙어 있으면 다시 읽지 않는다
+    calls = len(seen)
+    ocr.fill_gaps(Skipper(), full, [OcrLine("가", 0, 10, 50, 20), OcrLine("나", 0, 40, 50, 20), OcrLine("다", 0, 70, 50, 20)])
+    assert len(seen) == calls
+
+
+def test_garbled():
+    assert ocr.garbled("네이버 카페여* 근융시 수 피 접털시l무뎥02602,0? |준1/ 네이늬 카페에서•은행치|용• 시 1 위팉0%-rJ2.田 기준) /나이버기긔|에세전신세무회계| <i|페랭한수으구")
+    assert not ocr.garbled("2025년 상반기 KB국민은행 IT직무 합격, 토익 900점, SQLD/ADsP 취득 (2024.03)")
+    assert not ocr.garbled("지원동기는 <디지털 금융> 확대 때문이었습니다. 디지털•AI 전환의 현장 정착")
+
+
+def test_fill_gaps_reads_skipped_line_start():
+    """줄 앞부분(강조 글씨)만 못 읽어 줄이 글 칸 한참 뒤에서 시작하면, 앞부분만 다시 읽어 그 줄 앞에 붙인다.
+    글씨 없는 빈 구간(문단 사이·가운데 맞춘 제목 앞)은 다시 읽지 않는다."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (800, 200), "white")
+    ImageDraw.Draw(img).rectangle((30, 82, 380, 98), fill=(0, 110, 60))   # 못 읽은 앞부분 글씨 자리
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    seen = []
+
+    class Reader:
+        name = "r"
+
+        def recognize(self, data):
+            im = Image.open(io.BytesIO(data))
+            seen.append(im.size)
+            return [OcrLine("대학 시절 복잡한 절차가", 24 + 10, 24 + 20, 500, 34)]
+
+    first = [OcrLine("앞 문단 줄입니다", 20, 10, 500, 18), OcrLine("앞 문단 둘째 줄", 20, 40, 300, 18),
+             OcrLine("높은 장벽이 될 수 있음을", 400, 80, 300, 18), OcrLine("절차를 단순화했습니다", 20, 110, 300, 18),
+             OcrLine("가운데 제목", 300, 170, 200, 18)]
+    out = ocr.fill_gaps(Reader(), buf.getvalue(), first)
+    assert len(seen) == 1                                       # 가운데 제목 앞·문단 사이는 빈 바탕이라 안 읽음
+    paras = [p for p, _ in lines_to_paragraphs(out)]
+    assert "앞 문단 둘째 줄 대학 시절 복잡한 절차가 높은 장벽이 될 수 있음을 절차를 단순화했습니다" in " ".join(paras)
