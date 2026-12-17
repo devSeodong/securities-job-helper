@@ -549,8 +549,8 @@ def test_slow_answer_at_smallest_batch_stops_without_blaming_connection(client, 
     assert "중간에 멈췄어요" in page and "AI 연결이 필요해요" not in page
 
 
-def test_parallel_twins_merge_by_project_name(db):
-    """동시에 보낸 묶음이 같은 프로젝트를 따로 만든 경험은 첫 낱말(프로젝트 이름)로 합친다. 같은 회사의 여러 일은 그대로."""
+def test_shared_project_word_is_not_identity(db):
+    """첫 낱말만 같은 프로젝트와 수상은 별개로 보존한다."""
     from app.services.ledger.update import LedgerSummary, _merge_twins
     for t, p in (("가나땃쥐 AI 게임", "2026-04 ~ 2026-05"), ("가나땃쥐 프로젝트 우수상 (2등)", "2026-05"),
                  ("다라구청 통계 고도화", "2026-07 ~ 2026-10"), ("다라구청 개인정보 파기", "2026-10 ~"),
@@ -558,6 +558,6 @@ def test_parallel_twins_merge_by_project_name(db):
         db.execute("INSERT INTO experiences(title, period, status) VALUES (?, ?, 'ok')", (t, p))
     _merge_twins(db, LedgerSummary())
     left = {r[0] for r in db.execute("SELECT title FROM experiences")}
-    assert "가나땃쥐 프로젝트 우수상 (2등)" not in left and "가나땃쥐 AI 게임" in left
+    assert "가나땃쥐 프로젝트 우수상 (2등)" in left and "가나땃쥐 AI 게임" in left
     assert {"다라구청 통계 고도화", "다라구청 개인정보 파기", "다라구청 제안서 작성"} <= left   # 셋이면 안 합침
     assert {"마바 앱", "마바 서비스"} <= left                                                  # 기간이 안 겹치면 안 합침

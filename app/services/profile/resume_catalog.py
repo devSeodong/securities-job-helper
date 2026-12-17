@@ -350,11 +350,12 @@ NCS 평가: 평가명·시행기관·응시일·평가영역·점수
 
 # 서로 다른 사이트가 같은 칸을 다르게 부르는 이름(표준 칸 → 다른 이름들). 칸 짝 맞추기에 쓴다
 SYNONYMS: dict[str, tuple[str, ...]] = {
-    "회사명": ("근무처", "직장명", "기업명", "회사", "직장", "근무회사", "소속회사"),
-    "부서": ("근무부서", "소속부서", "부서명"),
+    "회사명": ("근무처", "직장명", "기업명", "회사", "직장", "근무회사", "소속회사", "재직기관명"),
+    "부서": ("근무부서", "소속부서", "부서명", "소속조직"),
     "직급": ("최종직급", "직위"),
     "직책": ("보직",),
-    "담당업무": ("업무내용", "주요업무", "담당직무", "업무", "직무내용"),
+    "담당업무": ("업무내용", "주요업무", "담당직무", "업무", "직무내용", "수행업무", "주요수행업무", "직무수행내역"),
+    "직무": ("수행직무", "담당직무명"),
     "고용형태": ("근무형태", "고용구분", "경력구분"),
     "입사일": ("입사년월", "입사", "근무시작일", "시작일"),
     "퇴사일": ("퇴사년월", "퇴사", "근무종료일", "종료일"),
@@ -464,20 +465,30 @@ def ai_groups() -> list[str]:
     return [g for g, how in GROUPS if how == "ai"]
 
 
+def exact_column(section: str, label: str) -> str | None:
+    """묶음 안에서 표준 칸 또는 등록된 동의어로만 해석한다."""
+    cols = SECTIONS[section].cols
+    n = norm(label)
+    if not n:
+        return None
+    alias = ALIAS.get(section, {}).get(n)
+    if alias in cols:
+        return alias
+    for col in cols:
+        if norm(col) == n:
+            return col
+    hits = [col for col in cols if any(norm(s) == n for s in SYNONYMS.get(col, ()))]
+    return hits[0] if len(hits) == 1 else None
+
+
 def col_for(section: str, label: str) -> str | None:
     """이름표 → 그 묶음의 칸. 똑같은 이름 → 다른 이름(SYNONYMS) → 한쪽이 다른 쪽을 품음 순."""
     cols = SECTIONS[section].cols
     n = norm(label)
     if not n:
         return None
-    if (c := ALIAS.get(section, {}).get(n)) and c in cols:   # 지원서에서 같은 뜻으로 맞춰 둔 이름표
-        return c
-    for c in cols:
-        if norm(c) == n:
-            return c
-    for c in cols:
-        if any(norm(s) == n for s in SYNONYMS.get(c, ())):
-            return c
+    if match := exact_column(section, label):
+        return match
     best = None
     for c in cols:
         nc = norm(c)

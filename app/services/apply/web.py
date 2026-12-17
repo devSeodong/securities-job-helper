@@ -113,9 +113,12 @@ def fields_from(raw: list[dict]) -> list[WebField]:
     for f in out:
         _classify(f)
         # 이력서 묶음 안의 짧은 이름표 긴 글 칸(교육내용·활동내용·본인역할)은 자소서 문항이 아니라 장부 칸이다
-        if f.kind == "essay" and not QUESTION_RE.search(f.label) and len(f.label) < 15 \
-                and (resume.key_by_name(f.name or "") or resume.key_by_label(f.label, f.section)):
-            f.kind = "text"
+        if f.kind == "essay":
+            short = len(f.label) < 15 and not QUESTION_RE.search(f.label)
+            if resume.question_column(f.label, f.section) or (short and (
+                resume.key_by_name(f.name or "") or resume.key_by_label(f.label, f.section)
+            )):
+                f.kind = "text"
     _rows(out)
     return out
 
@@ -343,13 +346,10 @@ def _have(res_items, secs) -> str:
     return "·".join(f"{s} {len(resume.rows_of(res_items, s))}개" for s in secs)
 
 
-def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True,
-         fmap=None, entry: dict | None = None) -> list[dict]:
-    """칸마다 값과 상태. fmap: AI 화면 지도(formmap.FormMap)가 있으면 그게 먼저, 규칙은 지도가 모르는 칸에만.
-    entry: 줄 적기 덩어리 한 줄({"sec", "n"}): 구분을 고른 뒤 나온 칸을 장부 그 묶음 n 번째 줄에 맞춘다."""
+def resolve_keys(conn, pid, fields, provider, use_ai, fmap, entry) -> dict[str, str]:
+    """화면 구조와 질문을 장부 키에 연결한다. 지원자 값은 이 단계에서 읽지 않는다."""
     from app.services.profile import resume
-    from app.services.postings import rules
-    marks = rules.marks_of(conn, pid)   # 자소서 규칙의 「가운뎃점(·) 쓰지 않기」 같은 기호는 이력서 값에서도 뺀다
+
     ff = _form_fields(fields)
     # 1) 칸 name 이 뜻을 담고 있으면(highschool.entranceDate …) 그걸로
     known = {f.sjh: k for f in fields if f.kind != "skip" and (k := _name_hint(f))}
@@ -399,7 +399,9 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
     for f in fields:
         if f.kind in ("skip", "essay"):
             continue
-        k = (f.section, norm_label(f.label))
+        # 같은 뜻의 질문은 표현이 달라도 같은 열의 다음 줄이다.
+        hit = resume.question_column(f.label, f.section)
+        k = (f.section, hit[1] if hit else norm_label(f.label))
         # 연·월·일로 나뉜 목록(「입학 연도 [2015년][2월]」)은 한 날짜라서 같은 줄로 센다
         if not (k == last and date_part(f.options) in ("M", "D")):
             seen[k] = seen.get(k, 0) + 1
@@ -418,6 +420,17 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             known[a.sjh] = "gpa.score"
             if known.get(b.sjh) in (None, "gpa"):
                 known[b.sjh] = "gpa.max"
+    return known
+
+
+def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=None, use_ai: bool = True,
+         fmap=None, entry: dict | None = None) -> list[dict]:
+    """칸마다 값과 상태. fmap: AI 화면 지도(formmap.FormMap)가 있으면 그게 먼저, 규칙은 지도가 모르는 칸에만.
+    entry: 줄 적기 덩어리 한 줄({"sec", "n"}): 구분을 고른 뒤 나온 칸을 장부 그 묶음 n 번째 줄에 맞춘다."""
+    from app.services.profile import resume
+    from app.services.postings import rules
+    marks = rules.marks_of(conn, pid)   # 자소서 규칙의 「가운뎃점(·) 쓰지 않기」 같은 기호는 이력서 값에서도 뺀다
+    known = resolve_keys(conn, pid, fields, provider, use_ai, fmap, entry)
     prof = mapping._profile(conn)
     if any(k.startswith("r.") for k in known.values()):
         resume.refresh_auto(conn)
@@ -487,7 +500,7 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
         v = key_value(conn, key, res_items, prof)
         mine = None if norm_label(f.label) in shared else answers.get(norm_label(f.label))
         if key:
-            row.update(key=key, key_label=labels.get(key, key))
+            row.update(key=key, key_label=labels.get(key, key), target=resume.edit_target(res_items, key))
         # 이름표로만 기억한 값(「만점기준 4.5」)은 어느 학교 칸인지 모른다: 장부에 그 묶음 줄이 없으면(대학원) 기억도 안 쓴다
         if not v and (gone := _not_in_history(res_items, key)):
             row.update(status="none", why=gone)   # 대학원·경력 3 처럼 장부에 그 줄이 없는 묶음: 채우지도 묻지도 않는다
@@ -514,20 +527,20 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             if f.kind == "essay":
                 why = "이 문항 답을 아직 안 썼어요" if key else "맞는 자소서 문항이 없어요"
             elif key and key.startswith("r."):
-                why = f"내 이력의 {attach(labels[key], '이')} 비어 있어요. 적어 주면 기억해 둘게요"
+                why = f"내 이력의 {attach(labels[key], '이')} 비어 있어요. 직접 적은 뒤 장부에 반영할 수 있어요"
             elif key:
-                why = f"내 기본 정보의 {attach(labels.get(key, key), '이')} 비어 있어요. 적어 주면 기억해 둘게요"
+                why = f"내 기본 정보의 {attach(labels.get(key, key), '이')} 비어 있어요. 직접 적은 뒤 장부에 반영할 수 있어요"
             else:
                 # 칸이 무엇을 묻는지 앱이 못 알아봄(자료가 없다는 뜻이 아님). 지도가 이 칸을 장부 묶음 덩어리 안에 두었으면 그 줄 수도
                 g = fmap.group_of(f.sjh) if fmap is not None else None
                 do = "골라 주면" if (f.options or f.combo or f.tag == "select" or f.type == "radio") else "적어 주면"
                 if g:
-                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요 (장부에 {_have(res_items, g.ledger)}). {do} 기억해 둘게요"
+                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요 (장부에 {_have(res_items, g.ledger)}). {do}"
                 elif fmap is not None and f.sjh in fmap.fields:
                     # AI 지도가 이 칸을 보고 내 자료(기본 정보·이력 묶음) 어디에도 없다고 했다: 회사만 묻는 질문(사내 교육 수료 여부 …)
-                    why = f"이 회사만 묻는 질문이라 내 자료에 없어요. {do} 기억해 둘게요"
+                    why = f"이 회사만 묻는 질문이라 내 자료에 없어요. {do}"
                 else:
-                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요. {do} 기억해 둘게요"
+                    why = f"앱이 이 칸이 무엇을 묻는지 못 알아봤어요. {do}"
             row.update(status="ask", why=why)
         if f.search and row["status"] == "ready":
             row["why"] = f"「{f.search}」 창에서 찾아 골라요"

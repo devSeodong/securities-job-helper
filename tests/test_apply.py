@@ -145,9 +145,9 @@ def test_scan_plan_fill(client, tmp_path, page, monkeypatch):
     assert v["agree"] == "false" and v["cap"] == "" and v["pw"] == ""     # 동의·보안 문자·비밀번호는 안 건드림
 
     # 동생이 화면에 직접 적은 값은 기억해서 다음 지원서에 쓴다. 민감한 칸·자소서는 안 남긴다.
-    assert client.post("/ext/typed", json={"label": "추천인", "value": "없음", "kind": "text", "type": "text"}, headers=H).json()["kept"]
-    assert not client.post("/ext/typed", json={"label": "주민등록번호", "value": "000000", "kind": "text"}, headers=H).json()["kept"]
-    assert not client.post("/ext/typed", json={"label": "비밀번호", "value": "x", "type": "password"}, headers=H).json()["kept"]
+    assert client.post("/ext/typed", json={"confirmed": True, "label": "추천인", "value": "없음", "kind": "text", "type": "text"}, headers=H).json()["kept"]
+    assert not client.post("/ext/typed", json={"confirmed": True, "label": "주민등록번호", "value": "000000", "kind": "text"}, headers=H).json()["kept"]
+    assert not client.post("/ext/typed", json={"confirmed": True, "label": "비밀번호", "value": "x", "type": "password"}, headers=H).json()["kept"]
     from app.db.settings import get_setting
     assert get_setting(db, web.ANSWERS) == {"추천인": "없음"}
     client.post("/ext/filled", json={"pid": 1}, headers=H)
@@ -1251,7 +1251,7 @@ def test_label_shared_by_many_fields_is_not_remembered_or_used(client):
               {"sjh": "b", "label": "지원서 작성", "type": "radio", "tag": "input", "options": ["해당", "해당없음"]}]
     rows = client.post("/ext/plan", json={"pid": 7, "url": "https://apply.example.test/f", "fields": fields}, headers=H).json()["rows"]
     assert all(r["value"] != "WRONG" for r in rows)
-    client.post("/ext/typed", json={"pid": 7, "label": "지원서 작성", "value": "NEW", "kind": "text", "type": "text"}, headers=H)
+    client.post("/ext/typed", json={"confirmed": True, "pid": 7, "label": "지원서 작성", "value": "NEW", "kind": "text", "type": "text"}, headers=H)
     assert get_setting(db, web.ANSWERS)[web.norm_label("지원서 작성")] == "WRONG"
 
 

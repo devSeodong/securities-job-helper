@@ -39,6 +39,12 @@ CERT_SECTIONS = ("자격증", "국가기술자격", "국가전문자격", "국�
 def all_items(conn) -> dict | None:
     """중심 장부의 자격증·공인외국어시험 줄(앱이 옮긴 줄·장부 AI 줄·동생이 고친 줄을 합친 것). 없으면 None."""
     from app.services.profile import resume
+    from app.services.profile.identity import same_row
+
+    def certificate(item):
+        return {"자격증명": item["name"], "취득일": item["date"], "발급기관": item["issuer"],
+                "등록번호": item["no"], "등급": item["grade"]}
+
     rows = resume.items(conn)
     certs, langs = [], []
     for sec in CERT_SECTIONS:
@@ -50,7 +56,7 @@ def all_items(conn) -> dict | None:
             item = {"name": name, "issuer": r.get("발급기관", "") or r.get("시행기관", ""),
                     "date": r.get("취득일", ""), "no": r.get("등록번호", ""), "grade": r.get("등급", "")}
             # 같은 자격을 다른 이름·다른 묶음으로 적은 줄(「SQLD」·「SQLD(SQL 개발자)」)은 하나로: 빈 칸은 채우고 이름은 긴 쪽
-            twin = next((c for c in certs if resume._aliases(c["name"]) & resume._aliases(name)), None)
+            twin = next((c for c in certs if same_row("자격증", certificate(c), certificate(item))), None)
             if twin is not None:
                 for k, v in item.items():
                     if v and (not twin.get(k) or (k == "name" and len(v) > len(twin[k]))):
@@ -61,7 +67,7 @@ def all_items(conn) -> dict | None:
             certs.append(item | ({"user": True} if r["_source"] == "user" else {}))
     for r in rows.get("공인외국어시험", []):
         test, score = r.get("시험명", ""), r.get("점수", "") or r.get("등급", "")
-        if r["_source"] == "hidden" or not test or not score or (test, score) in {(x["test"], x["score"]) for x in langs}:
+        if r["_source"] == "hidden" or not test or not score:
             continue
         langs.append({"test": test, "score": score, "date": r.get("취득일", "")}
                      | ({"user": True} if r["_source"] == "user" else {}))

@@ -11,15 +11,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 import re
 import logging
 import sqlite3
 
+from app.services.profile.identity import aliases, name_key as _key, same_projection, same_row
 from app.db.settings import get_setting, set_setting
 from app.services.llm.client import LLMError
-from app.services.profile.resume_catalog import (END_COLS, GROUPS, SECTIONS, START_COLS, col_for, norm,
+from app.services.profile.resume_catalog import (END_COLS, GROUPS, SECTIONS, START_COLS, col_for, exact_column, norm,
                                                  sections_of)
 
 log = logging.getLogger(__name__)
@@ -106,22 +108,6 @@ def _story_guess(conn: sqlite3.Connection, out: dict[str, list[dict]]) -> dict[i
     return got
 
 
-def _aliases(name: str) -> set[str]:
-    """이름의 다른 이름들: 전체, 괄호 밖, 괄호 안(「SQL개발자 (SQLD)」 → sql개발자sqld · sql개발자 · sqld). 띄어쓰기·대소문자 무시."""
-    n = (name or "").lower()
-    out = {re.sub(r"[^0-9a-z가-힣]", "", n), re.sub(r"[^0-9a-z가-힣]", "", re.sub(r"\([^)]*\)", "", n))}
-    out |= {re.sub(r"[^0-9a-z가-힣]", "", m) for m in re.findall(r"\(([^)]*)\)", n)}
-    return {a for a in out if len(a) >= 3}
-
-
-def same_row(section: str, a: dict, b: dict) -> bool:
-    """같은 묶음의 두 줄이 같은 것인가: 「…명」 칸(없으면 첫 값)의 다른 이름이 하나라도 같다."""
-    if _key(section, a) == _key(section, b):
-        return not _key(section, a).endswith(":")
-    name = lambda d: next((str(d.get(c)) for c in cols(section) if c.endswith("명") and d.get(c)), "")
-    return bool(_aliases(name(a)) & _aliases(name(b)))
-
-
 def _clean(section: str, data: dict) -> dict:
     return {c: str(data.get(c) or "").strip()[:500] for c in cols(section)}
 
@@ -202,42 +188,23 @@ def asked_of(keys) -> frozenset:
     return frozenset(out)
 
 
-def backfill(conn: sqlite3.Connection, asked: frozenset = frozenset()) -> int:
-    """같은 것을 적은 장부 줄들(지원서 칸에서 한 줄로 합쳐 읽은 것)의 빈 칸을 서로의 값으로 채운다.
-    지원서를 채울수록 나뉘어 있던 줄들이 모두 풍부해진다. 숨긴 줄·이미 적힌 칸은 건드리지 않는다. 채운 칸 수. commit 은 부르는 쪽."""
-    all_items = items(conn)
-    all_items.asked = asked
-    n = 0
-    seen: set[int] = set()
-    for sec in SECTIONS:
-        if not (sec in FAMILY or pool_of(sec)) or not all_items.get(sec) and not any(all_items.get(o) for o in pool_of(sec)):
-            continue
-        for row in rows_of(all_items, sec):
-            members = row.get("_members") or []
-            if len(members) < 2 or row.get("_part"):
-                continue
-            for mid, src, ren in members:
-                if mid in seen or mid is None:
-                    continue
-                back = {to: c for c, to in ren.items()} if src != sec else {c: c for c in cols(sec)}
-                r = conn.execute("SELECT data_json, source FROM resume_items WHERE id = ?", (mid,)).fetchone()
-                if not r or r["source"] == "hidden":
-                    continue
-                data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
-                got = 0
-                for c, v in row.items():
-                    if c.startswith("_") or not isinstance(v, str) or not v.strip():
-                        continue
-                    mc = back.get(c)
-                    if mc and mc in cols(src) and not (data.get(mc) or "").strip():
-                        data[mc] = v
-                        got += 1
-                if got:
-                    conn.execute("UPDATE resume_items SET data_json = ?, updated_at = datetime('now') WHERE id = ?",
-                                 (json.dumps(_clean(src, data), ensure_ascii=False), mid))
-                    n += got
-                seen.add(mid)
-    return n
+def edit_target(all_items: dict, key: str | None) -> str:
+    """확인 전후에 정렬이나 원본이 바뀌면 다른 이력에 쓰지 않도록 대상과 값을 고정한다."""
+    rk = r_key(key)
+    if not rk:
+        return ""
+    try:
+        sec, n, col = _split_key(rk)
+    except ValueError:
+        return ""
+    if sec not in SECTIONS or n < 1:
+        return ""
+    rows = rows_of(all_items, sec)
+    if n > len(rows):
+        return "new"
+    row = rows[n - 1]
+    data = [rk, row.get("_id"), row.get("_part"), row.get(col), _key(sec, row)]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 
 def learn(conn: sqlite3.Connection, key: str | None, value: str, asked: frozenset = frozenset()) -> bool:
@@ -249,7 +216,7 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str, asked: frozense
         sec, n, col = _split_key(key)
     except ValueError:
         return False
-    if sec not in SECTIONS or col not in cols(sec) or _piece(value, "", col):
+    if n < 1 or sec not in SECTIONS or col not in cols(sec) or _piece(value, "", col):
         return False
     # 지원서의 n번째 줄은 지원서가 읽은 줄(rows_of: 가까운 묶음 줄 포함·최근 것부터)과 같은 줄이다.
     # 그 줄이 장부에 있으면 그 줄(가까운 묶음 줄이면 그 묶음의 같은 뜻 칸)을 고친다. 묶음 안 순번으로 고르면 엉뚱한 줄·빈 줄이 생긴다
@@ -270,27 +237,18 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str, asked: frozense
 
 
 def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: str) -> bool:
-    """지원서 n번째 줄에 적은 값을 그 줄을 이룬 장부 줄에 넣는다. 합친 줄이면 그 칸이 있는 줄 모두에(같은 것을 적은 줄이 다 풍부해지게).
-    맨 앞 줄은 값을 바꾸고, 나머지 줄은 비어 있을 때만 채운다."""
+    """확인한 한 줄만 수정한다. 함께 조회된 다른 원본에는 전파하지 않는다."""
     members = row.get("_members") or [(row.get("_id"), row.get("_from") or sec, None)]
-    done = False
-    for i, (mid, src, ren) in enumerate(members):
-        done |= _learn_one(conn, {"_id": mid, "_part": row.get("_part") if i == 0 else None}, sec, src, ren, col, value, only_empty=i > 0)
-    return done
-
-
-def _learn_one(conn, row: dict, sec: str, src: str, ren: dict | None, col: str, value: str, only_empty: bool) -> bool:
+    mid, src, ren = members[0]
     if src != sec:
         back = {to: c for c, to in (ren or col_map(src, sec)).items()}
         col = back.get(col, col)
         if col not in cols(src):
             return False   # 그 묶음엔 없는 칸(OA 활용능력의 「구분」): 이름에서 다시 알 수 있어 남기지 않는다
-    r = conn.execute("SELECT id, data_json FROM resume_items WHERE id = ?", (row.get("_id"),)).fetchone()
+    r = conn.execute("SELECT id, data_json FROM resume_items WHERE id = ?", (mid,)).fetchone()
     if not r:
         return False
     data = {c: "" for c in cols(src)} | json.loads(r["data_json"] or "{}")
-    if only_empty and (data.get(col) or "").strip():
-        return False
     if (part := row.get("_part")) and part in (data.get(col) or ""):
         # 한 줄에 여럿 적은 이름(「MariaDB / MySQL」)을 나눠 넣은 칸: 그 조각만 바꾼다
         value = data[col].replace(part, value, 1)
@@ -318,42 +276,26 @@ def _piece(value: str, old: str, col: str) -> bool:
     return v.isdigit() or "@" in old      # 이름(정보처리기사 필기 → 정보처리기사)을 줄인 건 조각이 아니다
 
 
-def is_piece(key: str, value: str) -> bool:
-    """그 칸에 넣으면 조각으로 보고 안 받을 값인지(전화번호 한 칸 …)."""
-    try:
-        _sec, _n, col = _split_key(r_key(key) or "")
-    except ValueError:
-        return False
-    return _piece((value or "").strip(), "", col)
-
-
 def delete_item(conn: sqlite3.Connection, item_id: int) -> None:
     """지운 줄은 다시 정리해도 살아나지 않게 숨김으로 남긴다."""
     conn.execute("UPDATE resume_items SET source = 'hidden' WHERE id = ?", (item_id,))
     conn.commit()
 
 
-def _key(section: str, data: dict) -> str:
-    """같은 줄인지 가르는 값: 학교명·회사명·자격증명처럼 「…명」 칸이 있으면 그것, 없으면 첫 값."""
-    named = next((data.get(c) for c in cols(section) if c.endswith("명") and data.get(c)), "")
-    first = named or next((data.get(c) for c in cols(section) if data.get(c)), "")
-    return section + ":" + norm(str(first))
-
-
 def _replace(conn: sqlite3.Connection, section: str, source: str, rows: list[dict]) -> None:
-    """그 묶음의 source 줄을 새로 바꾼다. 동생이 고친 줄·지운 줄(같은 경험 카드거나 첫 칸이 같은 것)은 다시 넣지 않는다.
-    AI 줄은 앱이 옮긴 줄(auto)과 같은 것도 다시 넣지 않는다."""
+    """자동 생성한 줄만 교체한다. 직접 고치거나 숨긴 기록은 보존한다."""
     guard = ("user", "hidden")
     kept = conn.execute(f"SELECT exp_id, data_json, source FROM resume_items WHERE section = ? AND source IN "
                         f"({','.join('?' * len(guard))})", (section, *guard)).fetchall()
     kept_exp = {r["exp_id"] for r in kept if r["exp_id"]}
-    kept_keys = {_key(section, json.loads(r["data_json"] or "{}")) for r in kept}
+    protected = [json.loads(r["data_json"] or "{}") for r in kept]
     conn.execute("DELETE FROM resume_items WHERE section = ? AND source = ?", (section, source))
     for pos, row in enumerate(rows, 1):
         exp = row.pop("_exp", None)
         data = _clean(section, row)
-        if not any(data.values()) or (exp and exp in kept_exp) or (source != "ai" and _key(section, data) in kept_keys) \
-                or (source == "ai" and exp and _key(section, data) in kept_keys):
+        if not any(data.values()) or (exp and exp in kept_exp):
+            continue
+        if (source != "ai" or exp) and any(same_row(section, data, old) for old in protected):
             continue
         conn.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id) VALUES (?, ?, ?, ?, ?)",
                      (section, pos, json.dumps(data, ensure_ascii=False), source, exp))
@@ -669,8 +611,7 @@ def rows_of(all_items: dict[str, list[dict]], sec: str) -> list[dict]:
     def add(row: dict, member: tuple) -> None:
         for r in _split_names(sec, row):
             # 같은 줄(다른 이름으로 쓴 것, 또는 같은 경험 카드에서 온 「공모전 수상」 줄)이면 빈 칸만 채운다
-            twin = next((k for k in out if same_row(sec, k, r) or (r.get("_exp") and k.get("_exp") == r.get("_exp")
-                                                                    and (r.get("_from") or k.get("_from")))), None)
+            twin = next((k for k in out if same_projection(sec, k, r)), None)
             if twin is None:
                 out.append(dict(r) | {"_members": [member]})
                 continue
@@ -849,7 +790,7 @@ def candidates(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
     for x in rows:   # 줄마다 한 번만 센다(짝은 줄 수의 제곱이라)
         sx = x["_sec"]
         x["_nm"] = str(x.get(_name_col(sx) or "") or _key(sx, x).split(":", 1)[1])
-        x["_al"], x["_wd"] = _aliases(x["_nm"]) | {norm(x["_nm"])}, _words(x["_nm"])
+        x["_al"], x["_wd"] = aliases(x["_nm"]) | {norm(x["_nm"])}, _words(x["_nm"])
         x["_sp"], x["_og"] = _span(sx, x), _orgs(sx, x)
     ok = {}
     out = []
@@ -885,7 +826,7 @@ def candidates(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
 def value(all_items: dict[str, list[dict]], key: str) -> str | None:
     sec, n, col = _split_key(key)
     rows = rows_of(all_items, sec)
-    if n > len(rows):
+    if not 1 <= n <= len(rows):
         return None
     row = rows[n - 1]
     if row.get(col):
@@ -1118,8 +1059,21 @@ def key_by_name(name: str) -> str | None:
     return f"r.{sec}.{int(idx or 0) + 1}.{col}" if col else None
 
 
+# 정중한 요청 문구를 걷어낸 뒤 사전과 정확히 일치할 때만 일반 이력 칸으로 본다.
+_REQUEST = re.compile(r"(?:을|를)?\s*(?:입력|작성|기재|선택)\s*(?:해\s*주세요|해\s*주십시오|하세요|하십시오)[.!]?\s*$")
+
+
+def question_column(label: str, heading: str) -> tuple[str, str] | None:
+    section = _section_from_heading(heading)
+    if section and (column := exact_column(section, _REQUEST.sub("", label or ""))):
+        return section, column
+    return None
+
+
 def key_by_label(label: str, heading: str, nth: int = 1) -> str | None:
     """제목 + 이름표로. nth: 같은 제목 안에 같은 이름표가 몇 번째로 나왔는지(경력 2 …)."""
+    if hit := question_column(label, heading):
+        return f"r.{hit[0]}.{nth}.{hit[1]}"
     sec = _section_from_heading(heading)
     if not sec:
         return None

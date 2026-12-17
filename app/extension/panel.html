@@ -27,6 +27,7 @@
   <button class="btn btn--primary" id="read">이 화면 읽기</button>
   <p class="msg" id="msg">지원서 화면에서 「이 화면 읽기」를 누르면 칸을 내 자료와 맞춰 볼게요.</p>
 
+  <div id="suggestions" aria-live="polite"></div>
   <div id="result" hidden>
     <div class="stats">
       <div><b id="n-app">0</b><span>앱이 채워요</span></div>
@@ -71,6 +72,7 @@
   <div class="sites" id="story-sites"></div>
 </section>
 
+<script src="suggestions.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>

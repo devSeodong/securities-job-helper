@@ -98,7 +98,7 @@ def _public(r: dict) -> dict:
     f = r["f"]
     return {"sjh": f["sjh"], "label": f["label"], "type": f["type"], "tag": f["tag"], "kind": f["kind"], "name": f.get("name") or "",
             "section": f["section"], "row_no": f["row_no"], "required": f["required"],
-            "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"],
+            "status": r["status"], "why": r["why"], "key": r["key"], "key_label": r["key_label"], "target": r.get("target", ""),
             "value": r["value"] if r["status"] == "ready" else "", "search": f.get("search") or "",
             "combo": bool(f.get("combo")), "picker": bool(f.get("picker")), "hint": r.get("hint") or [], "choices": len(f.get("options") or []),
             # 줄 적기 덩어리의 구분 칸: 장부 줄마다 {sec, n, words, name}, 덩어리 안 저장 단추 표시
@@ -186,6 +186,9 @@ async def typed(request: Request):
     label, value = str(body.get("label") or ""), str(body.get("value") or "")
     if body.get("kind") == "essay" or body.get("type") in ("password", "file", "checkbox") or web.SENSITIVE_RE.search(label):
         return {"ok": True, "kept": False}
+    # 이전 버전 패널의 자동 전송도 읽기 전용으로 처리한다.
+    if body.get("confirmed") is not True:
+        return {"ok": True, "kept": False, "needs_confirmation": True}
     # 이력서 항목 표의 그 칸에 넣는다(앱이 맞춘 칸 → 칸 name → 제목+이름표). 어디에도 안 맞으면 이름표로만 기억
     from app.services.profile import resume
     # 몇 번째 줄인지: 칸 name 의 번호(softwareSkill[2] → 3)가 먼저, 없으면 화면에서 센 같은 이름표 순번
@@ -193,10 +196,16 @@ async def typed(request: Request):
     nth = int(m.group(2)) + 1 if m else body.get("nth") if isinstance(body.get("nth"), int) and body.get("nth") > 0 else 1
     key = resume.r_key(str(body.get("key") or "")) or resume.key_for(
         str(body.get("name") or ""), label, str(body.get("section") or ""), nth)
-    placed = resume.learn(conn, key, value, web.ASKED.get(body.get("pid"), frozenset()))
+    asked = web.ASKED.get(body.get("pid"), frozenset())
+    if body.get("target"):
+        rows = resume.items(conn)
+        rows.asked = asked
+        if body["target"] != resume.edit_target(rows, key):
+            return JSONResponse({"ok": False, "msg": "장부 내용이 바뀌었어요. 화면을 다시 읽어 주세요."}, status_code=409)
+    placed = resume.learn(conn, key, value, asked)
     before = (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label))
     # 세 칸으로 나뉜 번호의 한 칸, 여러 칸이 같이 받은 이름표(「지원서 작성」)는 이름표로 남기지 않는다
-    if not (key and resume.is_piece(key, value)) and web.norm_label(label) not in web.SHARED.get(body.get("pid"), frozenset()):
+    if not key and web.norm_label(label) not in web.SHARED.get(body.get("pid"), frozenset()):
         web.remember(conn, label, value)
     conn.commit()
     kept = placed or (get_setting(conn, web.ANSWERS) or {}).get(web.norm_label(label)) not in (None, before)
@@ -229,11 +238,7 @@ async def filled(request: Request):
         row = conn.execute("SELECT status FROM postings WHERE id = ?", (pid,)).fetchone()
         if row and row[0] in ("new", "interest"):
             store.set_status(conn, pid, "writing")
-    # 지원서를 채운 뒤: 한 줄로 합쳐 넣은 장부 줄들의 빈 칸을 서로 채운다(다음 지원서·이력서 항목에서 더 풍부하게)
-    from app.services.profile import resume
-    n = resume.backfill(conn, web.ASKED.get(pid, frozenset()) if isinstance(pid, int) else frozenset())
-    conn.commit()
-    return {"ok": True, "filled_in": n}
+    return {"ok": True, "filled_in": 0}
 
 
 @router.post("/essays")

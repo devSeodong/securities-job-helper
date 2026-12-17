@@ -272,7 +272,7 @@ def test_typed_values_go_into_resume_table(client):
     db.execute("INSERT INTO postings(id, company, title) VALUES (5, '자차증권', '리테일')")
     db.commit()
     h = {"X-SJH": "1", "Origin": ORIGIN}
-    post = lambda **b: client.post("/ext/typed", json={"pid": 5, **b}, headers=h).json()   # noqa: E731
+    post = lambda **b: client.post("/ext/typed", json={"confirmed": True, "pid": 5, **b}, headers=h).json()   # noqa: E731
     assert post(label="회사명", name="career[0].companyName", section="경력사항", value="마바데이터")["key"] == "r.직장경력.1.회사명"
     assert post(label="입사년월", name="career[0].joinDate", section="경력사항", value="2023.02")["key"] == "r.직장경력.1.입사일"
     assert post(label="생년월일", key="birth", value="2000.01.02")["key"] == "r.기본정보.1.생년월일"
@@ -427,7 +427,7 @@ def test_typed_split_name_and_row_index(client, db):
     for i in range(3):
         resume.learn(db, f"r.교육이수.{i + 1}.과정명", f"과정{i}")
     db.commit()
-    client.post("/ext/typed", json={"pid": 9, "label": "교육 형태", "name": "education[2].eduType", "section": "교육이수",
+    client.post("/ext/typed", json={"confirmed": True, "pid": 9, "label": "교육 형태", "name": "education[2].eduType", "section": "교육이수",
                                     "value": "줌수업", "nth": 1}, headers=h)
     got = {r["과정명"]: r.get("교육 형태") for r in resume.rows_of(resume.items(db), "교육이수")}
     assert got["과정2"] == "줌수업" and not got["과정0"]
@@ -520,24 +520,15 @@ def test_application_reads_every_kind_of_the_same_thing_and_merges_twins(db):
     assert resume.rows_of(it, "인턴경력")[0]["회사명"] == "가나증권"
 
 
-def test_backfill_fills_empty_cells_of_every_merged_row(db):
-    """지원서를 채운 뒤: 한 줄로 합쳐 넣은 장부 줄들의 빈 칸을 서로 채운다. 숨긴 줄·적힌 칸은 그대로."""
-    a = _put(db, "자격증", {"자격증명": "SQLD", "취득일": "2023-06"})
-    b = _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "발급기관": "한국데이터산업진흥원", "취득일": "2023-07"})
-    h = _put(db, "민간자격", {"자격명": "SQLD"}, source="hidden")
-    db.commit()
-    n = resume.backfill(db)
-    db.commit()
-    get = lambda i: json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (i,)).fetchone()[0])
-    assert get(a)["발급기관"] == "한국데이터산업진흥원" and get(a)["취득일"] == "2023-06"   # 적힌 칸은 안 바꿈
-    assert get(b)["취득일"] == "2023-07" and get(b)["자격명"] == "SQL개발자 (SQLD)"
-    assert get(h) == {"자격명": "SQLD"}
-    assert n == 1
-    assert resume.backfill(db) == 0                                                          # 두 번째는 할 게 없음
+def test_different_certificate_dates_remain_separate(db):
+    _put(db, "자격증", {"자격증명": "SQLD", "취득일": "2023-06"})
+    _put(db, "국가공인민간자격", {"자격명": "SQL개발자 (SQLD)", "취득일": "2023-07"})
+    _put(db, "민간자격", {"자격명": "SQLD"}, source="hidden")
+    rows = resume.rows_of(resume.items(db), "자격증")
+    assert {r["취득일"] for r in rows} == {"2023-06", "2023-07"}
 
 
-def test_value_typed_on_a_merged_row_goes_into_every_member(db):
-    """지원서 n번째(합친) 줄에 직접 적은 값은 새 줄을 만들지 않고 그 줄을 이룬 장부 줄 모두의 빈 칸에 들어간다."""
+def test_confirmed_edit_changes_only_primary_member(db):
     a = _put(db, "수상", {"상훈명": "가나 해커톤 대상", "수상일": "2024-05"})
     b = _put(db, "해커톤 수상", {"대회명": "가나 해커톤 대상", "주최기관": "가나재단"})
     db.commit()
@@ -546,7 +537,7 @@ def test_value_typed_on_a_merged_row_goes_into_every_member(db):
     db.commit()
     assert db.execute("SELECT COUNT(*) FROM resume_items").fetchone()[0] == before
     get = lambda i: json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (i,)).fetchone()[0])
-    assert get(a)["수상등급"] == "대상" and get(b)["등급"] == "대상"
+    assert get(a)["수상등급"] == "대상" and not get(b).get("등급")
 
 
 def test_merge_gathers_everything_and_keeps_the_merged_row_hidden(db):

@@ -14,6 +14,7 @@ import sqlite3
 
 from app.db.settings import get_setting, set_setting
 from app.services.ledger import items as ledger_items
+from app.services.profile.identity import period_key
 from app.services.llm.client import complete_json, complete_json_many, pick_provider
 
 VERSION = "audit-v2"
@@ -298,9 +299,9 @@ def _eid(v, ids: set[int]) -> int | None:
     return int(s[1:]) if s[:1] == "E" and s[1:].isdigit() and int(s[1:]) in ids else None
 
 
-def merge(conn: sqlite3.Connection, keep: int, drop: int, check: bool = True) -> bool:
+def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
     """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다.
-    check 면 제목 조각이 안 겹치는 두 카드는 합치지 않는다(AI 가 엉뚱한 쌍을 골라도)."""
+    기간이 충돌하거나 제목의 공통 근거가 부족하면 별개로 보존한다."""
     from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _grams, _rebuild_card
     if keep == drop:
         return False
@@ -308,8 +309,10 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int, check: bool = True) ->
     b = conn.execute("SELECT * FROM experiences WHERE id = ?", (drop,)).fetchone()
     if a is None or b is None:
         return False
+    if a["period"] and b["period"] and period_key(a["period"]) != period_key(b["period"]):
+        return False
     ga, gb = _grams(a["title"] or ""), _grams(b["title"] or "")
-    if check and (not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN):
+    if not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN:
         return False
     sets = {}
     for k in CARD_FIELDS:

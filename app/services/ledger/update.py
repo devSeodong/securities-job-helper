@@ -496,52 +496,22 @@ def _norm_title(t: str) -> str:
     return "".join(ch for ch in (t or "").lower() if ch.isalnum())
 
 
-def _head(title: str) -> str:
-    """제목 첫 낱말(「사보땃쥐 AI 기반 …」 → 사보땃쥐). 프로젝트·서비스 이름이 보통 맨 앞에 온다."""
-    words = [w for w in re.split(r"[\s—–\-:·,()\[\]/]+", title or "") if w]
-    return words[0].lower() if words else ""
-
-
-def _years(period: str) -> set[str]:
-    return set(re.findall(r"(?:19|20)\d{2}-\d{2}|(?:19|20)\d{2}\.\d{2}", period or ""))
-
-
 def _merge_twins(conn, summary: LedgerSummary) -> None:
-    """같은 차례에 동시에 보낸 묶음이 같은 일을 따로 새 경험으로 만든 것을 합친다(AI 없음).
-    - 제목이 같으면 합친다.
-    - 제목 첫 낱말(프로젝트 이름)이 두 경험에만 같고 기간이 겹치거나 한쪽이 비었으면 합친다
-      (「사보땃쥐 AI 게임」·「사보땃쥐 우수상」). 세 경험 이상이 같은 첫 낱말이면(같은 회사의 여러 일) 건드리지 않는다.
-    나머지 겹침은 마지막 점검(audit)이 본다."""
+    """제목과 기간이 모두 일치하는 카드만 자동 통합한다."""
     from app.services.ledger import audit
-    rows = conn.execute("SELECT id, title, period FROM experiences WHERE status != 'removed' ORDER BY id").fetchall()
+    from app.services.profile.identity import period_key
 
-    def merge(keep: int, drop: int) -> None:
-        if audit.merge(conn, keep, drop, check=False):
+    seen = {}
+    for row in conn.execute("SELECT id, title, period FROM experiences WHERE status != 'removed' ORDER BY id").fetchall():
+        key = (_norm_title(row["title"]), period_key(row["period"]))
+        if not all(key):
+            continue
+        drop = row["id"]
+        keep = seen.setdefault(key, drop)
+        if keep != drop and audit.merge(conn, keep, drop):
             summary.touched.discard(drop)
             summary.new_ids.discard(drop)
             summary.touched.add(keep)
-
-    seen: dict[str, int] = {}
-    gone: set[int] = set()
-    for r in rows:
-        k = _norm_title(r["title"])
-        if k and k in seen:
-            merge(seen[k], r["id"])
-            gone.add(r["id"])
-        elif k:
-            seen[k] = r["id"]
-    heads: dict[str, list] = {}
-    for r in rows:
-        h = _head(r["title"])
-        if r["id"] not in gone and len(h) >= 2 and not h.isdigit():
-            heads.setdefault(h, []).append(r)
-    for same in heads.values():
-        if len(same) != 2:
-            continue
-        a, b = same
-        ya, yb = _years(a["period"]), _years(b["period"])
-        if not ya or not yb or ya & yb:
-            merge(a["id"], b["id"])
 
 
 def _tidy_up(conn, summary: LedgerSummary) -> None:

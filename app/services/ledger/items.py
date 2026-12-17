@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from app.services.profile.identity import compatible, name_key, same_row
 from app.services.profile.resume_catalog import SECTIONS
 
 EXTRA = "추가 경험"
@@ -60,11 +61,6 @@ def clean(section: str, data: dict) -> dict:
     return {c: str(data.get(c) or "").strip()[:500] for c in SECTIONS[section].cols}
 
 
-def key(section: str, data: dict) -> str:
-    from app.services.profile.resume import _key
-    return _key(section, data)
-
-
 def summary_rows(conn: sqlite3.Connection, linked: bool = False) -> list[dict]:
     """장부 요약의 R 줄(숨긴 줄 빼고). linked=False 면 경험에 안 묶인 줄만(예전 화면·점검용), True 면 모든 줄과 그 경험."""
     out = []
@@ -96,13 +92,15 @@ def fill(conn: sqlite3.Connection, item_id: int, fields: dict) -> int:
         return item_id
     sec = r["section"]
     data = json.loads(r["data_json"] or "{}")
-    new = {c: v for c, v in clean(sec, fields).items() if v and not data.get(c)}
+    incoming = clean(sec, fields)
+    if not compatible(sec, data, incoming):
+        return add(conn, sec, incoming) or item_id
+    new = {c: v for c, v in incoming.items() if v and not data.get(c)}
     if r["source"] == "auto":
         twin = clean(sec, data) | new
-        k = key(sec, twin)
         for t in conn.execute("SELECT id, data_json FROM resume_items WHERE section = ? AND source = 'ai' AND exp_id IS NULL",
                               (sec,)):
-            if key(sec, json.loads(t["data_json"] or "{}")) == k:
+            if same_row(sec, twin, json.loads(t["data_json"] or "{}")):
                 return fill(conn, t["id"], twin)
         return _insert(conn, sec, twin, None)
     if new:
@@ -112,7 +110,7 @@ def fill(conn: sqlite3.Connection, item_id: int, fields: dict) -> int:
 
 
 def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None = None, main: bool = False) -> int | None:
-    """새 줄. 같은 묶음에 같은 줄(같은 「…명」)이 이미 있으면 그 줄의 빈 칸을 채운다.
+    """새 줄. 같은 묶음에 동일 이력이 이미 있으면 그 줄의 빈 칸을 채운다.
     exp_id 를 주면 그 경험의 줄로 묶는다(안 묶인 같은 줄이면 묶고, 다른 경험에 묶인 같은 이름 줄은 다른 줄로 본다)."""
     if section not in SECTIONS:
         return None
@@ -121,10 +119,9 @@ def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None
         if exp_id is None:
             return None
     else:
-        k = key(section, data)
         for r in conn.execute("SELECT id, data_json, exp_id, source FROM resume_items WHERE section = ? AND source != 'hidden'",
                               (section,)):
-            if r["exp_id"] not in (None, exp_id) or key(section, json.loads(r["data_json"] or "{}")) != k:
+            if r["exp_id"] not in (None, exp_id) or not same_row(section, data, json.loads(r["data_json"] or "{}")):
                 continue
             got = fill(conn, r["id"], data)
             if exp_id:
@@ -292,35 +289,32 @@ def hide_nameless(conn: sqlite3.Connection) -> int:
 
 
 def dedupe(conn: sqlite3.Connection) -> int:
-    """같은 묶음에 같은 줄(같은 「…명」, 대소문자·띄어쓰기 무시)인 AI 줄(경험의 대표 줄 빼고)을 하나로 합친다.
+    """같은 묶음에 동일 이력인 AI 줄(경험의 대표 줄 빼고)을 하나로 합친다.
     빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다."""
     rows = conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND main = 0 "
                         "ORDER BY id").fetchall()
     first: dict[str, list[int]] = {}
-    secs: dict[int, str] = {}
     datas: dict[int, dict] = {}
-    exps: dict[int, int | None] = {}
     gone = 0
     for r in rows:
         if r["section"] not in SECTIONS:
             continue
-        data = json.loads(r["data_json"] or "{}")
-        k = key(r["section"], data)
-        if k.endswith(":"):   # 값이 없는 줄은 묶지 않는다
+        sec = r["section"]
+        data = json.loads(r["data_json"] or "{}") | {"_exp": r["exp_id"]}
+        key = name_key(sec, data)
+        candidates = first.setdefault(key, [])
+        keep = next((mid for mid in candidates if same_row(sec, datas[mid], data)), None)
+        if keep is None:
+            candidates.append(r["id"])
+            datas[r["id"]] = data
             continue
-        # 다른 두 경험에 묶인 같은 이름 줄(같은 대회에 두 번 나감 …)은 합치지 않는다. 한쪽만 묶였으면 합치고 묶는다
-        hit = next((k2 for k2 in first.get(k, []) if not (exps.get(k2) and r["exp_id"] and exps[k2] != r["exp_id"])), None)
-        if hit is None:
-            first.setdefault(k, []).append(r["id"])
-            secs[r["id"]], datas[r["id"]], exps[r["id"]] = r["section"], data, r["exp_id"]
-            continue
-        keep, sec, kd = hit, secs[hit], datas[hit]
-        if r["exp_id"] and not exps[keep]:
+        kd = datas[keep]
+        if r["exp_id"] and not kd["_exp"]:
             conn.execute("UPDATE resume_items SET exp_id = ? WHERE id = ?", (r["exp_id"], keep))
-            exps[keep] = r["exp_id"]
+            kd["_exp"] = r["exp_id"]
         merged = clean(sec, {c: kd.get(c) or data.get(c) for c in SECTIONS[sec].cols})
         conn.execute("UPDATE resume_items SET data_json = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), keep))
-        datas[keep] = merged
+        datas[keep] = merged | {"_exp": kd["_exp"]}
         conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) SELECT ?, text_hash FROM item_sources "
                      "WHERE item_id = ?", (keep, r["id"]))
         conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))

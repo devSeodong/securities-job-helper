@@ -100,6 +100,7 @@ let mapRun = 0;   // 지도 기다리기 차례(다시 읽거나 탭을 옮기�
 const unlock = () => { if (st.unlock) { st.unlock(); st.unlock = null; } };
 
 function reset(text) {
+  $("suggestions").replaceChildren();
   mapRun++; unlock();   // 다른 탭·화면: 지도 기다리기를 멈추고 단추를 돌려놓는다
   st.rows = []; st.steps = []; st.now = -1; st.frames = {}; st.fields = [];
   $("result").hidden = true;
@@ -272,20 +273,16 @@ async function mark() {
   const by = {};
   for (const s of st.steps) for (const r of s.rows) (by[st.frames[r.sjh]] ||= []).push([r.sjh, s.who]);
   for (const [fid, list] of Object.entries(by)) await call(Number(fid), "mark", list).catch(() => {});
-  // 손으로 적는 칸은 모두 이력서 항목 표에 기억한다(자소서·비밀번호·파일·체크 빼고)
+  // 직접 입력한 값은 패널에 저장 후보로 표시한다(자소서·비밀번호·파일·체크 빼고)
   const learn = {};
   for (const r of st.rows) if (r.kind !== "essay" && r.kind !== "skip") (learn[st.frames[r.sjh]] ||= []).push(r.sjh);
   for (const [fid, list] of Object.entries(learn)) await call(Number(fid), "learn", list).catch(() => {});
 }
 
-const typed = new Map();   // sjh → 마지막으로 보낸 값(같은 값은 다시 안 보낸다)
 function remember(sjh, value) {
-  const r = st.rows.find((x) => x.sjh === sjh);
-  if (!r || !value || r.kind === "essay" || typed.get(sjh) === value) return;
-  typed.set(sjh, value);
-  api("/ext/typed", { pid: st.pid, label: r.label, name: r.name, section: r.section, key: r.key, nth: r.row_no || 0, value, kind: r.kind, type: r.type })
-    .then((j) => { if (j && j.key) say(`「${r.label}」 값을 이력서 항목에 넣어 뒀어요. 다음 지원서에선 앱이 채워요.`); })
-    .catch(() => {});
+  const row = st.rows.find((r) => r.sjh === sjh);
+  const pid = st.pid;
+  suggestEdit($("suggestions"), row, value, (edit) => api("/ext/typed", {pid, ...edit}), say);
 }
 
 function draw() {
@@ -564,18 +561,24 @@ async function finish(guide, done = "") {
   await new Promise((ok) => setTimeout(ok, 800));
   let j;
   try { j = await scan_plan(); } catch (e) { st.round = 0; return say(done + " 화면을 다시 읽지 못했어요. 「이 화면 읽기」를 눌러 빈 칸을 확인해 주세요."); }
-  build();
-  const count = (w) => st.steps.filter((s) => s.who === w).reduce((a, s) => a + s.rows.length, 0);
-  if (count("app") && st.round <= 2 && !st.final) {
-    say(`새로 켜진 칸 ${count("app")}개를 이어서 넣을게요.`);
+  const pending = st.rows.filter((r) => r.status === "ready");
+  if (pending.length && st.round <= 2 && !st.final) {
+    build();
+    say('아직 빈 칸 ' + pending.length + '개를 이어서 넣을게요.');
     if (guide) { st.guiding = true; return run(0); }
     return fill_all();
   }
   st.round = 0;
-  const me = st.steps.filter((s) => s.who === "me").flatMap((s) => s.rows);
-  const need = me.filter((r) => r.required).length;
-  if (!me.length) return say((done ? done + " " : "") + "빈 칸 없이 다 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
-  say((done ? done + " " : "") + `아직 빈 칸이 ${me.length}개 있어요${need ? `(필수 ${need}개)` : ""}. 주황색으로 짚은 칸을 직접 채워 주세요.`);
+  // 재시도 후에도 비어 있는 자동 입력 칸은 직접 확인할 목록으로 옮긴다.
+  for (const row of pending) {
+    row.status = "ask";
+    row.why = "자동 입력한 값이 남지 않았어요. 직접 확인해 주세요.";
+  }
+  build();
+  const remaining = st.steps.flatMap((step) => step.rows);
+  const need = remaining.filter((r) => r.required).length;
+  if (!remaining.length) return say((done ? done + " " : "") + "확인할 수 있는 칸을 다 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
+  say(`아직 빈 칸이 ${remaining.length}개 있어요${need ? `(필수 ${need}개)` : ""}. 주황색으로 짚은 칸을 직접 채워 주세요.`);
   if (st.final) return;   // 빈 칸을 한 번 짚어 줬으면 다시 돌지 않는다(넘긴 칸은 그대로 남겨 둠)
   st.final = true;
   const first = st.steps.findIndex((s) => s.who === "me");
