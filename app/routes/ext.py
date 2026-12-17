@@ -336,7 +336,7 @@ async def posting(request: Request):
         name = _label(dict(store.detail(conn, chosen)))
         return {"ok": False, "msg": f"이 화면에서 자소서 문항 칸을 못 찾았어요. 「{name}」의 문항이 보이는 지원서 화면에서 다시 눌러 주세요. "
                                     "문항을 직접 붙여 넣으려면 앱의 공고 화면에서 할 수 있어요.", "open": f"/postings/{chosen}"}
-    # 동생이 패널에서 「새 공고로 저장」을 고르면 칸은 보지 않고 공고로 저장한다
+    # 동생이 패널에서 「공고로 저장」을 누르면(pid "new") 칸은 보지 않고 공고로 저장한다
     if web.essays_from(fields) and body.get("pid") != "new":
         pid = body.get("pid") if isinstance(body.get("pid"), int) and store.detail(conn, body.get("pid")) else None
         if not pid:
@@ -350,8 +350,8 @@ async def posting(request: Request):
                     break
         if not pid:
             return {"ok": False, "pick": True,
-                    "msg": "자소서 칸이 있는 화면인데 어느 공고인지 모르겠어요. 저장해 둔 공고를 고르거나, "
-                           "이 화면이 공고라면 「새 공고로 저장」을 골라 다시 눌러 주세요."}
+                    "msg": "자소서 칸이 있는 화면인데 어느 공고의 문항인지 모르겠어요. 아래에서 저장해 둔 공고를 고르거나, "
+                           "이 화면이 공고라면 「공고로 저장」을 눌러 주세요."}
         n = web.import_essays(conn, pid, fields)
         if host := _host(url):   # 다음부터 이 지원 사이트는 이 공고로
             hosts = get_setting(conn, HOSTS) or {}

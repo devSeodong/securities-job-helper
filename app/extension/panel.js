@@ -12,7 +12,7 @@ async function api(path, body) {
   catch (e) { $("off").hidden = false; throw new Error("앱이 꺼져 있어요. 커리어원장를 먼저 켜 주세요."); }
   $("off").hidden = true;
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.ok === false) throw new Error(j.msg || "앱이 요청을 받지 못했어요.");
+  if (!r.ok || j.ok === false) throw Object.assign(new Error(j.msg || "앱이 요청을 받지 못했어요."), { pick: !!j.pick });
   return j;
 }
 
@@ -680,7 +680,8 @@ function save_mode(m) { save_st.mode = m; save_ui(); if (m === "add") $("save-fi
 for (const r of document.querySelectorAll('input[name="save-mode"]')) r.addEventListener("change", () => save_mode(r.value));
 $("save-find").addEventListener("input", draw_list);
 
-async function save() {
+// as_posting: 앱이 문항 화면으로 봤지만 동생이 「공고로 저장」을 고른 때. 칸은 보지 않고 공고로 저장한다
+async function save(as_posting = false) {
   const out = $("save-msg");
   const add = save_st.mode === "add";
   if (add && !save_st.pid) return;
@@ -709,7 +710,7 @@ async function save() {
       for (const fr of await call_all("scan", "s")) fields.push(...(fr.result || []));
     } catch (e) { fields = []; }
     // 「이 공고 저장하기」는 앱이 알아서(문항 화면이면 맞는 공고에), 「문항 더하기」는 고른 공고에만
-    const picked = add ? save_st.pid : null;
+    const picked = as_posting ? "new" : add ? save_st.pid : null;
     const last = (await chrome.storage.local.get("last_pid")).last_pid || null;
     const j = await api("/ext/posting", { url: st.url, title, text, images, fields, pid: picked, last });
     // 고른 공고는 이번 한 번만. 다음 화면에서 남아 있다가 엉뚱한 공고에 들어가지 않게 처음 모양으로 돌린다
@@ -726,8 +727,14 @@ async function save() {
     hello();
   } catch (e) {
     out.textContent = /Cannot access|cannot be scripted/i.test(String(e.message)) ? "이 탭은 읽을 수 없어요. 공고 탭에서 눌러 주세요." : e.message;
-    // 어느 공고인지 모르면 「자소서 문항 더하기」로 바꿔 공고를 고르게 한다
-    if (/공고를 고르거나/.test(String(e.message))) { stop(); save_mode("add"); }
+    // 어느 공고인지 모르면 「자소서 문항 더하기」로 바꿔 공고를 고르게 하고, 공고 화면이면 공고로 저장할 길도 둔다
+    if (e.pick) {
+      stop(); save_mode("add");
+      const b = document.createElement("button");
+      b.className = "link"; b.textContent = "공고로 저장";
+      b.onclick = () => { save_mode("new"); save(true); };
+      out.append(" ", b);
+    }
   } finally { stop(); draw_list(); }
 }
 

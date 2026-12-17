@@ -68,6 +68,8 @@ const deep = (sel, root = document) => {
 // 사이트가 만든 펼침 목록(<select> 가 아닌 div 단추를 누르면 몸통 끝에 보기 목록이 그려지는 antd Dropdown·Select, role=combobox …).
 // 숨은 <select> 도 값 칸도 없어서 단추에 보이는 글이 곧 값이다. 비었을 때는 「성별을 선택해 주세요.」「병역구분」 같은 안내 글을 보여 준다
 const TRIG = "[class*=ant-dropdown-trigger],.ant-select-selector,[aria-haspopup=listbox],[aria-haspopup=menu],[role=combobox]:not(input):not(select):not(textarea)";
+// 화면 틀(머리글·메뉴·바닥글). 그 안의 칸은 사이트 검색창·주소 표시 같은 것이라 지원서 칸이 아니다
+const FRAME = "header,nav,footer,[role=navigation],[role=banner],[role=menubar],[role=contentinfo]";
 const MENU = "[role=listbox],[role=menu],.ant-dropdown,.ant-select-dropdown,[class*=dropdown-menu],[class*=DropdownMenu]";
 const COMBO_PH = /(선택|입력)\s*(해\s*주\s*(세요|십시오)|하세요|하십시오)?[.\s]*$|^[-\s]*$|(구분|여부|형태|종류|유형|분류)$/;
 const isCombo = (el) => !!el && el.nodeType === 1 && el.hasAttribute("data-sjh-combo");
@@ -305,10 +307,11 @@ S.scan = (base, within) => {
   let n = 0;
   for (const el of deep("input, textarea, select, " + TRIG)) {
     if (inside && !inside.contains(el)) continue;
+    if (el.closest(FRAME)) continue;
     if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
       // 사이트가 만든 펼침 목록 단추. 머리글·메뉴의 펼침 단추, 다른 단추 안 단추, 글을 치는 검색형 목록(칸이 따로 읽힘)은 뺀다
       if (el.parentElement && el.parentElement.closest(TRIG)) continue;
-      if (el.closest("header,nav,[role=navigation],[role=banner],[role=menubar]," + MENU)) continue;
+      if (el.closest(MENU)) continue;
       if ([...el.querySelectorAll("input,textarea,select")].some((c) => !c.readOnly && (c.type || "").toLowerCase() !== "hidden")) continue;
       if (!shown(el)) continue;
       const now = comboText(el);

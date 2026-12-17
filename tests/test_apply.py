@@ -973,7 +973,7 @@ def test_saving_essay_screen_adds_questions_to_saved_posting(client, tmp_path, p
     db.commit()
     j = client.post("/ext/posting", json={"url": "https://kt.recruiter.example/apply", "title": "다라그룹 채용",
                                           "text": "다라서비스 신입 채용 지원하기", "fields": fields, "last": pid}, headers=H).json()
-    assert j["ok"] is False and j["pick"] and "새 공고로 저장" in j["msg"]
+    assert j["ok"] is False and j["pick"] and "「공고로 저장」" in j["msg"]
     assert db.execute("SELECT COUNT(*) FROM essay_questions WHERE posting_id = ?", (pid,)).fetchone()[0] == 0
 
     # 패널이 기억한 마지막 저장 공고로 더한다(화면에 그 회사 이름이 있을 때)
@@ -1289,3 +1289,32 @@ def test_site_dropdown_reads_options_after_a_miss_and_skips_header_menus(page, t
     assert page.evaluate("() => getComputedStyle(document.getElementById('pop')).display") == "none"
     again = {x["label"]: x for x in page.evaluate("() => window.__sjh.scan('t')")}
     assert again["병역사항"]["options"] == ["병역구분", "군필", "미필", "면제"] and again["병역사항"]["value"] == ""
+
+
+def test_posting_page_frame_fields_are_not_essays(client, tmp_path, page):
+    """공고 화면 바닥글의 주소 표시 글 칸·머리글 검색창은 지원서 칸이 아니다. 글만 있는 공고는 그대로 공고로 저장된다."""
+    html = """<!doctype html><html><head><meta charset="utf-8"></head><body>
+<header><input type="search" placeholder="제목과 내용으로 검색할 수 있어요."></header>
+<main><h1>컨설팅부문 인턴 채용</h1><p>가나컨설팅 2027 인턴 채용. 지원 자격: 2027년 졸업 예정자. 마감 2027-03-10.</p></main>
+<footer role="contentinfo"><button>개인정보 처리방침</button><button>이메일무단수집거부</button>
+<textarea disabled>서울특별시 가나구 가나로 1, 2-8F ⓒ 2026 Copyright 가나컨설팅</textarea></footer>
+</body></html>"""
+    fields = _open(page, tmp_path, html)
+    assert fields == []
+    text = "가나컨설팅 2027 인턴 채용. 지원 자격: 2027년 졸업 예정자. 마감 2027-03-10. 담당 업무: 데이터 분석 컨설팅 지원."
+    j = client.post("/ext/posting", json={"url": "https://ganna.example/job/7", "title": "컨설팅부문 인턴",
+                                          "text": text, "fields": fields}, headers=H).json()
+    assert j["ok"] and j["pid"]
+
+
+def test_unknown_essay_screen_can_still_be_saved_as_posting(client, tmp_path, page):
+    """앱이 문항 화면으로 봐도 동생이 「공고로 저장」(pid new)을 누르면 공고로 저장한다."""
+    fields = _open(page, tmp_path, FORM)
+    text = ("가나증권 2027 상반기 리테일 인턴 채용. 지원 자격: 2027년 2월 졸업 예정자. 마감 2027-03-10. "
+            "담당 업무: 리테일 영업 지원, 고객 상담 보조, 투자 상품 자료 정리. 우대: 투자자산운용사 보유자. ") * 2
+    j = client.post("/ext/posting", json={"url": "https://ganna.example/recruit/9", "text": text, "fields": fields},
+                    headers=H).json()
+    assert j["ok"] is False and j["pick"] and "「공고로 저장」" in j["msg"]
+    j = client.post("/ext/posting", json={"url": "https://ganna.example/recruit/9", "text": text, "fields": fields,
+                                          "pid": "new"}, headers=H).json()
+    assert j["ok"] and j["pid"]
