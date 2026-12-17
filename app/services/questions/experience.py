@@ -177,6 +177,8 @@ def answer(conn: sqlite3.Connection, qid: int, text: str) -> int:
     new = f"{old}\n{clean}" if old else clean
     now = datetime.now().isoformat(timespec="seconds")
     conn.execute(f"UPDATE experiences SET {field} = ?, updated_at = ? WHERE id = ?", (new, now, q["origin_id"]))
+    from app.services.ledger import evidence
+    evidence.changed(conn, "experience", q["origin_id"], {}, {field: clean}, "answer", str(qid))
     _close_missing(conn, q["origin_id"], q["missing"])
     _rebuild_card(conn, q["origin_id"])
     conn.execute("UPDATE questions SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?", (clean, now, qid))
@@ -214,6 +216,8 @@ def _answer_essay(conn, q, clean: str) -> int:
         add = f"{g['ask']} → {clean}" if field == "extra" else clean
         conn.execute(f"UPDATE experiences SET {field} = ?, updated_at = ? WHERE id = ?",
                      (f"{old}\n{add}" if old else add, now, g["experience_id"]))
+        from app.services.ledger import evidence
+        evidence.changed(conn, "experience", g["experience_id"], {}, {field: add}, "answer", str(q["id"]))
         _rebuild_card(conn, g["experience_id"])
     conn.execute("UPDATE essay_gaps SET status = 'answered', answer = ?, done_version = (SELECT COALESCE(MAX(version), 0) FROM essay_answers WHERE essay_question_id = essay_gaps.essay_question_id) WHERE id = ?", (clean, g["id"]))
     conn.execute("UPDATE questions SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?", (clean, now, q["id"]))

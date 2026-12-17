@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from app.services.llm.client import LLMError, complete_json, pick_provider
 
-FORMMAP_VERSION = "formmap-v1"
+FORMMAP_VERSION = "formmap-v2-context"
 ROW_BTN_RE = re.compile(r"^\s*(?:[+＋]\s*)?(?:[가-힣A-Za-z]{1,8}\s*)?(?:추가|등록|저장)(?:하기)?\s*$|^\s*[+＋]\s*$")
 NEVER_BTN_RE = re.compile(r"제출|지원\s*하기|다음|임시|최종|완료|확인|취소|삭제|이전|로그|submit|next|draft", re.I)
 REPEATS = ("none", "add_button", "entry_save")
@@ -272,7 +272,7 @@ def _anatomy(text: str):
             spans[m[1]] = (i, len(lines) - 1)
             members.setdefault(m[1], [])
         elif t.startswith("글: "):
-            if stack and not stack[-1][2] and len(t) <= 44:
+            if stack and not stack[-1][2] and len(t) <= 44 and not re.search(r"채용|모집|입사지원서|지원서\s*작성", t):
                 stack[-1][2] = t[3:]
         elif m := re.match(r"(F\d+) · (.*)$", t):
             sigs.append((m[1], m[2].replace(" · 꺼짐", "") + " | " + head))
@@ -297,8 +297,11 @@ def prepare(conn: sqlite3.Connection, frames: list[dict], fields: list, host: st
     lines = [ln.strip().replace(" (꺼짐)", "") for ln in text.splitlines() if not ln.strip().startswith("글:")]
     # 사이트 주소는 열쇠에 넣지 않는다: AI 는 개요만 보고 지도를 그리므로, 같은 이력서 솔루션을 쓰는 다른 회사라도
     # 칸·단추·덩어리가 똑같으면 지도도 같다(host 는 예전 호출 모양을 위해 받기만 한다)
-    shape = hashlib.sha256((FORMMAP_VERSION + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()[:24]
     sigs, bsigs, members, spans, owner = _anatomy(text)
+    # 같은 「학교명」 칸이라도 고등학교/대학원 제목이 다르면 다른 질문이다.
+    # 의미 있는 칸 제목은 포함하되 회사 공고 제목과 입력된 목록 글은 제외한다.
+    context = repr((sigs, members, parent))
+    shape = hashlib.sha256((FORMMAP_VERSION + "\n" + "\n".join(lines) + context).encode("utf-8")).hexdigest()[:24]
     return Prep(text, fmap, bmap, box_of, parent, by, shape, _suffix(host), sigs, bsigs, members, spans, owner)
 
 
@@ -464,6 +467,9 @@ def interpret(conn: sqlite3.Connection, prep: Prep, data: dict) -> FormMap | Non
     _, _, single_keys, cols = catalog(conn)
     out = FormMap(box_of=box_of)
     out._parent = parent
+    button_text = {n: sig.split(" | ", 1)[0] for n, sig in prep.bsigs}
+    never = {n for n, text in button_text.items() if NEVER_BTN_RE.search(text)}
+    never.update(x for x in data.get("never") or [] if isinstance(x, str))
     for n, v in (data.get("fields") or {}).items() if isinstance(data.get("fields"), dict) else []:
         sjh = fmap.get(str(n).strip())
         if not sjh:
@@ -485,7 +491,8 @@ def interpret(conn: sqlite3.Connection, prep: Prep, data: dict) -> FormMap | Non
             box = parent[box]
         inside = lambda node, box=box: _within(node, box, parent)
         # 단추는 그 덩어리 안, 줄 쌓기 꼴 글, 제출·다음·임시 저장 꼴이 아닌 것만(AI 가 잘못 짚어도 안 누른다)
-        if btn and not (inside(box_of.get(btn, "")) and str(g.get("button")) not in set(data.get("never") or [])):
+        if btn and not (inside(box_of.get(btn, "")) and str(g.get("button")) not in never
+                        and ROW_BTN_RE.search(button_text.get(str(g.get("button")), ""))):
             btn = None
         if gate and not (inside(box_of.get(gate, "")) and (by[gate].combo or by[gate].tag == "select")):
             gate = None
@@ -506,7 +513,7 @@ def interpret(conn: sqlite3.Connection, prep: Prep, data: dict) -> FormMap | Non
         if rep == "add_button" and not btn:
             rep = "none"
         out.groups.append(Group(box=box, ledger=ledger, repeat=rep, button=btn, gate=gate, gate_words=words, fields=members))
-    out.never = {bmap[b] for b in data.get("never") or [] if isinstance(b, str) and b in bmap}
+    out.never = {bmap[b] for b in never if b in bmap}
     return out
 
 

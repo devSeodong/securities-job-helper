@@ -340,6 +340,8 @@ function draw() {
 
 // ---------------------------------------------------------------- 차례대로 하기
 const PICK = {
+  invalid: () => "입력 형식이나 사이트 오류 표시를 확인해 주세요.",
+  unselected: () => "글자는 있지만 검색 결과 선택이 끝나지 않았어요. 직접 골라 주세요.",
   many: (v) => `검색 결과가 여러 개예요. 「${v}」에 맞는 걸 골라 주세요`,
   none: (v) => `「${v}」로 찾지 못했어요. 검색 창에서 직접 골라 주세요`,
   nopopup: (v) => `검색 버튼을 눌러 「${v}」를 찾아 골라 주세요`,
@@ -350,11 +352,16 @@ const PICK = {
 };
 
 // 사이트별 요령: 그 사이트에서 먹힌 날짜 모양 같은 것. 다음에 같은 사이트를 만나면 그 모양부터 넣는다
-async function tips_get() { const h = host(); const o = await chrome.storage.local.get("tips"); return (o.tips || {})[h] || {}; }
+const validTips = (tips) => Object.fromEntries(Object.entries(tips || {}).filter(([k, v]) =>
+  /^date:[0-9a-f]{8}$/.test(k) && ["dot", "dash", "compact", "slash"].includes(v)));
+async function tips_get() { const h = host(); const o = await chrome.storage.local.get("tipsV2"); return validTips((o.tipsV2 || {})[h]); }
 async function tips_add(t) {
   const h = host(); if (!h || !t) return;
-  const o = await chrome.storage.local.get("tips"); const all = o.tips || {};
-  all[h] = { ...(all[h] || {}), ...t }; await chrome.storage.local.set({ tips: all });
+  const o = await chrome.storage.local.get("tipsV2"); const all = o.tipsV2 || {};
+  const merged = { ...validTips(all[h]), ...validTips(t) };
+  for (const [key, value] of Object.entries(t)) if (value === null) delete merged[key];
+  all[h] = Object.fromEntries(Object.entries(merged).slice(-200));
+  await chrome.storage.local.set({ tipsV2: Object.fromEntries(Object.entries(all).slice(-60)) });
 }
 const HELD = { confirm: "사이트가 확인을 물어서 멈췄어요. 앱은 「아니요」로 두었어요. 직접 확인한 뒤 「이어서 채우기」를 눌러 주세요.",
   human: "화면을 직접 만지셔서 멈췄어요. 하던 걸 마치고 「이어서 채우기」를 눌러 주세요.",
@@ -420,13 +427,14 @@ async function fill_rows(rows, stop) {
     const res = why ? Object.fromEntries(g.items.map((it) => [it.sjh, why]))
       : halted ? Object.fromEntries(g.items.map((it) => [it.sjh, "later"]))
       : (await call(g.fid, "fillSteps", g.items, !!stop, tips).catch(() => null)) || {};
-    if (!why && !halted) { const t = await call(g.fid, "tips").catch(() => null); if (t && Object.keys(t).length) { Object.assign(tips, t); await tips_add(t); } }
+    if (!why && !halted) { const t = await call(g.fid, "tips").catch(() => null); if (t) Object.assign(tips, validTips(t)); }
     for (const it of g.items) {
       if (res[it.sjh] === "ok") { ok++; continue; }
       const r = rows.find((x) => x.sjh === it.sjh);
       if (r && HELD[res[it.sjh]]) { held.push(r); why ||= res[it.sjh]; continue; }
       if (r && (res[it.sjh] === "off" || res[it.sjh] === "later")) { offs.push(r); if (res[it.sjh] === "later") halted = true; continue; }
       if (r && res[it.sjh] === "dead") { picks.push({ ...r, status: "ask", why: PICK.off(r.value) }); continue; }
+      if (r && ["invalid", "unselected"].includes(res[it.sjh])) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]]() }); continue; }
       if (r && r.picker) { picks.push({ ...r, status: "ask", why: PICK.picker(r.value) }); continue; }
       if (r && r.combo) { picks.push({ ...r, status: "ask", why: PICK.combo(r.value) }); continue; }
       if (r && r.search) { picks.push({ ...r, status: "ask", why: PICK[res[it.sjh]] ? PICK[res[it.sjh]](r.value) : PICK.none(r.value) }); continue; }
@@ -561,6 +569,11 @@ async function finish(guide, done = "") {
   await new Promise((ok) => setTimeout(ok, 800));
   let j;
   try { j = await scan_plan(); } catch (e) { st.round = 0; return say(done + " 화면을 다시 읽지 못했어요. 「이 화면 읽기」를 눌러 빈 칸을 확인해 주세요."); }
+  // 입력 직후가 아니라 재조회까지 지난 뒤 검증된 방법만 기억한다.
+  for (const fid of new Set(Object.values(st.frames))) {
+    const tips = await call(fid, "tips").catch(() => null);
+    if (tips) await tips_add(tips);
+  }
   const pending = st.rows.filter((r) => r.status === "ready");
   if (pending.length && st.round <= 2 && !st.final) {
     build();
@@ -578,7 +591,7 @@ async function finish(guide, done = "") {
   const remaining = st.steps.flatMap((step) => step.rows);
   const need = remaining.filter((r) => r.required).length;
   if (!remaining.length) return say((done ? done + " " : "") + "확인할 수 있는 칸을 다 채웠어요. 「다음」·「제출」은 직접 눌러 주세요.");
-  say(`아직 빈 칸이 ${remaining.length}개 있어요${need ? `(필수 ${need}개)` : ""}. 주황색으로 짚은 칸을 직접 채워 주세요.`);
+  say(`직접 확인할 칸이 ${remaining.length}개 있어요${need ? `(필수 ${need}개)` : ""}. 주황색으로 짚은 칸을 확인해 주세요.`);
   if (st.final) return;   // 빈 칸을 한 번 짚어 줬으면 다시 돌지 않는다(넘긴 칸은 그대로 남겨 둠)
   st.final = true;
   const first = st.steps.findIndex((s) => s.who === "me");

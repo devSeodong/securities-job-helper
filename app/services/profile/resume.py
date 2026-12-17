@@ -87,6 +87,9 @@ def _story_guess(conn: sqlite3.Connection, out: dict[str, list[dict]]) -> dict[i
     ① 줄의 근거 문단이 그 카드의 근거 문단과 겹치면 그 카드 ② 아니면 줄의 짧은 값(이름·대회명·기관)과 카드 제목의 낱말이
     둘 이상 겹치고 그런 카드가 하나뿐일 때만."""
     loose = {x["_id"]: x for rows in out.values() for x in rows if not x["_exp"] and x["_source"] != "hidden"}
+    # 확인 대기/거절한 연결을 조회용 짐작으로 우회하지 않는다.
+    blocked = {r[0] for r in conn.execute("SELECT DISTINCT item_id FROM ledger_links WHERE status!='accepted'")}
+    loose = {i: x for i, x in loose.items() if i not in blocked}
     if not loose:
         return {}
     got: dict[int, int] = {}
@@ -118,8 +121,13 @@ def save_item(conn: sqlite3.Connection, item_id: int | None, section: str, data:
         raise KeyError(section)
     clean = _clean(section, data)
     d = json.dumps(clean, ensure_ascii=False)
+    from app.services.ledger import evidence
+    before = {}
     if item_id:
         old = conn.execute("SELECT data_json, exp_id FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+        if old is None:
+            raise KeyError(item_id)
+        before = json.loads(old["data_json"] or "{}")
         conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', updated_at = datetime('now') WHERE id = ?",
                      (d, item_id))
         if old and old["exp_id"]:
@@ -129,6 +137,7 @@ def save_item(conn: sqlite3.Connection, item_id: int | None, section: str, data:
         pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM resume_items WHERE section = ?", (section,)).fetchone()[0]
         item_id = conn.execute("INSERT INTO resume_items(section, pos, data_json, source) VALUES (?, ?, ?, 'user')",
                                (section, pos, d)).lastrowid
+    evidence.changed(conn, "item", item_id, before, clean)
     conn.commit()
     return item_id
 
@@ -231,8 +240,10 @@ def learn(conn: sqlite3.Connection, key: str | None, value: str, asked: frozense
     if loose:
         return _learn_into(conn, loose, sec, col, value)
     pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM resume_items WHERE section = ?", (sec,)).fetchone()[0]
-    conn.execute("INSERT INTO resume_items(section, pos, data_json, source) VALUES (?, ?, ?, 'user')",
-                 (sec, pos, json.dumps(_clean(sec, {col: value}), ensure_ascii=False)))
+    from app.services.ledger import evidence
+    mid = conn.execute("INSERT INTO resume_items(section, pos, data_json, source) VALUES (?, ?, ?, 'user')",
+                       (sec, pos, json.dumps(_clean(sec, {col: value}), ensure_ascii=False))).lastrowid
+    evidence.changed(conn, "item", mid, {}, {col: value}, "application")
     return True
 
 
@@ -254,6 +265,8 @@ def _learn_into(conn: sqlite3.Connection, row: dict, sec: str, col: str, value: 
         value = data[col].replace(part, value, 1)
     if data.get(col) == value or _piece(value, data.get(col) or "", col):
         return False
+    from app.services.ledger import evidence
+    evidence.changed(conn, "item", r["id"], data, {col: value}, "application")
     data[col] = value
     conn.execute("UPDATE resume_items SET data_json = ?, source = 'user', updated_at = datetime('now') WHERE id = ?",
                  (json.dumps(_clean(src, data), ensure_ascii=False), r["id"]))
@@ -710,6 +723,7 @@ def mergeable(a: str, b: str) -> bool:
 
 def merge_items(conn: sqlite3.Connection, keep_id: int, other_ids: list[int]) -> int:
     """other 줄들을 keep 줄로 모은다. 합친 줄 수를 돌려준다."""
+    from app.services.ledger import evidence
     keep, data = _row(conn, keep_id)
     sec, exp, star, n = keep["section"], keep["exp_id"], bool(keep["star"]), 0
     note = _note_col(sec)
@@ -735,6 +749,7 @@ def merge_items(conn: sqlite3.Connection, keep_id: int, other_ids: list[int]) ->
                 data[note] = data[note][:500]
         exp = exp or other["exp_id"]
         star = star or bool(other["star"])
+        evidence.transfer(conn, "item", keep_id, oid, ren)
         conn.execute("UPDATE resume_items SET source = 'hidden', updated_at = datetime('now') WHERE id = ?", (oid,))
         n += 1
     if n:

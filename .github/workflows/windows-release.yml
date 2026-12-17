@@ -1,0 +1,24 @@
+name: windows-release-check
+
+# 배포 준비 때만 수동 실행한다. 실제 자료/로그인 정보는 사용하지 않는다.
+on:
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]" pyinstaller
+      - run: python -m playwright install chromium
+      - name: Run regression tests with Chromium
+        env:
+          SJH_REQUIRE_BROWSER: "1"
+        run: python -m pytest -q
+      - run: pyinstaller --noconfirm packaging/sjh.spec
+      - name: Check installed executable and upgrade
+        run: python scripts/windows_smoke.py "dist/커리어원장/커리어원장.exe"

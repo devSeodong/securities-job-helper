@@ -17,6 +17,15 @@ from app.services.llm.providers import LLMError
 router = APIRouter()
 
 
+@router.get("/experiences/search", response_class=HTMLResponse)
+def search_experiences(request: Request, q: str = ""):
+    from app.services.ledger.search import search
+    return templates.TemplateResponse(request, "experience_search.html", {
+        "nav": NAV, "page": nav_page("/experiences"), "query": q[:300],
+        "results": search(request.app.state.db, q),
+    })
+
+
 def _short(text: str, n: int) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= n else text[: n - 1].rstrip(" ,·;") + "…"

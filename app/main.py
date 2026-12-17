@@ -151,7 +151,7 @@ def wait_for_preferred_port(wait: float = 15.0) -> int:
         time.sleep(0.5)
     if port != PREFERRED_PORT:
         print(f"{PREFERRED_PORT} 번을 다른 프로그램이 쓰고 있어서 {port} 번으로 켰어요. "
-              "노션 로그인은 47615 번에서만 돼요. 다른 창에 켜 둔 앱이 있으면 끄고 다시 켜 주세요.", flush=True)
+              "크롬 확장과 노션 로그인은 47615 번에서만 돼요. 다른 창에 켜 둔 앱이 있으면 끄고 다시 켜 주세요.", flush=True)
     return port
 
 
@@ -181,13 +181,15 @@ def run() -> None:
     paths = Paths(default_data_dir()).ensure()
     existing = running_instance_url(paths.data_dir)
     if existing:
-        webbrowser.open(existing + START_PATH)
+        if os.environ.get("SJH_NO_BROWSER") != "1":
+            webbrowser.open(existing + START_PATH)
         return
 
     port = wait_for_preferred_port()
     (paths.data_dir / PORT_FILE).write_text(str(port))
     url = f"http://{HOST}:{port}"
-    threading.Thread(target=open_when_ready, args=(url,), kwargs={"start": START_PATH}, daemon=True).start()
+    if os.environ.get("SJH_NO_BROWSER") != "1":   # 배포 자동 검증에서만 브라우저 열기를 생략한다
+        threading.Thread(target=open_when_ready, args=(url,), kwargs={"start": START_PATH}, daemon=True).start()
     # 브라우저가 실시간 화면(SSE) 연결을 붙잡고 있어도 Ctrl+C 뒤 3초 안에 꺼지게 한다
     print(f"앱을 켰어요: {url}  (끌 때는 이 창에서 Ctrl+C)", flush=True)
     try:
@@ -195,7 +197,6 @@ def run() -> None:
     finally:
         # AI 를 부르던 중에 끄면 그 작업 스레드가 끝날 때까지(몇 분) 프로세스가 남아 포트를 붙잡았다.
         # 돌던 AI 프로그램을 끄고 바로 나간다. 저장은 단계마다 commit 해 두어서 다음에 켜면 이어서 한다.
-        import os
         from app.services.llm.providers import kill_running
         kill_running()
         (paths.data_dir / PORT_FILE).unlink(missing_ok=True)

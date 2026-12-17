@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-VERSION = "ledger-v5"
+VERSION = "ledger-v8-evidence"
 # 장부 구조. 이게 바뀔 때만 모든 문단을 다시 읽는다(「장부 새로 정리」). 문구만 고칠 땐 VERSION 만 올린다.
 STRUCTURE = "ledger-v5"
 
@@ -57,18 +57,29 @@ INSTRUCTIONS = """너는 취업 준비생이 모아 둔 자료를 읽고 이 사
    - 비어 있는 곳은 비워 두고, missing 에 물어볼 짧은 요청을 해요체로 적어(예: "결과를 숫자로 알려 주세요").
 4. 작은 것도 이력이야. 수업 과제, 아르바이트, 동아리, 대외활동, 공모전, 봉사, 인턴, 자격증·어학, 메모의 한 줄도.
 5. 원문에 없는 내용은 지어내지 마. 모르는 칸은 비워 둬. [이름], [전화번호] 같은 가린 표시는 그대로 두고, 연락처·주소 칸은 채우지 마.
+6. row_new·row_updates·exp_new·exp_updates 각각에 evidence를 넣어.
+   evidence는 칸 이름별 인용 목록이야. 예: {"회사명": [{"b": "b1", "quote": "가상증권"}]}.
+   줄은 묶음의 칸 이름(회사명·담당업무 …), 경험은 story 칸 이름(title·role·action·result …)을 열쇠로 써.
+   quote는 이번 자료의 한 문단에서 그대로 가져온 연속 구절이어야 해. 값의 근거가 없으면 목록을 비워.
+   줄 전체의 근거를 모든 칸에 복사하지 마. 같은 회사의 다른 근무 기간이나 시험 재응시는 별개의 이력이야.
+7. 사실 추출과 경험 연결은 별개야. 한 문단에 여러 사실·경험이 있으면 각각 남겨.
+   같은 일인지 불확실한 줄은 exp_new/exp_updates의 rows에 넣지 말고 candidates에 번호만 적어.
+   연결이 불확실해도 row_new의 사실을 버리지 마. 누락 검토는 앱의 별도 단계에서 해.
 
 답은 아래 모양의 JSON 하나만 보내. 설명은 쓰지 마.
 {
   "blocks": [{"b": "b1", "rows": ["R3", "N1", "N2"], "exps": ["X1"]}, {"b": "b2", "rows": ["R7"], "exps": ["E2"]},
              {"b": "b3", "rows": [], "exps": [], "why": "지원 동의 안내"}],
-  "row_new": [{"ref": "N1", "section": "해커톤 참가", "fields": {"행사명": "", "주최기관": "", "참가기간": "", "역할": "", "내용": ""}},
+  "row_new": [{"ref": "N1", "section": "해커톤 참가", "fields": {"행사명": "", "주최기관": "", "참가기간": "", "역할": "", "내용": ""},
+               "evidence": {"행사명": [{"b": "b1", "quote": ""}]}},
               {"ref": "N2", "section": "수상", "fields": {"상훈명": "", "대회명": "", "수상일": "", "수상등급": "", "내용": ""}}],
-  "row_updates": [{"to": "R5", "fields": {"계열": ""}}],
+  "row_updates": [{"to": "R5", "fields": {"계열": ""}, "evidence": {"계열": [{"b": "b2", "quote": ""}]}}],
   "exp_new": [{"ref": "X1", "rows": ["N1", "N2"],
                "story": {"title": "", "period": "", "situation": "", "role": "", "action": "", "result": "", "metrics": "",
-                         "tags": ["협업"], "missing": ["결과를 숫자로 알려 주세요"]}}],
-  "exp_updates": [{"to": "E2", "add": {"result": ""}, "rows": ["R7"],
+                         "tags": ["협업"], "missing": ["결과를 숫자로 알려 주세요"]},
+               "evidence": {"action": [{"b": "b1", "quote": ""}]}, "candidates": []}],
+  "exp_updates": [{"to": "E2", "add": {"result": ""}, "rows": ["R7"], "candidates": ["R9"],
+                   "evidence": {"result": [{"b": "b2", "quote": ""}]},
                    "conflicts": [{"field": "period", "old": "", "new": "", "b": "b2"}]}]
 }
 blocks 에는 모든 b 가 정확히 한 번씩 있어야 해."""

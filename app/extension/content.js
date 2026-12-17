@@ -6,6 +6,41 @@
 if (window.__sjh) return;
 const S = (window.__sjh = {});
 const BLUE = "#3182f6", ORANGE = "#ff8a00";
+const fieldShapes = new WeakMap();
+
+// 브라우저 검증 중 사이트가 정한 규칙만 본다. step 을 안 적은 number 칸은 브라우저 기본 step=1 이라
+// 학점 3.5 도 stepMismatch 로 잡히는데, 사이트는 그 값을 받으므로 오류로 보지 않는다.
+const badValue = (el) => {
+  const v = el.validity;
+  if (!v || v.valid) return false;
+  if (v.stepMismatch && !el.hasAttribute("step")) {
+    return v.badInput || v.patternMismatch || v.rangeOverflow || v.rangeUnderflow || v.tooLong || v.tooShort
+      || v.typeMismatch || v.valueMissing || v.customError;
+  }
+  return true;
+};
+
+// 사이트의 표준 검증 신호만 읽는다. 오류 문구·숨은 선택 코드는 전송하지 않는다.
+const fieldIssue = (el) => {
+  if (!el || el.disabled || ["password", "file", "hidden", "checkbox", "radio"].includes(el.type)) return "";
+  if (el.getAttribute("aria-invalid") === "true" || (el.value && badValue(el))) return "invalid";
+  const error = el.getAttribute("aria-errormessage");
+  if (error && error.split(/\s+/).some((id) => { const e = document.getElementById(id); return e && e.getClientRects().length && e.textContent.trim(); })) return "invalid";
+  // 이름/코드 쌍이 한 묶음 안에 유일할 때만 선택 여부를 판단한다. 코드 자체는 읽어 보내지 않는다.
+  if (el.value && el.hasAttribute("data-sjh-search")) {
+    const name = (el.name || el.id || "").toLowerCase();
+    const stem = name.replace(/(?:name|nm|label|text)$/, "");
+    if (stem && stem !== name) {
+      let box = el.parentElement;
+      for (let i = 0; box && i < 3; i++, box = box.parentElement) {
+        const codes = [...box.querySelectorAll('input[type="hidden"]')].filter((x) =>
+          [stem + "code", stem + "cd", stem + "id"].includes((x.name || x.id || "").toLowerCase()));
+        if (codes.length) return codes.length === 1 && !codes[0].value.trim() ? "unselected" : "";
+      }
+    }
+  }
+  return "";
+};
 
 // 검색 버튼: 칸 가까이(같은 부모~2단계 위)에 「검색·찾기·조회」 글이 있는 버튼
 const SEARCH_RE = /검색|찾기|조회|우편\s*번호|search|find|zip|post\s*code/i;   // 우편번호 버튼으로 고르는 주소 칸도
@@ -353,7 +388,12 @@ S.scan = (base, within) => {
     }
     out.push(f);
   }
-  for (const f of out) S.marks.add(f.sjh);
+  for (const f of out) {
+    S.marks.add(f.sjh);
+    const el = els(f.sjh)[0];
+    f.issue = fieldIssue(el);
+    if (el) fieldShapes.set(el, [f.section, f.label, f.name, f.tag, f.type, f.ph, f.fmt].join("|"));
+  }
   return out;
 
 };
@@ -663,17 +703,25 @@ const DATE_FMTS = { dot: (y, m, d) => [y, m, d].filter(Boolean).join("."), dash:
   slash: (y, m, d) => [y, m, d].filter(Boolean).join("/"), compact: (y, m, d) => y + m + (d || "") };
 const digits = (v) => (v || "").replace(/\D/g, "");
 const stuck = (el, v) => { const now = el.value || ""; return !!now.trim() && (now === v || (digits(v).length >= 4 && digits(now) === digits(v))); };
+const tipKey = (el) => {
+  // 값은 열쇠에도 저장 내용에도 넣지 않는다. 같은 사이트의 다른 날짜 칸은 구분한다.
+  const shape = (fieldShapes.get(el) || [el.name || el.id || "", el.tagName, el.type].join("|"))
+    + "|" + (el.getAttribute("pattern") || "");
+  let h = 2166136261;
+  for (const ch of shape) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return "date:" + (h >>> 0).toString(16).padStart(8, "0");
+};
 const tryDates = async (el, it, tips) => {
   const m = DATE_V.exec((it.value || "").trim());
   if (!m || el.tagName === "SELECT" || (el.type || "").toLowerCase() === "radio") return null;
   const [, y, mo, d] = m;
-  const order = [tips && tips.date, "dot", "dash", "compact", "slash"].filter((k, i, a) => k && DATE_FMTS[k] && a.indexOf(k) === i);
+  const order = [tips && tips[tipKey(el)], "dot", "dash", "compact", "slash"].filter((k, i, a) => k && DATE_FMTS[k] && a.indexOf(k) === i);
   for (const k of order) {
     const v = DATE_FMTS[k](y, mo, d);
     if (v === it.value) continue;
     setVal(el, v); el.blur(); leave(el);
     await sleep(300);
-    if (stuck(el, v)) return k;
+    if (stuck(el, v) && !fieldIssue(el)) return k;
   }
   return null;
 };
@@ -684,7 +732,8 @@ const tryDates = async (el, it, tips) => {
 const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 60 && r.bottom <= innerHeight - 60; };
 // 이번에 먹힌 요령(날짜 모양 …): 패널이 fillSteps 뒤에 받아 사이트별로 기억한다
 const learned = {};
-S.tips = () => ({ ...learned });
+S.tips = () => Object.fromEntries(Object.entries(learned).map(([key, x]) =>
+  [key, x && x.el.isConnected && stuck(x.el, x.value) && !fieldIssue(x.el) ? x.format : null]));
 S.dialogs = () => { try { return JSON.parse(document.documentElement.dataset.sjhDlg || "[]"); } catch (e) { return []; } };
 S.fillSteps = async (items, stop, tips) => {
   ensure();
@@ -736,13 +785,14 @@ S.fillSteps = async (items, stop, tips) => {
         await sleep(250);   // 넣은 값이 남았나: 달력·글자 틀이 지운 화면이면 날짜를 다른 모양으로
         if (!stuck(el, it.value)) {
           const k = await tryDates(el, it, tips);
-          if (k) learned.date = k; else res[it.sjh] = "gone";
-        } else if (!learned.date && DATE_V.test((it.value || "").trim())) {
+          if (k) learned[tipKey(el)] = { el, value: el.value, format: k }; else { learned[tipKey(el)] = null; res[it.sjh] = "gone"; }
+        } else if (DATE_V.test((it.value || "").trim())) {
           const k = Object.keys(DATE_FMTS).find((f) => DATE_FMTS[f](...DATE_V.exec(it.value.trim()).slice(1)) === it.value.trim());
-          if (k) learned.date = k;
+          if (k) learned[tipKey(el)] = { el, value: el.value, format: k };
         }
       }
     }
+    if (res[it.sjh] === "ok") res[it.sjh] = fieldIssue(el) || "ok";
     if (res[it.sjh] === "off" && stop) { for (const rest of items.slice(i + 1)) res[rest.sjh] = "later"; break; }
     changed = ((el.type || "").toLowerCase() === "radio" || el.tagName === "SELECT" || combo) && res[it.sjh] === "ok";
     if (changed) await sleep(150);   // 고르면 다른 칸이 켜지는 화면

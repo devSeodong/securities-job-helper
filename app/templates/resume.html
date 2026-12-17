@@ -44,6 +44,11 @@
   </nav>
 
   <div class="rmain" id="rmain">
+  {% if link_candidates %}<details class="rgroup"><summary>연결을 확인할 경험 {{ link_candidates|length }}개</summary>
+    {% for candidate in link_candidates %}<div class="card"><p><a href="#item-{{ candidate.item_id }}">{{ candidate.section }}</a> · <a href="/experiences/{{ candidate.experience_id }}">{{ candidate.title }}</a></p><p class="sub">{{ candidate.reason }}</p>
+      <form method="post" action="/resume/link/{{ candidate.item_id }}/{{ candidate.experience_id }}"><button class="btn btn--primary btn--sm" name="accept" value="1">같은 경험이에요</button> <button class="btn btn--weak btn--sm" name="accept" value="0">다른 경험이에요</button></form>
+    </div>{% endfor %}
+  </details>{% endif %}
   {% if twins %}
   <details class="rgroup rtwins find-off" id="twins"{% if request.query_params.get("open") == "twins" %} open{% endif %}>
     <summary class="rgroup__head"><h2>같은 것일 수 있는 줄 {{ twins|length }}쌍</h2><span class="sub small">합치면 지원서 칸에 두 줄의 값을 모두 모아 넣어요 {{ tip("이름이 같거나, 같은 경험에서 왔거나, 기관·기간이 겹치는 줄이에요. 다른 것이면 「다른 거예요」를 누르면 다시 묻지 않아요.") }}</span></summary>
@@ -77,6 +82,7 @@
         <div class="redit">
           <p class="redit__head"><b>이 줄 고치기</b><span>{{ s.key }}{% if r.empty %} · 빈 칸 {{ r.empty|length }}개{% endif %}{% if r.exp %} · <a href="/experiences/{{ r.exp }}">이어진 경험 보기</a>{% endif %}</span></p>
           {{ row_form(s, r) }}
+          <a class="btn btn--weak btn--sm" href="/ledger/evidence/item/{{ r.id }}">값별 근거 보기</a>
           <form id="del-{{ r.id }}" method="post" action="/resume/item/{{ r.id }}/delete" data-confirm="이 줄을 지울까요? 다시 정리해도 살아나지 않아요." data-confirm-ok="지우기" hidden></form>
           {% set peers = s.peers|rejectattr("id", "equalto", r.id)|list %}
           {% if peers %}<form method="post" action="/resume/merge" class="rmerge">

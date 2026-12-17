@@ -16,6 +16,7 @@ import sqlite3
 
 from app.services.profile.identity import compatible, name_key, same_row
 from app.services.profile.resume_catalog import SECTIONS
+from app.services.ledger import evidence, links
 
 EXTRA = "추가 경험"
 # 이야기가 될 수 있는 줄: 이 대분류의 줄과 아래 묶음은 경험(이야기)에 묶여 있어야 한다
@@ -137,7 +138,7 @@ def link_exp(conn: sqlite3.Connection, item_id: int | None, exp_id: int, main: b
     if not item_id:
         return False
     r = conn.execute("SELECT exp_id, source FROM resume_items WHERE id = ?", (item_id,)).fetchone()
-    if r is None or r["exp_id"] not in (None, exp_id):
+    if r is None or r["source"] == "hidden" or r["exp_id"] not in (None, exp_id) or not links.allowed(conn, item_id, exp_id):
         return False
     has_main = conn.execute("SELECT 1 FROM resume_items WHERE exp_id = ? AND main = 1 AND id != ?", (exp_id, item_id)).fetchone()
     conn.execute("UPDATE resume_items SET exp_id = ?, main = CASE WHEN ? THEN 1 ELSE main END WHERE id = ?",
@@ -197,8 +198,13 @@ def sync_categories(conn: sqlite3.Connection) -> int:
 def reset(conn: sqlite3.Connection) -> None:
     """모든 문단을 새로 읽게 판정을 지운다. 경험 카드·동생이 고친 줄은 그대로, AI 가 만든 칸 줄만 다시 만든다."""
     conn.execute("DELETE FROM para_verdicts")
-    conn.execute("DELETE FROM item_sources")
-    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND main = 0")   # 대표 줄(경험 카드의 줄)만 남긴다
+    # 값별 근거가 있는 줄은 ID와 과거 값을 보존한다. 다시 읽기는 빈 칸 보충/충돌 기록으로 진행한다.
+    conn.execute("DELETE FROM item_sources WHERE item_id IN (SELECT id FROM resume_items WHERE source = 'ai' AND main = 0 "
+                 "AND id NOT IN (SELECT item_id FROM value_evidence WHERE item_id IS NOT NULL) "
+                 "AND id NOT IN (SELECT item_id FROM ledger_links))")
+    conn.execute("DELETE FROM resume_items WHERE source = 'ai' AND main = 0 "
+                 "AND id NOT IN (SELECT item_id FROM value_evidence WHERE item_id IS NOT NULL) "
+                 "AND id NOT IN (SELECT item_id FROM ledger_links)")
     conn.commit()
 
 
@@ -321,6 +327,8 @@ def dedupe(conn: sqlite3.Connection) -> int:
         conn.execute("UPDATE para_verdicts SET item_id = ? WHERE item_id = ?", (keep, r["id"]))
         conn.execute("UPDATE resume_items SET star = 1 WHERE id = ? AND (SELECT star FROM resume_items WHERE id = ?) = 1",
                      (keep, r["id"]))   # 합쳐도 ⭐ 는 남는다
+        evidence.transfer(conn, "item", keep, r["id"])
+        links.transfer(conn, "item", keep, r["id"])
         conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
         gone += 1
     return gone
@@ -338,8 +346,11 @@ def relink(conn: sqlite3.Connection) -> int:
                  JOIN experience_sources es ON es.text_hash = s.text_hash
                  JOIN experiences x ON x.id = es.experience_id AND x.status != 'removed'
                 WHERE s.item_id = ? GROUP BY es.experience_id ORDER BY n DESC""", (r["id"],)).fetchall()
-        if hits and (len(hits) == 1 or hits[0]["n"] > hits[1]["n"]):
+        if len(hits) == 1:
             n += link_exp(conn, r["id"], hits[0]["e"])
+        elif hits:
+            for hit in hits:
+                links.propose(conn, r["id"], hit["e"], "같은 문단에 여러 경험이 있어요")
     return n
 
 

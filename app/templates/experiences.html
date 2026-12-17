@@ -18,6 +18,7 @@
     {% endif %}
   </div>
   <div class="pagehead__actions">
+    <a class="btn btn--weak" href="/experiences/search">질문으로 경험 찾기</a>
     {% if exps %}{% if busy("notion") %}<span class="btn btn--white is-busy" data-job="{{ "notion" }}" aria-busy="true"><span class="spinner spinner--dark"></span>노션에 올리는 중</span>{% else %}<form method="post" action="/experiences/export-notion"><button class="btn btn--white" type="submit">노션으로 내보내기</button></form>{% endif %}{% endif %}
   </div>
 </div>

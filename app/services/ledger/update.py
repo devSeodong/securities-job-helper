@@ -22,6 +22,7 @@ from pathlib import Path
 from app.services.llm.client import complete_json_many, pick_provider
 from app.services.llm.providers import LLMError, LLMTimeout, Provider
 from app.services.ledger import items as ledger_items
+from app.services.ledger import evidence, extraction, links
 from app.services.ledger.prompt import FIELDS, VERSION, build_prompt
 from app.services.profile import store as profile_store
 from app.services.refine.mask import mask_text
@@ -296,12 +297,13 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
            summary: LedgerSummary) -> None:
     """한 묶음의 답을 장부에 넣는다: 새 줄·새 경험을 만들고, 덩어리의 문단마다 근거를 남긴다."""
     known_items = {r["id"] for r in rows}
+    batch = extraction.parse(data)
     known_exps = {e["id"] for e in exps}
     by_b = {b["b"]: b for b in blocks}
     now = datetime.now().isoformat(timespec="seconds")
 
     new_rows: dict[str, int] = {}   # N1 → 줄 id
-    for row in data.get("row_new") or []:
+    for row in batch.rows:
         if not isinstance(row, dict):
             continue
         ref = str(row.get("ref") or f"N{len(new_rows) + 1}").strip()
@@ -311,6 +313,7 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
             section, fields = ledger_items.EXTRA, fields | {"경험명": next((str(v) for v in fields.values() if v), "")}
         if item_id := ledger_items.add(conn, section, fields):
             new_rows[ref] = item_id
+            evidence.capture(conn, "item", item_id, ledger_items.clean(section, fields), row.get("evidence"), blocks)
             summary.items += 1
 
     def rid(ref: str) -> int | None:
@@ -325,7 +328,7 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
         return r[0] if r else None
 
     new_exps: dict[str, int] = {}   # X1 → 경험 id
-    for card in data.get("exp_new") or []:
+    for card in batch.stories:
         if not isinstance(card, dict):
             continue
         story = card.get("story") if isinstance(card.get("story"), dict) else None
@@ -342,7 +345,10 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
         ).lastrowid
         for i, item_id in enumerate(linked):
             ledger_items.link_exp(conn, item_id, exp_id, main=(i == 0))
+        for item_id in (x for x in map(rid, _refs(card.get("candidates"))) if x):
+            links.propose(conn, item_id, exp_id, "AI가 같은 경험일 수 있다고 보았어요")
         new_exps[ref] = exp_id
+        evidence.capture(conn, "experience", exp_id, values, card.get("evidence"), blocks)
         summary.new_experiences += 1
         summary.touched.add(exp_id)
         summary.new_ids.add(exp_id)
@@ -355,7 +361,7 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
         return None
 
     answered: set[str] = set()
-    for item in data.get("blocks") or []:
+    for item in batch.blocks:
         if not isinstance(item, dict) or item.get("b") not in by_b or item["b"] in answered:
             continue
         r_refs, e_refs = _refs(item.get("rows")), _refs(item.get("exps"))
@@ -374,16 +380,17 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
                     (p["hash"], provider),
                 )
 
-    for up in data.get("row_updates") or []:
+    for up in batch.row_updates:
         if not isinstance(up, dict):
             continue
         target = rid(str(up.get("to") or "").strip())
         fields = up.get("fields") if isinstance(up.get("fields"), dict) else {}
         if target and fields:
-            ledger_items.fill(conn, target, fields)
+            actual = ledger_items.fill(conn, target, fields)
+            evidence.capture(conn, "item", actual, ledger_items.clean(sec_of(actual), fields), up.get("evidence"), blocks)
             summary.items += 1
 
-    for up in data.get("exp_updates") or []:
+    for up in batch.story_updates:
         if not isinstance(up, dict):
             continue
         exp_id = eid(str(up.get("to") or "").strip())
@@ -391,6 +398,8 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
             continue
         for item_id in (x for x in map(rid, _refs(up.get("rows"))) if x):
             ledger_items.link_exp(conn, item_id, exp_id)
+        for item_id in (x for x in map(rid, _refs(up.get("candidates"))) if x):
+            links.propose(conn, item_id, exp_id, "AI가 같은 경험일 수 있다고 보았어요")
         row = conn.execute("SELECT * FROM experiences WHERE id = ?", (exp_id,)).fetchone()
         for k, v in (up.get("add") or {}).items() if isinstance(up.get("add"), dict) else []:
             v = _clean(v)
@@ -413,6 +422,7 @@ def _apply(conn: sqlite3.Connection, blocks: list[dict], data: dict, exps: list[
                 summary.conflicts += _add_conflict(conn, exp_id, c["field"], row[c["field"]] or _clean(c.get("old")),
                                                    _clean(c.get("new")), h)
         summary.touched.add(exp_id)
+        evidence.capture(conn, "experience", exp_id, up.get("add") or {}, up.get("evidence"), blocks)
 
 
 PICK_MIN = 0.2   # 덩어리 안 문단이 어느 줄·경험 이야기인지 고를 때, 두 글자 조각이 이만큼은 겹쳐야 그쪽으로 본다
@@ -715,6 +725,9 @@ def resolve_conflict(conn: sqlite3.Connection, conflict_id: int, use_new: bool) 
     if use_new and row["field"] in CARD_FIELDS:
         conn.execute(f"UPDATE experiences SET {row['field']} = ? WHERE id = ?", (row["new_value"], row["experience_id"]))
         _rebuild_card(conn, row["experience_id"])
+    if row["field"] in CARD_FIELDS:
+        evidence.changed(conn, "experience", row["experience_id"], {},
+                         {row["field"]: row["new_value"] if use_new else row["old_value"]})
     conn.execute("UPDATE experience_conflicts SET status = ? WHERE id = ?",
                  ("replaced" if use_new else "kept", conflict_id))
     conn.commit()

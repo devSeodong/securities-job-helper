@@ -69,6 +69,8 @@ def page():
         try:
             b = p.chromium.launch(executable_path=exe) if os.path.exists(exe) else p.chromium.launch()
         except Exception as e:   # 브라우저가 없는 곳
+            if os.environ.get("SJH_REQUIRE_BROWSER") == "1":
+                pytest.fail(f"배포 검증에는 Chromium이 필요해요: {e}")
             pytest.skip(f"브라우저를 띄우지 못함: {e}")
         pg = b.new_page()
         yield pg
@@ -1174,7 +1176,8 @@ def test_date_is_retyped_in_the_shape_the_site_keeps(page, tmp_path):
     res = page.evaluate("(items) => window.__sjh.fillSteps(items, true)", _items(fields, {"a5": "2020.02"}))
     assert set(res.values()) == {"ok"}, res
     assert page.eval_on_selector("[name=a5]", "e => e.value") == "2020-02"
-    assert page.evaluate("() => window.__sjh.tips()") == {"date": "dash"}
+    tips = page.evaluate("() => window.__sjh.tips()")
+    assert len(tips) == 1 and next(iter(tips)).startswith("date:") and list(tips.values()) == ["dash"]
 
 
 DLG = """(() => {   // panel.js inject() 의 MAIN 세계 알림창 가로채기와 같은 코드

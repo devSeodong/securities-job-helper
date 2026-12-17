@@ -46,6 +46,7 @@ class WebField:
     kind: str = "text"        # text | essay | choice | skip
     skip: str = ""            # 건너뛰는 까닭
     row_no: int = 0
+    issue: str = ""           # 확장이 관찰한 상태 코드만. 사이트 오류 문구/선택 코드 값은 받지 않는다
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -104,6 +105,7 @@ def fields_from(raw: list[dict]) -> list[WebField]:
         d["off"] = bool(d.get("off"))
         d["picker"] = bool(d.get("picker"))
         d["combo"] = bool(d.get("combo"))
+        d["issue"] = d.get("issue") if d.get("issue") in ("invalid", "unselected") else ""
         d["value"] = "" if d["type"] == "password" else str(d.get("value") or "")
         d["options"] = [str(o) for o in (d.get("options") or [])][:200]
         mx = d.get("maxlength")
@@ -480,6 +482,11 @@ def plan(conn: sqlite3.Connection, pid: int, fields: list[WebField], provider=No
             rows.append(row)
             continue
         if f.kind == "skip":
+            rows.append(row)
+            continue
+        if f.issue:
+            row.update(status="ask", why={"invalid": "입력 형식이나 사이트 오류 표시를 확인해 주세요.",
+                                          "unselected": "글자는 있지만 검색 결과 선택이 끝나지 않았어요. 직접 골라 주세요."}[f.issue])
             rows.append(row)
             continue
         if f.value.strip():

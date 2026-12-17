@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
 
 from app.routes.pages import NAV, nav_page, templates
@@ -14,8 +14,25 @@ from app.services.profile import resume
 router = APIRouter()
 
 
+@router.get("/ledger/evidence/{kind}/{target}", response_class=HTMLResponse)
+def value_evidence(request: Request, kind: str, target: int):
+    from app.services.ledger import evidence
+    if kind not in evidence.TARGETS:
+        raise HTTPException(404)
+    try:
+        fields = evidence.view(request.app.state.db, kind, target)
+    except KeyError:
+        raise HTTPException(404)
+    return templates.TemplateResponse(request, "value_evidence.html", {
+        "nav": NAV, "page": nav_page("/resume"), "fields": fields,
+        "labels": evidence.LABELS, "sources": evidence.SOURCES, "names": evidence.field_names(kind),
+        "back": f"/resume#item-{target}" if kind == "item" else f"/experiences/{target}",
+    })
+
+
 @router.get("/resume", response_class=HTMLResponse)
 def resume_page(request: Request):
+    from app.services.ledger import links
     conn = request.app.state.db
     left = []
     try:
@@ -35,6 +52,7 @@ def resume_page(request: Request):
         "cov": resume.coverage(conn), "stale": resume.stale(conn), "sided": ledger_items.one_sided(conn),
         "answers": left, "paras": resume.paragraphs(conn),
         "built": resume.built(conn), "twins": resume.candidates(conn),
+        "link_candidates": links.pending(conn),
     })
 
 
@@ -55,6 +73,17 @@ async def build(request: Request):
     form = await request.form()
     start_build(request)
     return RedirectResponse(back_to(str(form.get("next") or ""), "/resume"), status_code=303)
+
+
+@router.post("/resume/link/{item_id}/{experience_id}")
+async def resolve_link(request: Request, item_id: int, experience_id: int):
+    from app.services.ledger import links
+    form = await request.form()
+    try:
+        links.resolve(request.app.state.db, item_id, experience_id, accept=form.get("accept") == "1")
+    except KeyError:
+        request.app.state.flash = "연결 후보가 바뀌었어요. 다시 확인해 주세요."
+    return RedirectResponse("/resume", status_code=303)
 
 
 @router.post("/resume/rebuild")

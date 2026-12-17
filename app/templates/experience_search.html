@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}질문으로 경험 찾기 · 커리어원장{% endblock %}
+{% block content %}
+<a class="back" href="/experiences">‹ 내 경험</a>
+<div class="pagehead"><h1 class="headline">질문과 관련된 경험을 찾고 있어요</h1></div>
+<form method="get" action="/experiences/search"><label>질문·키워드<input class="input" name="q" value="{{ query }}" maxlength="300" placeholder="주요 수행업무, 공시 분석"></label><button class="btn btn--primary">찾기</button></form>
+<p class="sub">질문 사전의 다른 표현과 경험의 낱말을 함께 찾아요. 결과를 누르면 경험과 근거를 확인할 수 있어요.</p>
+{% for r in results %}<section class="card"><h2><a href="/experiences/{{ r.id }}">{{ r.title }}</a></h2><p>{{ r.period }} · {{ r.matched|join(' · ') }}</p><p>{{ r.reason }}</p>
+{% for s in r.sources %}<a class="btn btn--weak btn--sm" href="/ledger/evidence/{{ s.kind }}/{{ s.target }}">{{ s.field }} 근거</a>{% endfor %}
+</section>{% else %}{% if query %}<p>관련된 경험을 찾지 못했어요. 다른 낱말로 찾아 주세요.</p>{% endif %}{% endfor %}
+{% endblock %}

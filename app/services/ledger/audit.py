@@ -303,6 +303,7 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
     """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다.
     기간이 충돌하거나 제목의 공통 근거가 부족하면 별개로 보존한다."""
     from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _grams, _rebuild_card
+    from app.services.ledger import evidence, links
     if keep == drop:
         return False
     a = conn.execute("SELECT * FROM experiences WHERE id = ?", (keep,)).fetchone()
@@ -347,18 +348,28 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
                 conn.execute(f"UPDATE {table} SET experience_ids_json = ? WHERE rowid = ?", (json.dumps(new), r[0]))
     # 줄: 동생이 고친 줄·지운 줄은 남는 카드로 옮기고, AI 줄은 남는 카드 줄의 빈 칸만 채운 뒤 지운다
     keep_row = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? ORDER BY main DESC, id LIMIT 1", (keep,)).fetchone()
-    for r in conn.execute("SELECT id, source, data_json, main FROM resume_items WHERE exp_id = ?", (drop,)).fetchall():
+    for r in conn.execute("SELECT id, section, source, data_json, main FROM resume_items WHERE exp_id = ?", (drop,)).fetchall():
         if r["source"] in ("user", "hidden") or keep_row is None or not r["main"]:
             # 대표 줄이 아닌 줄(수상·교육 …)과 동생이 고친 줄은 남는 경험으로 옮긴다
             conn.execute("UPDATE resume_items SET exp_id = ?, main = CASE WHEN ? THEN main ELSE 0 END WHERE id = ?",
                          (keep, keep_row is None, r["id"]))
             keep_row = keep_row or r
         else:
+            # 카드 제목이 비슷해도 대표 줄의 묶음/이력이 다르면 줄과 근거를 보존한다.
+            from app.services.profile.identity import same_row
+            kr = conn.execute("SELECT section, data_json FROM resume_items WHERE id=?", (keep_row["id"],)).fetchone()
+            if kr["section"] != r["section"] or not same_row(r["section"], json.loads(kr["data_json"]), json.loads(r["data_json"])):
+                conn.execute("UPDATE resume_items SET exp_id=?, main=0 WHERE id=?", (keep, r["id"]))
+                continue
             ledger_items.fill(conn, keep_row["id"], json.loads(r["data_json"] or "{}"))
+            evidence.transfer(conn, "item", keep_row["id"], r["id"])
+            links.transfer(conn, "item", keep_row["id"], r["id"])
             conn.execute("UPDATE OR IGNORE item_sources SET item_id = ? WHERE item_id = ?", (keep_row["id"], r["id"]))
             conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
             conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
     conn.execute("DELETE FROM experience_digests WHERE experience_id = ?", (keep,))   # 요약은 다시 정리
+    evidence.transfer(conn, "experience", keep, drop)
+    links.transfer(conn, "experience", keep, drop)
     conn.execute("DELETE FROM experiences WHERE id = ?", (drop,))
     _rebuild_card(conn, keep)
     return True

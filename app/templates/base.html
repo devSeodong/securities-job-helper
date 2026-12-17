@@ -43,6 +43,9 @@
     <button class="jobchip__pill" id="jobpill" type="button" aria-expanded="false" aria-live="polite"></button>
   </div>
   <main class="page">
+    {% if request.url.hostname in ('127.0.0.1', 'localhost') and request.url.port != 47615 %}
+    <p class="toast">앱이 {{ request.url.port }}번 포트에서 켜졌어요. 크롬 확장과 노션 로그인은 연결되지 않아요. 47615번을 쓰는 프로그램을 닫고 앱을 다시 켜 주세요.</p>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <script src="{{ url_for('static', path='app.js') }}?v={{ static_v }}" defer></script>
