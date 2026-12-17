@@ -42,7 +42,8 @@ def test_star_pages(client):
     assert "★" in page and "⭐ 즐겨찾기" in page and "data-star" in page
     client.post("/experiences/7/star", data={"next": "/experiences#cards"})
     page = client.get("/experiences").text
-    assert 'data-filter="star"' in page and "⭐ 즐겨찾기 <b data-star-count>1</b>" in page
+    # ⭐ 경험 카드 하나 + 자격·어학·교육 분류에 이력 줄로 보이는 ⭐ SQLD
+    assert 'data-filter="star"' in page and "⭐ 즐겨찾기 <b data-star-count>2</b>" in page
     assert db.execute("SELECT star FROM experiences WHERE id = 7").fetchone()[0] == 1
     client.post("/experiences/7/star", data={"next": "/experiences"})
     assert db.execute("SELECT star FROM experiences WHERE id = 7").fetchone()[0] == 0

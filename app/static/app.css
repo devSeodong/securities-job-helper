@@ -1738,3 +1738,8 @@ tr[data-href] { cursor: pointer; }
 .evid__src details { margin-top: 6px; }
 .evid__src details p { margin: 6px 0 0; }
 .redit__head a { font-size: 12px; }
+
+/* 내 경험: 이야기 카드가 아닌 이력 줄(학교·자격증, 다른 경험에 묶인 수상) */
+.xrow--rec .lt-what b { font-size: 15px; font-weight: 600; }
+.xrow--rec .lt-num a { font-size: 13px; color: var(--t-gray600); }
+.xrow--rec .lt-num .is-none { font-size: 13px; color: var(--t-gray400); }

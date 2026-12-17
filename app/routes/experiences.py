@@ -83,7 +83,7 @@ def experiences_page(request: Request):
     table_rows(conn, lv["experiences"])
     return templates.TemplateResponse(request, "experiences.html", {
         "nav": NAV, "page": nav_page("/experiences"), "ledger": lv, "gaps": gaps.view(conn),
-        "groups": category.grouped(lv["experiences"]), "uncategorized": len(category.uncategorized(conn)),
+        "groups": category.grouped(lv["experiences"], category.records(conn, lv["experiences"])), "uncategorized": len(category.uncategorized(conn)),
         "orgs": _orgs(lv["experiences"]),
         "watch": request.app.state.watcher.state(), "open_questions": _eq_open(conn), "message": flash,
         "notion": {"page_url": get_setting(conn, "notion.page_url"), "last_export": get_setting(conn, "notion.last_export")},

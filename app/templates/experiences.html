@@ -33,14 +33,16 @@
   <div class="xsum__stats">
     <div class="xstat"><span>경험</span><b>{{ exps|length }}<small>개</small></b></div>
     <div class="xstat"><span>분류</span><b>{{ groups|length }}<small>가지</small></b></div>
+    {% set rec_n = groups|sum(attribute="records", start=[])|length %}
+    {% if rec_n %}<div class="xstat"><span>카드 밖 이력 줄 {{ tip("학교·자격증처럼 이야기 카드 없이 이력만 있는 줄과, 다른 분류 경험에 묶인 줄(교육 경험의 수상 등)이에요.") }}</span><b>{{ rec_n }}<small>줄</small></b></div>{% endif %}
     <div class="xstat"><span>숫자로 남은 성과</span><b>{{ exps|selectattr("metrics")|list|length }}<small>개</small></b></div>
     <a class="xstat{% if todo_n %} is-warn{% endif %}" href="{{ '/questions' if open_questions else '#' }}"><span>채울 칸 있는 경험</span><b>{{ todo_n }}<small>개</small></b>{% if open_questions %}<em>질문 {{ open_questions }}개에 답하러 가기 →</em>{% endif %}</a>
     {% if conf_n %}<div class="xstat is-warn"><span>자료마다 다른 값</span><b>{{ conf_n }}<small>개</small></b></div>{% endif %}
   </div>
   <div class="xfilter" role="tablist">
-    <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length }}</b></button>
-    {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length }}</b></button>{% endfor %}
-    {% set star_n = exps|selectattr("star")|list|length %}
+    <button class="xfilter__item is-on" type="button" data-filter="all">전체 <b>{{ exps|length + rec_n }}</b></button>
+    {% for grp in groups %}<button class="xfilter__item" type="button" data-filter="cat-{{ loop.index }}"><i class="cdot" data-c="{{ grp.name }}"></i>{{ grp.name }} <b>{{ grp.exps|length + grp.records|length }}</b></button>{% endfor %}
+    {% set star_n = exps|selectattr("star")|list|length + groups|sum(attribute="records", start=[])|selectattr("star")|list|length %}
     <button class="xfilter__item" type="button" data-filter="star"{% if not star_n %} hidden{% endif %}>⭐ 즐겨찾기 <b data-star-count>{{ star_n }}</b></button>
     {% if todo_n %}<button class="xfilter__item" type="button" data-filter="todo">채울 칸 있음 <b>{{ todo_n }}</b></button>{% endif %}
     {% if orgs|length > 1 %}<select class="xorg" data-org-filter aria-label="소속으로 거르기"><option value="">모든 소속</option>{% for o, n in orgs %}<option value="{{ o }}">{{ o }} ({{ n }})</option>{% endfor %}</select>{% endif %}
@@ -66,6 +68,15 @@
     <td class="lt-num">{% for n in e.nums %}<span>{{ n|numbold }}</span>{% endfor %}{% if e.nums_more %}<small>외 {{ e.nums_more }}개</small>{% endif %}</td>
     <td class="lt-kw">{{ e.tags[:3]|join(", ") }}</td>
     <td class="lt-gap">{% if e.open_conflicts %}<a href="/experiences/{{ e.id }}">다른 값 {{ e.open_conflicts }}</a>{% elif e.missing %}<a href="/questions/exp/{{ e.id }}" title="{{ e.missing|join(' · ') }}">{{ e.missing|length }}칸 채우기</a>{% else %}<span class="is-none">—</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  {% for r in grp.records %}
+  <tr class="xrow xrow--rec" data-href="{{ '/experiences/%d'|format(r.exp_id) if r.exp_id else '/resume#item-%d'|format(r.id) }}" data-group="cat-{{ gi }}"{% if r.star %} data-star{% endif %}>
+    <td class="lt-when"><form method="post" action="/resume/item/{{ r.id }}/star" class="starf" data-nobusy><button class="starb{% if r.star %} is-on{% endif %}" type="submit" title="{{ '즐겨찾기 풀기' if r.star else '즐겨찾기: 지원서 칸이 모자라면 이 줄부터 넣어요' }}" aria-pressed="{{ 'true' if r.star else 'false' }}">{{ '★' if r.star else '☆' }}</button></form><div class="lt-when__d">{% if r.period %}<span>{{ r.period|short_period }}</span>{% else %}기간 없음{% endif %}</div></td>
+    <td class="lt-what"><b>{{ r.name }}</b><span><em class="lt-org">{{ r.section }}</em>{{ r.detail }}</span></td>
+    <td class="lt-cat">{{ grp.name }}</td>
+    <td class="lt-num" colspan="2">{% if r.exp_id %}<a href="/experiences/{{ r.exp_id }}">「{{ r.exp_title }}」 경험의 이력</a>{% else %}<span class="is-none">이야기 없이 이력만 있어요</span>{% endif %}</td>
+    <td class="lt-gap"><span class="is-none">—</span></td>
   </tr>
   {% endfor %}
   {% endfor %}
