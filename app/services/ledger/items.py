@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from app.services.profile.identity import compatible, name_key, same_row
+from app.services.profile.identity import compatible, name_key, nameless, same_row
 from app.services.profile.resume_catalog import SECTIONS
 from app.services.ledger import evidence, links
 
@@ -39,7 +39,7 @@ GROUP_CATEGORY = {
 }
 SECTION_CATEGORY = {
     "아르바이트": "아르바이트", "학회·연구회": "학교·학회", "교내활동": "학교·학회", "학생회": "학교·학회",
-    "팀 프로젝트": "학교·학회", "교육 프로젝트": "학교·학회", "캡스톤디자인": "학교·학회", "현장실습": "경력·인턴",
+    "팀 프로젝트": "학교·학회", "교육 프로젝트": "자격·어학·교육", "캡스톤디자인": "학교·학회", "현장실습": "경력·인턴",
     "공모전 참가": "공모전·수상", "해커톤 참가": "공모전·수상", "경진대회 참가": "공모전·수상",
     "실무 프로젝트": "경력·인턴", "외주 프로젝트": "경력·인턴",
 }
@@ -96,18 +96,38 @@ def fill(conn: sqlite3.Connection, item_id: int, fields: dict) -> int:
     incoming = clean(sec, fields)
     if not compatible(sec, data, incoming):
         return add(conn, sec, incoming) or item_id
-    new = {c: v for c, v in incoming.items() if v and not data.get(c)}
     if r["source"] == "auto":
+        new = {c: v for c, v in incoming.items() if v and not data.get(c)}
         twin = clean(sec, data) | new
         for t in conn.execute("SELECT id, data_json FROM resume_items WHERE section = ? AND source = 'ai' AND exp_id IS NULL",
                               (sec,)):
             if same_row(sec, twin, json.loads(t["data_json"] or "{}")):
                 return fill(conn, t["id"], twin)
         return _insert(conn, sec, twin, None)
+    return _fill_empty(conn, item_id, sec, data, incoming)
+
+
+def _fill_empty(conn: sqlite3.Connection, item_id: int, sec: str, data: dict, incoming: dict) -> int:
+    """줄의 빈 칸에만 값을 쓴다. 이미 적힌 칸은 그대로(다른 값은 값별 근거에 이력으로 남는다)."""
+    new = {c: v for c, v in incoming.items() if v and not data.get(c)}
     if new:
         conn.execute("UPDATE resume_items SET data_json = ?, updated_at = datetime('now') WHERE id = ?",
                      (json.dumps(clean(sec, data | new), ensure_ascii=False), item_id))
     return item_id
+
+
+def join_fragment(conn: sqlite3.Connection, owner: int, fields: dict, exp_id: int | None) -> int:
+    """이름 없는 조각 줄의 값을 그 이력 줄(fragment_owner)에 넣는다. 값이 부딪치지 않으면 보통 채우기와 같고,
+    같은 이야기에 묶인 줄이라 이력이 분명한데 적힌 값이 다르면(자료마다 다른 퇴사 달) 빈 칸만 채운다."""
+    r = conn.execute("SELECT section, data_json FROM resume_items WHERE id = ?", (owner,)).fetchone()
+    data, incoming = json.loads(r["data_json"] or "{}"), clean(r["section"], fields)
+    if compatible(r["section"], data, incoming):
+        got = fill(conn, owner, incoming)
+    else:
+        got = _fill_empty(conn, owner, r["section"], data, incoming)
+    if exp_id:
+        link_exp(conn, got, exp_id)
+    return got
 
 
 def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None = None, main: bool = False) -> int | None:
@@ -119,6 +139,8 @@ def add(conn: sqlite3.Connection, section: str, fields: dict, exp_id: int | None
     if not any(data.values()):
         if exp_id is None:
             return None
+    elif (owner := fragment_owner(conn, section, data | {"_exp": exp_id})) is not None:
+        return join_fragment(conn, owner, data, exp_id)
     else:
         for r in conn.execute("SELECT id, data_json, exp_id, source FROM resume_items WHERE section = ? AND source != 'hidden'",
                               (section,)):
@@ -179,6 +201,23 @@ def place_orphans(conn: sqlite3.Connection) -> int:
     for r in rows:
         for_story(conn, r["id"], None, {})
     return len(rows)
+
+
+def settle_extra(conn: sqlite3.Connection) -> int:
+    """「추가 경험」 줄은 묶음을 아직 모르는 경험 카드 자신이다. 그 카드에 다른 묶음 줄이 생기면(합친 카드, 뒤에 묶인 줄)
+    AI·앱이 만든 추가 경험 줄은 그 묶음 대표 줄에 흡수한다. 동생이 고친 줄은 그대로. 흡수한 줄 수를 돌려준다."""
+    n = 0
+    for r in conn.execute("SELECT e.id AS extra, e.exp_id FROM resume_items e WHERE e.section = ? AND e.source = 'ai' "
+                          "AND e.exp_id IS NOT NULL", (EXTRA,)).fetchall():
+        real = conn.execute("SELECT id FROM resume_items WHERE exp_id = ? AND section != ? AND source != 'hidden' "
+                            "ORDER BY main DESC, id LIMIT 1", (r["exp_id"], EXTRA)).fetchone()
+        if real is None:
+            continue
+        conn.execute("UPDATE resume_items SET main = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM resume_items "
+                     "WHERE exp_id = ? AND main = 1 AND section != ? AND id != ?)", (real["id"], r["exp_id"], EXTRA, real["id"]))
+        absorb(conn, real["id"], r["extra"])
+        n += 1
+    return n
 
 
 def link(conn: sqlite3.Connection, item_id: int, text_hash: str) -> None:
@@ -283,20 +322,64 @@ def hide_nameless(conn: sqlite3.Connection) -> int:
     어느 프로그램·자격 것인지 알 수 없어 지원서·양식에 쓸 수 없다. 지우지 않고 hidden 으로(이력서 항목에서 안 보임)."""
     n = 0
     for r in conn.execute("SELECT id, section, data_json FROM resume_items WHERE source = 'user' AND exp_id IS NULL").fetchall():
-        sec = SECTIONS.get(r["section"])
-        named = [c for c in (sec.cols if sec else []) if c.endswith("명")]
-        if not named:
-            continue
-        data = json.loads(r["data_json"] or "{}")
-        if not any(str(data.get(c) or "").strip() for c in named):
+        if r["section"] in SECTIONS and nameless(r["section"], json.loads(r["data_json"] or "{}")):
             conn.execute("UPDATE resume_items SET source = 'hidden' WHERE id = ?", (r["id"],))
             n += 1
     return n
 
 
+def fragment_owner(conn: sqlite3.Connection, section: str, data: dict, skip: int | None = None) -> int | None:
+    """이름 없는 조각 줄이 들어갈 줄. 같은 묶음에서 값이 부딪치지 않는 이력이 딱 하나일 때만 그 줄이다.
+    같은 이력을 앱(auto)·AI 가 따로 적은 줄은 한 이력으로 센다. 둘 이상이면 어느 것인지 모르니 그대로 둔다."""
+    if not nameless(section, data):
+        return None
+    if data.get("_exp") and (own := _story_record(conn, section, data["_exp"], skip)) is not None:
+        return own
+    records: list[list[tuple[int, str, dict]]] = []
+    for r in conn.execute("SELECT id, source, data_json, exp_id FROM resume_items WHERE section = ? AND source != 'hidden' "
+                          "AND id != ? ORDER BY id", (section, skip or 0)):
+        other = json.loads(r["data_json"] or "{}") | {"_exp": r["exp_id"]}
+        if nameless(section, other) or not compatible(section, other, data):
+            continue
+        rec = next((x for x in records if same_row(section, x[0][2], other)), None)
+        if rec is None:
+            records.append([(r["id"], r["source"], other)])
+        else:
+            rec.append((r["id"], r["source"], other))
+    if len(records) != 1:
+        return None
+    # 앱이 옮긴 줄(auto)은 화면을 열 때마다 다시 만들어지므로, 장부 줄이 있으면 그쪽에 둔다
+    return min(records[0], key=lambda x: (x[1] == "auto", x[0]))[0]
+
+
+def _story_record(conn: sqlite3.Connection, section: str, exp_id: int, skip: int | None) -> int | None:
+    """같은 이야기(경험 카드)에 묶인 이 묶음의 이름 있는 줄이 한 이력뿐이면 그 줄. 이야기가 같으니 그 이력의 조각이다."""
+    rows = [(r["id"], json.loads(r["data_json"] or "{}")) for r in conn.execute(
+        "SELECT id, data_json FROM resume_items WHERE section = ? AND exp_id = ? AND source != 'hidden' AND id != ? ORDER BY id",
+        (section, exp_id, skip or 0))]
+    named = [(i, d) for i, d in rows if not nameless(section, d)]
+    if named and all(same_row(section, named[0][1], d) for _, d in named[1:]):
+        return named[0][0]
+    return None
+
+
+def absorb(conn: sqlite3.Connection, keep: int, drop: int) -> None:
+    """drop 줄을 keep 줄에 흡수한 뒤 지운다: 근거 문단·판정·⭐·값별 근거·연결 후보를 옮긴다."""
+    conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) SELECT ?, text_hash FROM item_sources "
+                 "WHERE item_id = ?", (keep, drop))
+    conn.execute("DELETE FROM item_sources WHERE item_id = ?", (drop,))
+    conn.execute("UPDATE para_verdicts SET item_id = ? WHERE item_id = ?", (keep, drop))
+    conn.execute("UPDATE resume_items SET star = 1 WHERE id = ? AND (SELECT star FROM resume_items WHERE id = ?) = 1",
+                 (keep, drop))   # 합쳐도 ⭐ 는 남는다
+    evidence.transfer(conn, "item", keep, drop)
+    links.transfer(conn, "item", keep, drop)
+    conn.execute("DELETE FROM resume_items WHERE id = ?", (drop,))
+
+
 def dedupe(conn: sqlite3.Connection) -> int:
-    """같은 묶음에 동일 이력인 AI 줄(경험의 대표 줄 빼고)을 하나로 합친다.
-    빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다."""
+    """같은 묶음에 동일 이력인 AI 줄(경험의 대표 줄 빼고)을 하나로 합치고, 이름 없는 조각 줄은 그 이력에 넣는다.
+    빈 칸은 서로 채우고, 근거 문단은 남는 줄로 옮긴다. 합친 줄 수를 돌려준다.
+    (장부 AI 는 여러 묶음을 동시에 읽어서, 한 묶음이 만든 줄을 다른 묶음은 모른 채 그 줄의 칸 하나만 새 줄로 적기도 한다)"""
     rows = conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND main = 0 "
                         "ORDER BY id").fetchall()
     first: dict[str, list[int]] = {}
@@ -321,16 +404,17 @@ def dedupe(conn: sqlite3.Connection) -> int:
         merged = clean(sec, {c: kd.get(c) or data.get(c) for c in SECTIONS[sec].cols})
         conn.execute("UPDATE resume_items SET data_json = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), keep))
         datas[keep] = merged | {"_exp": kd["_exp"]}
-        conn.execute("INSERT OR IGNORE INTO item_sources(item_id, text_hash) SELECT ?, text_hash FROM item_sources "
-                     "WHERE item_id = ?", (keep, r["id"]))
-        conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
-        conn.execute("UPDATE para_verdicts SET item_id = ? WHERE item_id = ?", (keep, r["id"]))
-        conn.execute("UPDATE resume_items SET star = 1 WHERE id = ? AND (SELECT star FROM resume_items WHERE id = ?) = 1",
-                     (keep, r["id"]))   # 합쳐도 ⭐ 는 남는다
-        evidence.transfer(conn, "item", keep, r["id"])
-        links.transfer(conn, "item", keep, r["id"])
-        conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
+        absorb(conn, keep, r["id"])
         gone += 1
+    for r in conn.execute("SELECT id, section, data_json, exp_id FROM resume_items WHERE source = 'ai' AND main = 0 "
+                          "ORDER BY id").fetchall():
+        data = json.loads(r["data_json"] or "{}")
+        if r["section"] not in SECTIONS:
+            continue
+        owner = fragment_owner(conn, r["section"], data | {"_exp": r["exp_id"]}, skip=r["id"])
+        if owner is not None:
+            absorb(conn, join_fragment(conn, owner, data, r["exp_id"]), r["id"])
+            gone += 1
     return gone
 
 

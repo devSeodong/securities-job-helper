@@ -19,13 +19,21 @@ def value_evidence(request: Request, kind: str, target: int):
     from app.services.ledger import evidence
     if kind not in evidence.TARGETS:
         raise HTTPException(404)
+    conn = request.app.state.db
     try:
-        fields = evidence.view(request.app.state.db, kind, target)
+        if kind == "item":   # 화면의 한 줄이 품은 장부 줄(앱이 옮긴 줄 + AI 줄)의 근거를 함께
+            current, ids = resume.record(conn, target)
+            fields = evidence.view_record(conn, kind, current, ids)
+            title = conn.execute("SELECT section FROM resume_items WHERE id = ?", (target,)).fetchone()[0]
+        else:
+            fields = evidence.view(conn, kind, target)
+            title = conn.execute("SELECT title FROM experiences WHERE id = ?", (target,)).fetchone()[0]
     except KeyError:
         raise HTTPException(404)
     return templates.TemplateResponse(request, "value_evidence.html", {
         "nav": NAV, "page": nav_page("/resume"), "fields": fields,
         "labels": evidence.LABELS, "sources": evidence.SOURCES, "names": evidence.field_names(kind),
+        "title": title, "counts": evidence.counts(fields),
         "back": f"/resume#item-{target}" if kind == "item" else f"/experiences/{target}",
     })
 

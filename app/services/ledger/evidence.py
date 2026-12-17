@@ -99,11 +99,16 @@ def transfer(conn, kind: str, keep: int, drop: int, columns: dict | None = None)
 
 
 def view(conn, kind: str, target: int) -> dict:
-    """현재 값과 정확히 일치하는 근거만 현재 상태로. 다른 값은 이력으로 표시한다."""
-    current = values(conn, kind, target)
+    """한 줄·카드의 값마다 근거. 지금 값과 일치하는 근거만 현재 상태로, 다른 값은 이력으로."""
+    return view_record(conn, kind, values(conn, kind, target), [target])
+
+
+def view_record(conn, kind: str, current: dict, targets: list[int]) -> dict:
+    """화면의 한 줄이 여러 장부 줄을 품을 때(앱이 옮긴 줄 + AI 줄): 보이는 값(current)과 모든 줄의 근거를 맞춘다."""
     _, column = TARGETS[kind]
     out = {k: {"value": v, "status": "unverified", "evidence": [], "history": []} for k, v in current.items()}
-    for row in conn.execute(f"SELECT * FROM value_evidence WHERE {column}=? ORDER BY id", (target,)):
+    marks = ",".join("?" * len(targets))
+    for row in conn.execute(f"SELECT * FROM value_evidence WHERE {column} IN ({marks}) ORDER BY id", tuple(targets)):
         entry = dict(row)
         entry["locations"] = []
         if row["text_hash"]:
@@ -121,6 +126,15 @@ def view(conn, kind: str, target: int) -> dict:
             status = "partial"
         if part and RANK[status] > RANK[cell["status"]]:
             cell["status"] = status
+    return out
+
+
+def counts(fields: dict) -> dict:
+    """값이 있는 칸을 상태별로 센다."""
+    out = dict.fromkeys(RANK, 0)
+    for cell in fields.values():
+        if cell["value"]:
+            out[cell["status"]] += 1
     return out
 
 

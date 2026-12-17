@@ -1725,3 +1725,16 @@ tr[data-href] { cursor: pointer; }
 .srefs--story { margin: 0; padding-left: 18px; display: grid; gap: 12px; }
 .srefs--story li { line-height: 1.5; }
 .srefs--story small { display: block; }
+
+/* 값별 근거: 칸마다 한 줄. 누르는 줄이 아니라서 손가락 모양·hover 를 끈다 */
+.ltable--static tbody tr { cursor: default; }
+.ltable--static tbody tr:hover td { background: none; }
+.ltable--static tbody tr:hover td:first-child { box-shadow: none; }
+.evid__col { white-space: nowrap; color: var(--t-gray600); width: 1%; }
+.evid__val { width: 28%; }
+.evid__val.is-blank { color: var(--t-gray400); }
+.evid__src { font-size: 13px; color: var(--t-gray600); }
+.evid__src q { display: block; color: var(--t-gray900); margin-top: 2px; quotes: "「" "」"; }
+.evid__src details { margin-top: 6px; }
+.evid__src details p { margin: 6px 0 0; }
+.redit__head a { font-size: 12px; }

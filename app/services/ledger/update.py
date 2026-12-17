@@ -507,21 +507,22 @@ def _norm_title(t: str) -> str:
 
 
 def _merge_twins(conn, summary: LedgerSummary) -> None:
-    """제목과 기간이 모두 일치하는 카드만 자동 통합한다."""
+    """제목이 같은 카드를 합친다. 기간이 겹치지 않는 같은 제목(두 번 한 인턴)은 audit.merge 가 따로 둔다."""
     from app.services.ledger import audit
-    from app.services.profile.identity import period_key
 
-    seen = {}
-    for row in conn.execute("SELECT id, title, period FROM experiences WHERE status != 'removed' ORDER BY id").fetchall():
-        key = (_norm_title(row["title"]), period_key(row["period"]))
-        if not all(key):
+    kept: dict[str, list[int]] = {}
+    for row in conn.execute("SELECT id, title FROM experiences WHERE status != 'removed' ORDER BY id").fetchall():
+        key = _norm_title(row["title"])
+        if not key:
             continue
         drop = row["id"]
-        keep = seen.setdefault(key, drop)
-        if keep != drop and audit.merge(conn, keep, drop):
-            summary.touched.discard(drop)
-            summary.new_ids.discard(drop)
-            summary.touched.add(keep)
+        keep = next((k for k in kept.get(key, []) if audit.merge(conn, k, drop)), None)
+        if keep is None:
+            kept.setdefault(key, []).append(drop)
+            continue
+        summary.touched.discard(drop)
+        summary.new_ids.discard(drop)
+        summary.touched.add(keep)
 
 
 def _tidy_up(conn, summary: LedgerSummary) -> None:
@@ -532,6 +533,7 @@ def _tidy_up(conn, summary: LedgerSummary) -> None:
     for exp_id in list(summary.touched):
         _rebuild_card(conn, exp_id)
     ledger_items.place_orphans(conn)   # 줄 없는 경험은 추가 경험으로(누락 0)
+    ledger_items.settle_extra(conn)    # 다른 묶음 줄이 생긴 카드의 추가 경험 줄은 그 줄로
     ledger_items.sync_categories(conn)
 
 

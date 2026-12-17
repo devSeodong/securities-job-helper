@@ -150,7 +150,7 @@ def test_evidence_page_escapes_values_and_handles_missing(client):
     db = client.app.state.db
     mid = resume.save_item(db, None, "인턴경력", {"회사명": "<script>alert(1)</script>"})
     response = client.get(f"/ledger/evidence/item/{mid}")
-    assert response.status_code == 200 and "값마다 연결된 근거" in response.text
+    assert response.status_code == 200 and "어디서 왔는지" in response.text
     assert "<script>alert(1)</script>" not in response.text
     assert "직접 확인" in response.text
     assert client.get("/ledger/evidence/item/999999").status_code == 404
@@ -178,3 +178,87 @@ def test_document_evidence_without_paragraph_is_not_counted(db, tmp_path):
     db.execute("DELETE FROM chunks")
     cell = evidence.view(db, "item", mid)["회사명"]
     assert cell["status"] == "unverified" and len(cell["evidence"]) == 1
+
+
+def test_fragment_row_joins_its_only_record(db, tmp_path):
+    """여러 묶음을 동시에 읽으면, 이미 있는 대학교 줄을 모르는 묶음이 「계열」만 새 줄로 적는다.
+    이름 없는 조각은 그 묶음에서 값이 안 부딪치는 이력이 하나뿐이면 그 이력의 칸이다. 근거도 같이 옮긴다."""
+    from app.services.ledger import evidence
+    mid, blocks, _ = internship(db, tmp_path)
+    frag = items._insert(db, "인턴경력", items.clean("인턴경력", {"부서": "리서치센터"}), None)
+    evidence._record(db, "item", frag, "부서", "리서치센터", "manual")
+    assert items.dedupe(db) == 1
+    assert not db.execute("SELECT 1 FROM resume_items WHERE id=?", (frag,)).fetchone()
+    assert evidence.view(db, "item", mid)["부서"] == {
+        "value": "리서치센터", "status": "confirmed", "evidence": evidence.view(db, "item", mid)["부서"]["evidence"], "history": []}
+    # 새로 들어오는 조각도 처음부터 그 줄로 간다
+    assert items.add(db, "인턴경력", {"직무": "리서치"}) == mid
+
+
+def test_fragment_stays_when_owner_is_ambiguous(db):
+    a = resume.save_item(db, None, "인턴경력", {"회사명": "가상증권"})
+    b = resume.save_item(db, None, "인턴경력", {"회사명": "모의자산운용"})
+    frag = items.add(db, "인턴경력", {"부서": "리서치센터"})
+    assert frag not in (a, b)
+    assert items.dedupe(db) == 0
+
+
+def test_fragment_conflicting_with_owner_stays(db):
+    """기간처럼 이력을 가르는 값이 부딪치면 같은 이력의 조각이 아니다."""
+    a = resume.save_item(db, None, "인턴경력", {"회사명": "가상증권", "시작일": "2025-01"})
+    frag = items.add(db, "인턴경력", {"시작일": "2026-01"})
+    assert frag != a
+
+
+def test_evidence_page_covers_rows_folded_into_one_screen_row(client):
+    """앱이 옮긴 줄(auto)과 AI 줄은 이력서 화면에서 한 줄로 보인다. 그 줄의 근거는 두 장부 줄 것을 합쳐 보여 준다."""
+    import json as _json
+    from app.services.ledger import evidence
+    db = client.app.state.db
+    auto = db.execute("INSERT INTO resume_items(section,pos,data_json,source) VALUES ('대학교',1,?, 'auto')",
+                      (_json.dumps({"학교명": "가상대학교", "입학일": "2018-03"}),)).lastrowid
+    ai = db.execute("INSERT INTO resume_items(section,pos,data_json,source) VALUES ('대학교',2,?, 'ai')",
+                    (_json.dumps({"학교명": "가상대학교", "소재지": "서울특별시"}),)).lastrowid
+    evidence._record(db, "item", ai, "소재지", "서울특별시", "manual")
+    db.commit()
+    current, ids = resume.record(db, auto)
+    assert ids == [auto, ai] and current["소재지"] == "서울특별시"
+    page = client.get(f"/ledger/evidence/item/{auto}").text
+    assert "서울특별시" in page and "직접 확인" in page
+
+
+def test_short_period_keeps_year_month_dates_whole():
+    from app.routes.pages import short_period
+    assert short_period("2022-09 ~ 2024-11") == "2022.09 ~ 2024.11"
+    assert short_period("2022-09-01 ~ 2024-11-30") == "2022.09 ~ 2024.11"
+    assert short_period("2026.07 ~ 재직 중") == "2026.07 ~ 재직 중"
+
+
+def test_fragment_linked_to_a_story_joins_the_record_of_that_story(db):
+    """동시에 읽은 묶음이 같은 경험의 경력 줄을 회사명 없이 또 적어도(입사일 자세함만 다름) 그 경험의 경력 줄로 들어간다."""
+    from app.services.ledger import items
+    import json as _json
+    exp = db.execute("INSERT INTO experiences(title, status) VALUES ('가증권 개발', 'ok')").lastrowid
+    owner = items.add(db, "직장경력", {"회사명": "가증권", "입사일": "2022-09-01"}, exp, main=True)
+    items.add(db, "직장경력", {"회사명": "나증권", "입사일": "2026-10-13"})
+    db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id, main) VALUES ('직장경력', 9, ?, 'ai', ?, 0)",
+               (_json.dumps({"입사일": "2022-09", "부서": "SI 사업부"}, ensure_ascii=False), exp))
+    items.dedupe(db)
+    rows = db.execute("SELECT id, data_json FROM resume_items WHERE section = '직장경력' AND exp_id = ?", (exp,)).fetchall()
+    assert [r["id"] for r in rows] == [owner]
+    assert _json.loads(rows[0]["data_json"])["부서"] == "SI 사업부"
+
+
+def test_story_fragment_with_other_wording_joins_its_record_without_overwriting(db):
+    """같은 경험에 묶인 이름 없는 경력 줄은 직무를 다른 말로 적었거나 자료마다 퇴사 달이 달라도 그 경험의 경력 줄로 들어가고,
+    이미 적힌 값은 덮지 않는다."""
+    import json as _json
+    from app.services.ledger import items
+    exp = db.execute("INSERT INTO experiences(title, status) VALUES ('가증권 개발', 'ok')").lastrowid
+    owner = items.add(db, "직장경력", {"회사명": "가증권", "직무": "Full Stack Developer", "퇴사일": "2024-11-30"}, exp, main=True)
+    frag = db.execute("INSERT INTO resume_items(section, pos, data_json, source, exp_id, main) VALUES ('직장경력', 9, ?, 'ai', ?, 0)",
+                      (_json.dumps({"직무": "풀스택 개발자", "퇴사일": "2024-12", "재직/퇴사": "퇴사"}, ensure_ascii=False), exp)).lastrowid
+    items.dedupe(db)
+    assert not db.execute("SELECT 1 FROM resume_items WHERE id = ?", (frag,)).fetchone()
+    data = _json.loads(db.execute("SELECT data_json FROM resume_items WHERE id = ?", (owner,)).fetchone()[0])
+    assert (data["직무"], data["퇴사일"], data["재직/퇴사"]) == ("Full Stack Developer", "2024-11-30", "퇴사")

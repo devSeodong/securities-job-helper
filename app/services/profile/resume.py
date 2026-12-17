@@ -56,6 +56,7 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
             if twin is None:
                 keep.append(x)
                 continue
+            twin.setdefault("_folded", []).append(x["_id"])   # 이 화면 줄이 품은 장부 줄(값별 근거를 같이 보여 줌)
             for c in cols(sec):
                 if not twin.get(c) and x.get(c):
                     twin[c] = x[c]
@@ -72,6 +73,18 @@ def items(conn: sqlite3.Connection) -> dict[str, list[dict]]:
                 if (e := x["_exp"] or guess.get(x["_id"])) in story:
                     x["_story"] = story[e]
     return out
+
+
+def record(conn: sqlite3.Connection, item_id: int) -> tuple[dict, list[int]]:
+    """이력서 화면의 한 줄: 보이는 칸 값과, 그 줄이 품은 장부 줄 id 들(앞이 화면 줄). 없으면 KeyError."""
+    row = conn.execute("SELECT section FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    if row is None or row["section"] not in SECTIONS:
+        raise KeyError(item_id)
+    for x in items(conn)[row["section"]]:
+        ids = [x["_id"], *x.get("_folded", [])]
+        if item_id in ids:
+            return {c: x.get(c, "") for c in cols(row["section"])}, ids
+    raise KeyError(item_id)
 
 
 _GENERIC = {"수상", "우수상", "최우수상", "대상", "장려상", "과정", "교육", "이수", "수료", "프로젝트", "및", "개발", "활동", "참여",

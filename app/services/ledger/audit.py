@@ -14,10 +14,12 @@ import sqlite3
 
 from app.db.settings import get_setting, set_setting
 from app.services.ledger import items as ledger_items
-from app.services.profile.identity import period_key
+from app.services.profile.identity import same_row, same_time
 from app.services.llm.client import complete_json, complete_json_many, pick_provider
 
 VERSION = "audit-v2"
+# 카드 합치기 규칙(코드)이 바뀌면 올린다. 프롬프트가 같아 AI 답은 캐시에서 다시 쓰고, 합치기만 새 규칙으로 다시 한다
+MERGE_RULES = "merge-v2-same-time"
 CARDS_PER_CALL = 40
 SAME_MIN = 0.3   # 합칠 두 카드 제목의 두 글자 조각 겹침(엉뚱한 카드를 합치지 않게)
 
@@ -70,7 +72,7 @@ def _chunks(conn) -> list[list[dict]]:
 
 
 def input_hash(conn) -> str:
-    h = hashlib.sha256(VERSION.encode())
+    h = hashlib.sha256((VERSION + MERGE_RULES).encode())
     for c in _cards(conn):
         h.update(c["line"].encode())
     return h.hexdigest()[:16]
@@ -299,10 +301,38 @@ def _eid(v, ids: set[int]) -> int | None:
     return int(s[1:]) if s[:1] == "E" and s[1:].isdigit() and int(s[1:]) in ids else None
 
 
+def _same_record(conn: sqlite3.Connection, item_id: int, other) -> bool:
+    """두 카드의 대표 줄이 같은 이력인가(같은 묶음이고 값이 같은 이력을 가리킨다)."""
+    r = conn.execute("SELECT section, data_json FROM resume_items WHERE id = ?", (item_id,)).fetchone()
+    return r["section"] == other["section"] and same_row(r["section"], json.loads(r["data_json"] or "{}"),
+                                                         json.loads(other["data_json"] or "{}"))
+
+
+def _names(conn: sqlite3.Connection, card) -> list[str]:
+    """카드를 부르는 이름들: 제목과 묶인 줄의 이름 칸(회사명·과정명 …). 같은 일을 자료마다 다른 제목으로 적어도
+    (「센터링크 상담 시스템 개발」 · 「(주)센터링크 Full Stack Developer 재직」) 줄 이름으로 이어진다."""
+    out = [card["title"] or ""]
+    for r in conn.execute("SELECT section, data_json FROM resume_items WHERE exp_id = ? AND source != 'hidden'", (card["id"],)):
+        if r["section"] in ledger_items.SECTIONS:
+            data = json.loads(r["data_json"] or "{}")
+            out += [str(data[c]) for c in ledger_items.SECTIONS[r["section"]].cols if c.endswith("명") and data.get(c)]
+    return out
+
+
+def _share_name(left: list[str], right: list[str]) -> bool:
+    """두 카드의 이름 중 한 쌍이라도 두 글자 조각이 SAME_MIN 넘게 겹친다(엉뚱한 카드를 합치지 않게)."""
+    from app.services.ledger.update import _grams
+    for x in map(_grams, left):
+        for y in map(_grams, right):
+            if x and y and len(x & y) / min(len(x), len(y)) >= SAME_MIN:
+                return True
+    return False
+
+
 def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
     """같은 경험 카드 둘을 하나로. 칸은 빈 칸을 채우고 보태지는 칸은 덧붙이며, 근거·질문·줄·자소서 연결을 옮긴다.
     기간이 충돌하거나 제목의 공통 근거가 부족하면 별개로 보존한다."""
-    from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _grams, _rebuild_card
+    from app.services.ledger.update import APPEND_FIELDS, CARD_FIELDS, _append, _rebuild_card
     from app.services.ledger import evidence, links
     if keep == drop:
         return False
@@ -310,10 +340,7 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
     b = conn.execute("SELECT * FROM experiences WHERE id = ?", (drop,)).fetchone()
     if a is None or b is None:
         return False
-    if a["period"] and b["period"] and period_key(a["period"]) != period_key(b["period"]):
-        return False
-    ga, gb = _grams(a["title"] or ""), _grams(b["title"] or "")
-    if not ga or not gb or len(ga & gb) / min(len(ga), len(gb)) < SAME_MIN:
+    if not same_time(a["period"], b["period"]) or not _share_name(_names(conn, a), _names(conn, b)):
         return False
     sets = {}
     for k in CARD_FIELDS:
@@ -354,19 +381,15 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> bool:
             conn.execute("UPDATE resume_items SET exp_id = ?, main = CASE WHEN ? THEN main ELSE 0 END WHERE id = ?",
                          (keep, keep_row is None, r["id"]))
             keep_row = keep_row or r
+        elif r["section"] == ledger_items.EXTRA:
+            # 묶음을 모르던 카드 자신(추가 경험)은 남는 카드에 흡수된다
+            ledger_items.absorb(conn, keep_row["id"], r["id"])
+        elif _same_record(conn, keep_row["id"], r):
+            ledger_items.absorb(conn, ledger_items.fill(conn, keep_row["id"], json.loads(r["data_json"] or "{}")), r["id"])
         else:
-            # 카드 제목이 비슷해도 대표 줄의 묶음/이력이 다르면 줄과 근거를 보존한다.
-            from app.services.profile.identity import same_row
-            kr = conn.execute("SELECT section, data_json FROM resume_items WHERE id=?", (keep_row["id"],)).fetchone()
-            if kr["section"] != r["section"] or not same_row(r["section"], json.loads(kr["data_json"]), json.loads(r["data_json"])):
-                conn.execute("UPDATE resume_items SET exp_id=?, main=0 WHERE id=?", (keep, r["id"]))
-                continue
-            ledger_items.fill(conn, keep_row["id"], json.loads(r["data_json"] or "{}"))
-            evidence.transfer(conn, "item", keep_row["id"], r["id"])
-            links.transfer(conn, "item", keep_row["id"], r["id"])
-            conn.execute("UPDATE OR IGNORE item_sources SET item_id = ? WHERE item_id = ?", (keep_row["id"], r["id"]))
-            conn.execute("DELETE FROM item_sources WHERE item_id = ?", (r["id"],))
-            conn.execute("DELETE FROM resume_items WHERE id = ?", (r["id"],))
+            # 같은 경험의 다른 이력(인턴 + 수상)은 줄과 근거를 그대로 두고 남는 카드에 묶는다
+            conn.execute("UPDATE resume_items SET exp_id = ?, main = 0 WHERE id = ?", (keep, r["id"]))
+    ledger_items.settle_extra(conn)
     conn.execute("DELETE FROM experience_digests WHERE experience_id = ?", (keep,))   # 요약은 다시 정리
     evidence.transfer(conn, "experience", keep, drop)
     links.transfer(conn, "experience", keep, drop)

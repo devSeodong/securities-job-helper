@@ -8,7 +8,7 @@
     {% if (dg and dg.data.one_line) or e.status == "orphan" %}<p class="sub">{% if dg and dg.data.one_line %}{{ dg.data.one_line }}{% endif %}{% if e.status == "orphan" %} · 근거 파일이 폴더에서 사라졌어요{% endif %}</p>{% endif %}
   </div>
   <div class="pagehead__actions">
-  <a class="btn btn--weak btn--sm" href="/ledger/evidence/experience/{{ e.id }}">값별 근거 보기</a>
+  <a class="btn btn--weak btn--sm" href="/ledger/evidence/experience/{{ e.id }}">값마다 근거 보기</a>
   <form class="catpick orgpick" method="post" action="/experiences/{{ e.id }}/org">
     <label class="muted small" for="org">소속 {{ tip("이 경험을 한 회사·학교·기관이에요. 내 경력·학교에서 고르면 그 직무도 같이 보여요. 목록에 없으면 직접 적어요.") }}</label>
     <select id="org" name="pick" class="input input--sm" data-orgpick>
